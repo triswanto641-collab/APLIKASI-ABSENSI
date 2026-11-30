@@ -1,0 +1,655 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Authenticated user profile and access role.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "minLength": 3,
+          "maxLength": 200
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "role": {
+          "type": "string",
+          "enum": ["admin", "user"]
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "lastLoginAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["uid", "email", "displayName", "role", "createdAt", "lastLoginAt"]
+    },
+    "AdminEntry": {
+      "title": "AdminEntry",
+      "description": "Explicit administrator privilege entry.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "minLength": 3,
+          "maxLength": 200
+        },
+        "grantedBy": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["uid", "email", "grantedBy", "createdAt"]
+    },
+    "SchoolSettings": {
+      "title": "SchoolSettings",
+      "description": "School identity, academic year, semester, and principal details.",
+      "type": "object",
+      "properties": {
+        "schoolId": {
+          "type": "string",
+          "pattern": "^sd_utama$",
+          "maxLength": 32
+        },
+        "schoolName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 150
+        },
+        "schoolAddress": {
+          "type": "string",
+          "maxLength": 250
+        },
+        "city": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "academicYear": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 30
+        },
+        "semester": {
+          "type": "string",
+          "enum": ["Ganjil", "Genap"]
+        },
+        "principalName": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "principalNip": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "updatedBy": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "schoolId",
+        "schoolName",
+        "schoolAddress",
+        "city",
+        "academicYear",
+        "semester",
+        "principalName",
+        "principalNip",
+        "updatedBy",
+        "updatedAt"
+      ]
+    },
+    "HomeroomTeacher": {
+      "title": "HomeroomTeacher",
+      "description": "Homeroom teacher name and NIP for each elementary class.",
+      "type": "object",
+      "properties": {
+        "schoolId": {
+          "type": "string",
+          "pattern": "^sd_utama$",
+          "maxLength": 32
+        },
+        "className": {
+          "type": "string",
+          "enum": [
+            "Kelas 1 A",
+            "Kelas 1 B",
+            "Kelas 2 A",
+            "Kelas 2 B",
+            "Kelas 3 A",
+            "Kelas 3 B",
+            "Kelas 4 A",
+            "Kelas 4 B",
+            "Kelas 5",
+            "Kelas 6 A",
+            "Kelas 6 B"
+          ]
+        },
+        "name": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "nip": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "updatedBy": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["schoolId", "className", "name", "nip", "updatedBy", "updatedAt"]
+    },
+    "Student": {
+      "title": "Student",
+      "description": "Student roster record assigned to a specific elementary class.",
+      "type": "object",
+      "properties": {
+        "schoolId": {
+          "type": "string",
+          "pattern": "^sd_utama$",
+          "maxLength": 32
+        },
+        "className": {
+          "type": "string",
+          "enum": [
+            "Kelas 1 A",
+            "Kelas 1 B",
+            "Kelas 2 A",
+            "Kelas 2 B",
+            "Kelas 3 A",
+            "Kelas 3 B",
+            "Kelas 4 A",
+            "Kelas 4 B",
+            "Kelas 5",
+            "Kelas 6 A",
+            "Kelas 6 B"
+          ]
+        },
+        "nis": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 30
+        },
+        "nisn": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 30
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "orderIndex": {
+          "type": "number"
+        },
+        "createdBy": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedBy": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "schoolId",
+        "className",
+        "nis",
+        "nisn",
+        "name",
+        "orderIndex",
+        "createdBy",
+        "createdAt",
+        "updatedBy",
+        "updatedAt"
+      ]
+    },
+    "AttendanceRecord": {
+      "title": "AttendanceRecord",
+      "description": "Daily attendance status and note for a single student on a specific date.",
+      "type": "object",
+      "properties": {
+        "schoolId": {
+          "type": "string",
+          "pattern": "^sd_utama$",
+          "maxLength": 32
+        },
+        "className": {
+          "type": "string",
+          "enum": [
+            "Kelas 1 A",
+            "Kelas 1 B",
+            "Kelas 2 A",
+            "Kelas 2 B",
+            "Kelas 3 A",
+            "Kelas 3 B",
+            "Kelas 4 A",
+            "Kelas 4 B",
+            "Kelas 5",
+            "Kelas 6 A",
+            "Kelas 6 B"
+          ]
+        },
+        "date": {
+          "type": "string",
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+          "maxLength": 10
+        },
+        "monthKey": {
+          "type": "string",
+          "pattern": "^\\d{4}-\\d{2}$",
+          "maxLength": 7
+        },
+        "studentId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "status": {
+          "type": "string",
+          "enum": ["H", "S", "I", "A"]
+        },
+        "note": {
+          "type": "string",
+          "maxLength": 200
+        },
+        "updatedBy": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "schoolId",
+        "className",
+        "date",
+        "monthKey",
+        "studentId",
+        "status",
+        "note",
+        "updatedBy",
+        "updatedAt"
+      ]
+    },
+    "Holiday": {
+      "title": "Holiday",
+      "description": "Custom school holiday, collective leave (Cuti Bersama), or regional holiday date.",
+      "type": "object",
+      "properties": {
+        "schoolId": {
+          "type": "string",
+          "pattern": "^sd_utama$",
+          "maxLength": 32
+        },
+        "date": {
+          "type": "string",
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+          "maxLength": 10
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 150
+        },
+        "createdBy": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedBy": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "schoolId",
+        "date",
+        "name",
+        "createdBy",
+        "createdAt",
+        "updatedBy",
+        "updatedAt"
+      ]
+    },
+    "AppConfig": {
+      "title": "AppConfig",
+      "description": "Shared real-time application title, navigation menu labels, visibility toggles, and sync tokens controlled by Admins.",
+      "type": "object",
+      "properties": {
+        "schoolId": {
+          "type": "string",
+          "pattern": "^sd_utama$",
+          "maxLength": 32
+        },
+        "appName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "homeLabel": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 50
+        },
+        "settingsLabel": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60
+        },
+        "rombelLabel": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 50
+        },
+        "dailyLabel": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 50
+        },
+        "recapLabel": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 50
+        },
+        "studentsLabel": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 50
+        },
+        "showVisiMisi": {
+          "type": "boolean"
+        },
+        "showDeveloperBanner": {
+          "type": "boolean"
+        },
+        "showLiveClock": {
+          "type": "boolean"
+        },
+        "announcementText": {
+          "type": "string",
+          "maxLength": 300
+        },
+        "configVersion": {
+          "type": "number"
+        },
+        "forceReloadToken": {
+          "type": "number"
+        },
+        "updatedBy": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "schoolId",
+        "appName",
+        "homeLabel",
+        "settingsLabel",
+        "rombelLabel",
+        "dailyLabel",
+        "recapLabel",
+        "studentsLabel",
+        "showVisiMisi",
+        "showDeveloperBanner",
+        "showLiveClock",
+        "announcementText",
+        "configVersion",
+        "forceReloadToken",
+        "updatedBy",
+        "updatedAt"
+      ]
+    },
+    "CustomMenu": {
+      "title": "CustomMenu",
+      "description": "Dynamic custom sidebar menu added by Admin (information page or external HTTPS link) synced across all linked apps.",
+      "type": "object",
+      "properties": {
+        "schoolId": {
+          "type": "string",
+          "pattern": "^sd_utama$",
+          "maxLength": 32
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60
+        },
+        "menuType": {
+          "type": "string",
+          "enum": ["page", "link"]
+        },
+        "content": {
+          "type": "string",
+          "maxLength": 2000
+        },
+        "url": {
+          "type": "string",
+          "maxLength": 300
+        },
+        "orderIndex": {
+          "type": "number"
+        },
+        "isVisible": {
+          "type": "boolean"
+        },
+        "createdBy": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedBy": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "schoolId",
+        "title",
+        "menuType",
+        "content",
+        "url",
+        "orderIndex",
+        "isVisible",
+        "createdBy",
+        "createdAt",
+        "updatedBy",
+        "updatedAt"
+      ]
+    },
+    "Announcement": {
+      "title": "Announcement",
+      "description": "School announcement created and managed exclusively by Admins.",
+      "type": "object",
+      "properties": {
+        "schoolId": {
+          "type": "string",
+          "pattern": "^sd_utama$",
+          "maxLength": 32
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "content": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 2000
+        },
+        "priority": {
+          "type": "string",
+          "enum": ["normal", "penting"]
+        },
+        "isPinned": {
+          "type": "boolean"
+        },
+        "authorName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "createdBy": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedBy": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "schoolId",
+        "title",
+        "content",
+        "priority",
+        "isPinned",
+        "authorName",
+        "createdBy",
+        "createdAt",
+        "updatedBy",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Authenticated user profile documents isolated per user."
+    },
+    "/admins/{userId}": {
+      "schema": { "$ref": "#/entities/AdminEntry" },
+      "description": "Explicit admin membership documents."
+    },
+    "/school_settings/{settingId}": {
+      "schema": { "$ref": "#/entities/SchoolSettings" },
+      "description": "Shared school identity and principal settings."
+    },
+    "/homeroom_teachers/{classSlug}": {
+      "schema": { "$ref": "#/entities/HomeroomTeacher" },
+      "description": "Shared homeroom teacher records keyed by class slug."
+    },
+    "/students/{studentId}": {
+      "schema": { "$ref": "#/entities/Student" },
+      "description": "Shared student roster across all 11 elementary classes."
+    },
+    "/attendance/{attendanceId}": {
+      "schema": { "$ref": "#/entities/AttendanceRecord" },
+      "description": "Shared daily student attendance records."
+    },
+    "/holidays/{holidayId}": {
+      "schema": { "$ref": "#/entities/Holiday" },
+      "description": "Shared custom school holidays and collective leave dates."
+    },
+    "/app_config/{configId}": {
+      "schema": { "$ref": "#/entities/AppConfig" },
+      "description": "Shared real-time dynamic app & menu configuration controlled by Admin."
+    },
+    "/custom_menus/{menuId}": {
+      "schema": { "$ref": "#/entities/CustomMenu" },
+      "description": "Shared dynamic custom sidebar menus created by Admin."
+    },
+    "/announcements/{announcementId}": {
+      "schema": { "$ref": "#/entities/Announcement" },
+      "description": "Shared school announcements writable only by Admin."
+    }
+  }
+}

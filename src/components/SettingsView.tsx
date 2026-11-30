@@ -1,0 +1,1078 @@
+import React, { useEffect, useMemo, useState } from 'react';
+import {
+  CalendarOff,
+  CloudUpload,
+  Download,
+  Eye,
+  EyeOff,
+  Layers,
+  Pencil,
+  Plus,
+  RefreshCw,
+  Save,
+  ShieldCheck,
+  Trash2,
+  X,
+} from 'lucide-react';
+import {
+  broadcastGlobalReloadInFirestore,
+  createCustomMenuInFirestore,
+  createHolidayInFirestore,
+  deleteCustomMenuInFirestore,
+  deleteHolidayInFirestore,
+  migrateLegacyLocalStorageToFirestore,
+  saveAppConfigInFirestore,
+  saveSchoolSettingsOnly,
+  updateCustomMenuInFirestore,
+} from '../services/firestoreService';
+import {
+  getLocalDateISO,
+  SCHOOL_LOGO_URL,
+  type AppConfig,
+  type AttendanceRecord,
+  type ClassName,
+  type CustomMenuItem,
+  type HolidayItem,
+  type HomeroomTeacher,
+  type SchoolSettings,
+  type Student,
+} from '../types';
+import { formatIndonesianDateWithDay, getHolidaysForYear } from '../utils/holidays';
+import { useToast } from './Toast';
+
+interface SettingsViewProps {
+  settings: SchoolSettings;
+  hasExistingSettings: boolean;
+  appConfig: AppConfig;
+  hasExistingAppConfig: boolean;
+  customMenus: CustomMenuItem[];
+  isAdmin: boolean;
+  teachersByClass: Partial<Record<ClassName, HomeroomTeacher>>;
+  allStudents: Student[];
+  attendanceRecords: AttendanceRecord[];
+  customHolidays: HolidayItem[];
+  uid: string;
+}
+
+export const SettingsView: React.FC<SettingsViewProps> = ({
+  settings,
+  hasExistingSettings,
+  appConfig,
+  hasExistingAppConfig,
+  customMenus,
+  isAdmin,
+  teachersByClass,
+  allStudents,
+  attendanceRecords,
+  customHolidays,
+  uid,
+}) => {
+  const { showToast } = useToast();
+  const [saving, setSaving] = useState(false);
+  const [migrating, setMigrating] = useState(false);
+  const [hasLegacyData, setHasLegacyData] = useState(false);
+
+  const [menuConfigForm, setMenuConfigForm] = useState<AppConfig>(appConfig);
+  const [savingAppConfig, setSavingAppConfig] = useState(false);
+  const [broadcastingReload, setBroadcastingReload] = useState(false);
+
+  const [editingMenuId, setEditingMenuId] = useState<string | null>(null);
+  const [customMenuTitle, setCustomMenuTitle] = useState('');
+  const [customMenuType, setCustomMenuType] = useState<'page' | 'link'>('page');
+  const [customMenuContent, setCustomMenuContent] = useState('');
+  const [customMenuUrl, setCustomMenuUrl] = useState('');
+  const [customMenuOrder, setCustomMenuOrder] = useState<number>(10);
+  const [customMenuVisible, setCustomMenuVisible] = useState(true);
+  const [savingCustomMenu, setSavingCustomMenu] = useState(false);
+  const [deletingMenuId, setDeletingMenuId] = useState<string | null>(null);
+
+  const currentYear = new Date().getFullYear();
+  const [holidayYear, setHolidayYear] = useState<number>(currentYear);
+  const [newHolidayDate, setNewHolidayDate] = useState<string>(getLocalDateISO());
+  const [newHolidayName, setNewHolidayName] = useState<string>('');
+  const [savingHoliday, setSavingHoliday] = useState(false);
+  const [deletingHolidayId, setDeletingHolidayId] = useState<string | null>(null);
+
+  const [formSettings, setFormSettings] = useState<SchoolSettings>(settings);
+
+  useEffect(() => {
+    setFormSettings(settings);
+  }, [settings]);
+
+  useEffect(() => {
+    setMenuConfigForm(appConfig);
+  }, [appConfig]);
+
+  useEffect(() => {
+    try {
+      const raw = localStorage.getItem('sd_absensi_app_v1');
+      setHasLegacyData(Boolean(raw));
+    } catch {
+      setHasLegacyData(false);
+    }
+  }, []);
+
+  const holidayYearOptions = useMemo(() => {
+    const years = new Set<number>([2025, 2026, 2027, 2028, currentYear]);
+    customHolidays.forEach((h) => {
+      const y = Number(h.date.slice(0, 4));
+      if (!Number.isNaN(y)) years.add(y);
+    });
+    return Array.from(years).sort((a, b) => a - b);
+  }, [currentYear, customHolidays]);
+
+  const holidaysInYear = useMemo(
+    () => getHolidaysForYear(holidayYear, customHolidays),
+    [holidayYear, customHolidays]
+  );
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setSaving(true);
+    try {
+      await saveSchoolSettingsOnly({
+        settings: formSettings,
+        hasExistingSettings,
+        uid,
+      });
+      showToast('Pengaturan Sekolah dan Kepala Sekolah tersimpan ke Cloud Firestore.', 'success');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleAddHoliday = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(newHolidayDate) || !newHolidayName.trim()) {
+      showToast('Tanggal dan keterangan hari libur wajib diisi.', 'error');
+      return;
+    }
+    setSavingHoliday(true);
+    try {
+      await createHolidayInFirestore({
+        date: newHolidayDate,
+        name: newHolidayName.trim(),
+        uid,
+      });
+      const addedYear = Number(newHolidayDate.slice(0, 4));
+      if (!Number.isNaN(addedYear)) setHolidayYear(addedYear);
+      setNewHolidayName('');
+      showToast('Hari libur tambahan berhasil disimpan ke Cloud Firestore.', 'success');
+    } finally {
+      setSavingHoliday(false);
+    }
+  };
+
+  const handleDeleteCustomHoliday = async (id: string) => {
+    setDeletingHolidayId(id);
+    try {
+      await deleteHolidayInFirestore(id);
+      showToast('Hari libur tambahan telah dihapus.', 'info');
+    } finally {
+      setDeletingHolidayId(null);
+    }
+  };
+
+  const handleExportJson = () => {
+    const payload = {
+      exportedAt: new Date().toISOString(),
+      settings: formSettings,
+      homeroomTeachers: teachersByClass,
+      students: allStudents,
+      attendance: attendanceRecords,
+      customHolidays,
+    };
+    const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `Backup_Absensi_SD_${getLocalDateISO()}.json`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
+    showToast('File backup JSON berhasil diunduh.', 'success');
+  };
+
+  const handleMigrateLegacy = async () => {
+    const raw = localStorage.getItem('sd_absensi_app_v1');
+    if (!raw) {
+      showToast('Tidak ditemukan data lokal lama.', 'info');
+      return;
+    }
+    setMigrating(true);
+    try {
+      const res = await migrateLegacyLocalStorageToFirestore({
+        rawJson: raw,
+        uid,
+        hasExistingSettings,
+        existingTeacherClasses: new Set(
+          Object.keys(teachersByClass) as ClassName[]
+        ),
+      });
+      showToast(
+        `Berhasil mengunggah ${res.studentCount} siswa dan ${res.attendanceCount} catatan absensi ke Cloud Firestore.`,
+        'success'
+      );
+    } finally {
+      setMigrating(false);
+    }
+  };
+
+  const resetCustomMenuForm = () => {
+    setEditingMenuId(null);
+    setCustomMenuTitle('');
+    setCustomMenuType('page');
+    setCustomMenuContent('');
+    setCustomMenuUrl('');
+    setCustomMenuOrder((customMenus.length + 1) * 10);
+    setCustomMenuVisible(true);
+  };
+
+  const handleSaveAppConfig = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!isAdmin) return;
+    setSavingAppConfig(true);
+    try {
+      await saveAppConfigInFirestore({
+        config: menuConfigForm,
+        hasExistingAppConfig,
+        uid,
+      });
+      showToast(
+        'Pembaruan menu & konfigurasi tersimpan dan langsung disinkronkan ke seluruh aplikasi tertaut.',
+        'success'
+      );
+    } finally {
+      setSavingAppConfig(false);
+    }
+  };
+
+  const handleBroadcastGlobalReload = async () => {
+    if (!isAdmin) return;
+    setBroadcastingReload(true);
+    try {
+      await broadcastGlobalReloadInFirestore({
+        config: menuConfigForm,
+        hasExistingAppConfig,
+        uid,
+      });
+      showToast(
+        'Sinyal muat ulang versi terbaru dikirim ke seluruh aplikasi Netlify, Firebase, dan PWA yang aktif.',
+        'success'
+      );
+    } finally {
+      setBroadcastingReload(false);
+    }
+  };
+
+  const handleSaveCustomMenu = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!isAdmin) return;
+    if (!customMenuTitle.trim()) {
+      showToast('Judul menu tambahan wajib diisi.', 'error');
+      return;
+    }
+    if (customMenuType === 'link' && !/^https:\/\/[^\s]+$/.test(customMenuUrl.trim())) {
+      showToast('URL tautan eksternal harus diawali dengan https:// dan tanpa spasi.', 'error');
+      return;
+    }
+    setSavingCustomMenu(true);
+    try {
+      if (editingMenuId) {
+        await updateCustomMenuInFirestore({
+          menuId: editingMenuId,
+          title: customMenuTitle.trim(),
+          menuType: customMenuType,
+          content: customMenuContent,
+          url: customMenuUrl.trim(),
+          orderIndex: Number.isFinite(customMenuOrder) ? customMenuOrder : 10,
+          isVisible: customMenuVisible,
+          uid,
+        });
+        showToast('Menu tambahan diperbarui ke seluruh aplikasi tertaut.', 'success');
+      } else {
+        await createCustomMenuInFirestore({
+          title: customMenuTitle.trim(),
+          menuType: customMenuType,
+          content: customMenuContent,
+          url: customMenuUrl.trim(),
+          orderIndex: Number.isFinite(customMenuOrder) ? customMenuOrder : 10,
+          isVisible: customMenuVisible,
+          uid,
+        });
+        showToast('Menu tambahan baru ditambahkan ke seluruh aplikasi tertaut.', 'success');
+      }
+      resetCustomMenuForm();
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Gagal menyimpan menu tambahan.', 'error');
+    } finally {
+      setSavingCustomMenu(false);
+    }
+  };
+
+  const handleStartEditMenu = (item: CustomMenuItem) => {
+    setEditingMenuId(item.id);
+    setCustomMenuTitle(item.title);
+    setCustomMenuType(item.menuType);
+    setCustomMenuContent(item.content);
+    setCustomMenuUrl(item.url);
+    setCustomMenuOrder(item.orderIndex);
+    setCustomMenuVisible(item.isVisible);
+  };
+
+  const handleToggleMenuVisibility = async (item: CustomMenuItem) => {
+    if (!isAdmin) return;
+    await updateCustomMenuInFirestore({
+      menuId: item.id,
+      title: item.title,
+      menuType: item.menuType,
+      content: item.content,
+      url: item.url,
+      orderIndex: item.orderIndex,
+      isVisible: !item.isVisible,
+      uid,
+    });
+    showToast(
+      `Menu "${item.title}" ${!item.isVisible ? 'ditampilkan' : 'disembunyikan'} di semua aplikasi tertaut.`,
+      'info'
+    );
+  };
+
+  const handleDeleteCustomMenu = async (menuId: string) => {
+    if (!isAdmin) return;
+    setDeletingMenuId(menuId);
+    try {
+      await deleteCustomMenuInFirestore(menuId);
+      if (editingMenuId === menuId) resetCustomMenuForm();
+      showToast('Menu tambahan berhasil dihapus dari semua aplikasi tertaut.', 'info');
+    } finally {
+      setDeletingMenuId(null);
+    }
+  };
+
+  return (
+    <section className="space-y-6">
+      <form onSubmit={handleSubmit} className="space-y-6">
+        {/* Identitas Sekolah & Kepala Sekolah */}
+        <div className="rounded-xl border border-slate-200 bg-white p-5 sm:p-6">
+          <div className="mb-5 flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 pb-4">
+            <div className="flex items-center gap-3.5">
+              <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-lg border border-slate-200 bg-white p-1">
+                <img
+                  src={SCHOOL_LOGO_URL}
+                  alt="Logo Resmi Sekolah"
+                  className="h-full w-full object-contain"
+                />
+              </div>
+              <div>
+                <h2 className="text-base font-bold text-navy-900">Identitas Sekolah &amp; Kepala Sekolah</h2>
+                <p className="mt-0.5 text-xs text-slate-500">
+                  Logo resmi dan data identitas ini tampil pada portal login, kop laporan, serta dokumen cetak seluruh akun.
+                </p>
+              </div>
+            </div>
+            <button
+              type="submit"
+              disabled={saving}
+              className="inline-flex h-10 shrink-0 items-center gap-2 whitespace-nowrap rounded-lg bg-navy-900 px-4 text-sm font-semibold text-white transition-colors hover:bg-navy-800 disabled:opacity-60"
+            >
+              <Save className="h-4 w-4" />
+              <span>{saving ? 'Menyimpan...' : 'Simpan Pengaturan'}</span>
+            </button>
+          </div>
+
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
+            <div className="sm:col-span-2">
+              <label htmlFor="set-school-name" className="mb-1.5 block text-xs font-semibold text-slate-700">
+                Nama Sekolah
+              </label>
+              <input
+                type="text"
+                id="set-school-name"
+                required
+                maxLength={150}
+                value={formSettings.schoolName}
+                onChange={(e) => setFormSettings((p) => ({ ...p, schoolName: e.target.value }))}
+                placeholder="Contoh: SD Negeri 01 Nusantara"
+                className="h-10 w-full rounded-lg border border-slate-200 px-3 text-sm text-slate-900 focus:border-navy-700 focus:outline-none focus:ring-2 focus:ring-navy-700/15"
+              />
+            </div>
+            <div>
+              <label htmlFor="set-city" className="mb-1.5 block text-xs font-semibold text-slate-700">
+                Kota / Kabupaten (Tempat Cetak)
+              </label>
+              <input
+                type="text"
+                id="set-city"
+                required
+                maxLength={100}
+                value={formSettings.city}
+                onChange={(e) => setFormSettings((p) => ({ ...p, city: e.target.value }))}
+                placeholder="Contoh: Jakarta"
+                className="h-10 w-full rounded-lg border border-slate-200 px-3 text-sm text-slate-900 focus:border-navy-700 focus:outline-none focus:ring-2 focus:ring-navy-700/15"
+              />
+            </div>
+            <div className="sm:col-span-2">
+              <label htmlFor="set-school-address" className="mb-1.5 block text-xs font-semibold text-slate-700">
+                Alamat Sekolah
+              </label>
+              <input
+                type="text"
+                id="set-school-address"
+                maxLength={250}
+                value={formSettings.schoolAddress}
+                onChange={(e) => setFormSettings((p) => ({ ...p, schoolAddress: e.target.value }))}
+                placeholder="Contoh: Jl. Pendidikan No. 12, Kec. Merdeka"
+                className="h-10 w-full rounded-lg border border-slate-200 px-3 text-sm text-slate-900 focus:border-navy-700 focus:outline-none focus:ring-2 focus:ring-navy-700/15"
+              />
+            </div>
+            <div className="grid grid-cols-2 gap-3">
+              <div>
+                <label htmlFor="set-academic-year" className="mb-1.5 block text-xs font-semibold text-slate-700">
+                  Tahun Pelajaran
+                </label>
+                <input
+                  type="text"
+                  id="set-academic-year"
+                  required
+                  maxLength={30}
+                  value={formSettings.academicYear}
+                  onChange={(e) => setFormSettings((p) => ({ ...p, academicYear: e.target.value }))}
+                  placeholder="2026/2027"
+                  className="h-10 w-full rounded-lg border border-slate-200 px-3 font-mono text-sm text-slate-900 focus:border-navy-700 focus:outline-none focus:ring-2 focus:ring-navy-700/15"
+                />
+              </div>
+              <div>
+                <label htmlFor="set-semester" className="mb-1.5 block text-xs font-semibold text-slate-700">
+                  Semester
+                </label>
+                <select
+                  id="set-semester"
+                  value={formSettings.semester}
+                  onChange={(e) =>
+                    setFormSettings((p) => ({
+                      ...p,
+                      semester: e.target.value === 'Genap' ? 'Genap' : 'Ganjil',
+                    }))
+                  }
+                  className="h-10 w-full rounded-lg border border-slate-200 bg-white px-3 text-sm text-slate-900 focus:border-navy-700 focus:outline-none focus:ring-2 focus:ring-navy-700/15"
+                >
+                  <option value="Ganjil">Ganjil</option>
+                  <option value="Genap">Genap</option>
+                </select>
+              </div>
+            </div>
+
+            <div className="sm:col-span-2">
+              <label htmlFor="set-principal-name" className="mb-1.5 block text-xs font-semibold text-slate-700">
+                Nama Kepala Sekolah (Beserta Gelar)
+              </label>
+              <input
+                type="text"
+                id="set-principal-name"
+                maxLength={120}
+                value={formSettings.principalName}
+                onChange={(e) => setFormSettings((p) => ({ ...p, principalName: e.target.value }))}
+                placeholder="Contoh: Drs. H. Ahmad Fauzi, M.Pd."
+                className="h-10 w-full rounded-lg border border-slate-200 px-3 text-sm text-slate-900 focus:border-navy-700 focus:outline-none focus:ring-2 focus:ring-navy-700/15"
+              />
+            </div>
+            <div>
+              <label htmlFor="set-principal-nip" className="mb-1.5 block text-xs font-semibold text-slate-700">
+                NIP Kepala Sekolah
+              </label>
+              <input
+                type="text"
+                id="set-principal-nip"
+                maxLength={40}
+                value={formSettings.principalNip}
+                onChange={(e) => setFormSettings((p) => ({ ...p, principalNip: e.target.value }))}
+                placeholder="Contoh: 196805121994031004"
+                className="h-10 w-full rounded-lg border border-slate-200 px-3 font-mono text-sm text-slate-900 focus:border-navy-700 focus:outline-none focus:ring-2 focus:ring-navy-700/15"
+              />
+            </div>
+          </div>
+        </div>
+      </form>
+
+      {/* Kalender Hari Libur Nasional, Akhir Pekan & Cuti Bersama */}
+      <div className="rounded-xl border border-slate-200 bg-white p-5 sm:p-6">
+        <div className="mb-5 flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 pb-4">
+          <div className="flex items-start gap-3">
+            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-rose-50 text-rose-600">
+              <CalendarOff className="h-5 w-5" />
+            </div>
+            <div>
+              <h2 className="text-base font-bold text-navy-900">
+                Kalender Hari Libur Nasional, Akhir Pekan &amp; Cuti Bersama
+              </h2>
+              <p className="mt-0.5 text-xs text-slate-500">
+                Hari <strong>Sabtu &amp; Minggu</strong> serta Hari Libur Nasional Indonesia otomatis ditandai libur pada Absensi Harian dan Rekap Kehadiran. Tambahkan Cuti Bersama atau Libur Sekolah di bawah ini jika diperlukan.
+              </p>
+            </div>
+          </div>
+          <div className="flex items-center gap-2">
+            <label htmlFor="holiday-year-filter" className="text-xs font-medium text-slate-600">
+              Tahun:
+            </label>
+            <select
+              id="holiday-year-filter"
+              value={holidayYear}
+              onChange={(e) => setHolidayYear(Number(e.target.value))}
+              className="h-9 rounded-lg border border-slate-200 bg-white px-3 font-mono text-sm font-semibold text-slate-900 focus:border-navy-700 focus:outline-none"
+            >
+              {holidayYearOptions.map((y) => (
+                <option key={y} value={y}>
+                  {y}
+                </option>
+              ))}
+            </select>
+          </div>
+        </div>
+
+        {/* Form Tambah Cuti Bersama / Libur Sekolah */}
+        <form
+          onSubmit={handleAddHoliday}
+          className="mb-5 grid grid-cols-1 gap-3 rounded-lg border border-slate-200 bg-slate-50/60 p-4 sm:grid-cols-12 sm:items-end"
+        >
+          <div className="sm:col-span-3">
+            <label htmlFor="custom-holiday-date" className="mb-1 block text-xs font-semibold text-slate-700">
+              Tanggal Libur Tambahan
+            </label>
+            <input
+              id="custom-holiday-date"
+              type="date"
+              required
+              value={newHolidayDate}
+              onChange={(e) => setNewHolidayDate(e.target.value)}
+              className="h-9 w-full rounded-md border border-slate-200 bg-white px-3 font-mono text-sm text-slate-900 focus:border-navy-700 focus:outline-none focus:ring-1 focus:ring-navy-700"
+            />
+          </div>
+          <div className="sm:col-span-6">
+            <label htmlFor="custom-holiday-name" className="mb-1 block text-xs font-semibold text-slate-700">
+              Nama Hari Libur / Cuti Bersama
+            </label>
+            <input
+              id="custom-holiday-name"
+              type="text"
+              required
+              maxLength={150}
+              value={newHolidayName}
+              onChange={(e) => setNewHolidayName(e.target.value)}
+              placeholder="Contoh: Cuti Bersama Idulfitri / Libur Awal Puasa"
+              className="h-9 w-full rounded-md border border-slate-200 bg-white px-3 text-sm text-slate-900 placeholder:text-slate-400 focus:border-navy-700 focus:outline-none focus:ring-1 focus:ring-navy-700"
+            />
+          </div>
+          <div className="sm:col-span-3">
+            <button
+              type="submit"
+              disabled={savingHoliday}
+              className="inline-flex h-9 w-full items-center justify-center gap-1.5 whitespace-nowrap rounded-md bg-navy-900 px-3 text-xs font-semibold text-white transition-colors hover:bg-navy-800 disabled:opacity-60"
+            >
+              <Plus className="h-4 w-4" />
+              <span>{savingHoliday ? 'Menambah...' : 'Tambah Libur'}</span>
+            </button>
+          </div>
+        </form>
+
+        {/* Daftar Hari Libur Tahun Terpilih */}
+        <div className="overflow-x-auto rounded-lg border border-slate-200">
+          <table className="w-full min-w-[560px] border-collapse text-left text-xs">
+            <thead className="border-b border-slate-200 bg-slate-50 font-semibold text-slate-700">
+              <tr>
+                <th className="w-10 px-3 py-2.5 text-center">No</th>
+                <th className="w-56 px-3 py-2.5">Hari &amp; Tanggal</th>
+                <th className="px-3 py-2.5">Keterangan Hari Libur</th>
+                <th className="w-36 px-3 py-2.5">Sumber</th>
+                <th className="w-20 px-3 py-2.5 text-center">Aksi</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-100">
+              {holidaysInYear.map((item, idx) => (
+                <tr key={item.id} className="hover:bg-slate-50/70">
+                  <td className="px-3 py-2 text-center font-mono tabular-nums text-slate-500">{idx + 1}</td>
+                  <td className="whitespace-nowrap px-3 py-2 font-medium text-slate-800">
+                    {formatIndonesianDateWithDay(item.date)}
+                  </td>
+                  <td className="px-3 py-2 font-medium text-slate-900">{item.name}</td>
+                  <td className="px-3 py-2 text-slate-600">
+                    {item.isBuiltIn ? 'Libur Nasional' : 'Tambahan Sekolah'}
+                  </td>
+                  <td className="px-3 py-2 text-center">
+                    {item.isBuiltIn ? (
+                      <span className="text-slate-400">—</span>
+                    ) : (
+                      <button
+                        type="button"
+                        disabled={deletingHolidayId === item.id}
+                        onClick={() => handleDeleteCustomHoliday(item.id)}
+                        title="Hapus hari libur tambahan"
+                        className="inline-flex h-7 w-7 items-center justify-center rounded border border-rose-200 bg-rose-50 text-rose-700 hover:bg-rose-100 disabled:opacity-50"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </button>
+                    )}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      {/* Manajemen Menu & Pembaruan Aplikasi Real-Time (Khusus Admin) */}
+      <div className="rounded-xl border border-slate-200 bg-white p-5 sm:p-6">
+        <div className="mb-5 flex flex-wrap items-start justify-between gap-3 border-b border-slate-100 pb-4">
+          <div className="flex items-start gap-3">
+            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-navy-900 text-white">
+              <Layers className="h-5 w-5" />
+            </div>
+            <div>
+              <h2 className="text-base font-bold text-navy-900">
+                Manajemen Menu &amp; Sinkronisasi Otomatis Aplikasi Tertaut
+              </h2>
+              <p className="mt-0.5 text-xs text-slate-500">
+                Setiap perubahan menu, label, pengumuman, atau penambahan menu baru di sini langsung tersinkronisasi otomatis secara real-time ke seluruh perangkat dan domain tertaut (Netlify, Firebase Hosting, Cloud Run, &amp; PWA).
+              </p>
+            </div>
+          </div>
+          <div className="text-right font-mono text-xs text-slate-500">
+            Versi Konfigurasi: <span className="font-bold text-navy-900 tabular-nums">v{appConfig.configVersion}</span>
+          </div>
+        </div>
+
+        {!isAdmin ? (
+          <div className="flex items-start gap-3 rounded-lg border border-slate-200 bg-slate-50 p-4 text-xs text-slate-700">
+            <ShieldCheck className="mt-0.5 h-4 w-4 shrink-0 text-navy-700" />
+            <p>
+              Pengaturan struktur menu, penambahan menu dinamis, dan siaran pembaruan otomatis hanya dapat diubah oleh akun <strong>Admin Sekolah</strong>. Perubahan dari Admin akan otomatis muncul di layar Anda secara langsung.
+            </p>
+          </div>
+        ) : (
+          <div className="space-y-6">
+            {/* Form Label Menu Utama & Pengumuman */}
+            <form onSubmit={handleSaveAppConfig} className="space-y-4">
+              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
+                <div className="sm:col-span-2">
+                  <label htmlFor="cfg-app-name" className="mb-1.5 block text-xs font-semibold text-slate-700">
+                    Nama Aplikasi di Header &amp; Sidebar
+                  </label>
+                  <input
+                    id="cfg-app-name"
+                    type="text"
+                    required
+                    maxLength={80}
+                    value={menuConfigForm.appName}
+                    onChange={(e) => setMenuConfigForm((p) => ({ ...p, appName: e.target.value }))}
+                    className="h-10 w-full rounded-lg border border-slate-200 px-3 text-sm text-slate-900 focus:border-navy-700 focus:outline-none focus:ring-2 focus:ring-navy-700/15"
+                  />
+                </div>
+                <div>
+                  <label htmlFor="cfg-home-label" className="mb-1.5 block text-xs font-semibold text-slate-700">
+                    Label Menu Beranda
+                  </label>
+                  <input
+                    id="cfg-home-label"
+                    type="text"
+                    required
+                    maxLength={50}
+                    value={menuConfigForm.homeLabel}
+                    onChange={(e) => setMenuConfigForm((p) => ({ ...p, homeLabel: e.target.value }))}
+                    className="h-10 w-full rounded-lg border border-slate-200 px-3 text-sm text-slate-900 focus:border-navy-700 focus:outline-none focus:ring-2 focus:ring-navy-700/15"
+                  />
+                </div>
+                <div>
+                  <label htmlFor="cfg-rombel-label" className="mb-1.5 block text-xs font-semibold text-slate-700">
+                    Label Menu Rombongan Belajar
+                  </label>
+                  <input
+                    id="cfg-rombel-label"
+                    type="text"
+                    required
+                    maxLength={50}
+                    value={menuConfigForm.rombelLabel}
+                    onChange={(e) => setMenuConfigForm((p) => ({ ...p, rombelLabel: e.target.value }))}
+                    className="h-10 w-full rounded-lg border border-slate-200 px-3 text-sm text-slate-900 focus:border-navy-700 focus:outline-none focus:ring-2 focus:ring-navy-700/15"
+                  />
+                </div>
+                <div>
+                  <label htmlFor="cfg-settings-label" className="mb-1.5 block text-xs font-semibold text-slate-700">
+                    Label Menu Pengaturan Sekolah
+                  </label>
+                  <input
+                    id="cfg-settings-label"
+                    type="text"
+                    required
+                    maxLength={60}
+                    value={menuConfigForm.settingsLabel}
+                    onChange={(e) => setMenuConfigForm((p) => ({ ...p, settingsLabel: e.target.value }))}
+                    className="h-10 w-full rounded-lg border border-slate-200 px-3 text-sm text-slate-900 focus:border-navy-700 focus:outline-none focus:ring-2 focus:ring-navy-700/15"
+                  />
+                </div>
+                <div>
+                  <label htmlFor="cfg-daily-label" className="mb-1.5 block text-xs font-semibold text-slate-700">
+                    Label Tab Absensi Harian
+                  </label>
+                  <input
+                    id="cfg-daily-label"
+                    type="text"
+                    required
+                    maxLength={50}
+                    value={menuConfigForm.dailyLabel}
+                    onChange={(e) => setMenuConfigForm((p) => ({ ...p, dailyLabel: e.target.value }))}
+                    className="h-10 w-full rounded-lg border border-slate-200 px-3 text-sm text-slate-900 focus:border-navy-700 focus:outline-none focus:ring-2 focus:ring-navy-700/15"
+                  />
+                </div>
+                <div>
+                  <label htmlFor="cfg-recap-label" className="mb-1.5 block text-xs font-semibold text-slate-700">
+                    Label Tab Rekap Kehadiran
+                  </label>
+                  <input
+                    id="cfg-recap-label"
+                    type="text"
+                    required
+                    maxLength={50}
+                    value={menuConfigForm.recapLabel}
+                    onChange={(e) => setMenuConfigForm((p) => ({ ...p, recapLabel: e.target.value }))}
+                    className="h-10 w-full rounded-lg border border-slate-200 px-3 text-sm text-slate-900 focus:border-navy-700 focus:outline-none focus:ring-2 focus:ring-navy-700/15"
+                  />
+                </div>
+                <div>
+                  <label htmlFor="cfg-students-label" className="mb-1.5 block text-xs font-semibold text-slate-700">
+                    Label Tab Data Siswa
+                  </label>
+                  <input
+                    id="cfg-students-label"
+                    type="text"
+                    required
+                    maxLength={50}
+                    value={menuConfigForm.studentsLabel}
+                    onChange={(e) => setMenuConfigForm((p) => ({ ...p, studentsLabel: e.target.value }))}
+                    className="h-10 w-full rounded-lg border border-slate-200 px-3 text-sm text-slate-900 focus:border-navy-700 focus:outline-none focus:ring-2 focus:ring-navy-700/15"
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+                <label className="flex cursor-pointer items-center gap-2.5 rounded-lg border border-slate-200 bg-slate-50/70 px-3.5 py-2.5 text-xs font-medium text-slate-800">
+                  <input
+                    type="checkbox"
+                    checked={menuConfigForm.showDeveloperBanner}
+                    onChange={(e) =>
+                      setMenuConfigForm((p) => ({ ...p, showDeveloperBanner: e.target.checked }))
+                    }
+                    className="h-4 w-4 rounded border-slate-300 text-navy-900 focus:ring-navy-700"
+                  />
+                  <span>Tampilkan Sambutan Pengembang (Beranda)</span>
+                </label>
+                <label className="flex cursor-pointer items-center gap-2.5 rounded-lg border border-slate-200 bg-slate-50/70 px-3.5 py-2.5 text-xs font-medium text-slate-800">
+                  <input
+                    type="checkbox"
+                    checked={menuConfigForm.showVisiMisi}
+                    onChange={(e) =>
+                      setMenuConfigForm((p) => ({ ...p, showVisiMisi: e.target.checked }))
+                    }
+                    className="h-4 w-4 rounded border-slate-300 text-navy-900 focus:ring-navy-700"
+                  />
+                  <span>Tampilkan Visi, Misi &amp; Tujuan (Beranda)</span>
+                </label>
+                <label className="flex cursor-pointer items-center gap-2.5 rounded-lg border border-slate-200 bg-slate-50/70 px-3.5 py-2.5 text-xs font-medium text-slate-800">
+                  <input
+                    type="checkbox"
+                    checked={menuConfigForm.showLiveClock}
+                    onChange={(e) =>
+                      setMenuConfigForm((p) => ({ ...p, showLiveClock: e.target.checked }))
+                    }
+                    className="h-4 w-4 rounded border-slate-300 text-navy-900 focus:ring-navy-700"
+                  />
+                  <span>Tampilkan Jam Digital Real-Time</span>
+                </label>
+              </div>
+
+              <div>
+                <label htmlFor="cfg-announcement" className="mb-1.5 block text-xs font-semibold text-slate-700">
+                  Pengumuman Sekolah di Beranda Awal (Opsional, Maks. 300 Karakter)
+                </label>
+                <textarea
+                  id="cfg-announcement"
+                  rows={2}
+                  maxLength={300}
+                  value={menuConfigForm.announcementText}
+                  onChange={(e) =>
+                    setMenuConfigForm((p) => ({ ...p, announcementText: e.target.value }))
+                  }
+                  placeholder="Kosongkan jika tidak ada pengumuman. Jika diisi, langsung muncul di Beranda seluruh perangkat."
+                  className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm text-slate-900 placeholder:text-slate-400 focus:border-navy-700 focus:outline-none focus:ring-2 focus:ring-navy-700/15"
+                />
+              </div>
+
+              <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-100 pt-4">
+                <button
+                  type="button"
+                  disabled={broadcastingReload}
+                  onClick={handleBroadcastGlobalReload}
+                  className="inline-flex h-10 shrink-0 items-center gap-2 whitespace-nowrap rounded-lg border border-amber-300 bg-amber-50 px-3.5 text-xs font-semibold text-amber-900 transition-colors hover:bg-amber-100 disabled:opacity-60"
+                >
+                  <RefreshCw className={`h-4 w-4 ${broadcastingReload ? 'animate-spin' : ''}`} />
+                  <span>
+                    {broadcastingReload
+                      ? 'Mengirim Sinyal...'
+                      : 'Siarkan Muat Ulang Versi Terbaru ke Semua Perangkat'}
+                  </span>
+                </button>
+
+                <button
+                  type="submit"
+                  disabled={savingAppConfig}
+                  className="inline-flex h-10 shrink-0 items-center gap-2 whitespace-nowrap rounded-lg bg-navy-900 px-4 text-sm font-semibold text-white transition-colors hover:bg-navy-800 disabled:opacity-60"
+                >
+                  <Save className="h-4 w-4" />
+                  <span>
+                    {savingAppConfig
+                      ? 'Menyinkronkan...'
+                      : 'Terapkan & Sinkronkan ke Semua Aplikasi Tertaut'}
+                  </span>
+                </button>
+              </div>
+            </form>
+
+            {/* Penambahan & Pengelolaan Menu Tambahan Dinamis */}
+            <div className="border-t border-slate-200 pt-5">
+              <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <h3 className="text-sm font-bold text-navy-900">
+                    Tambah / Kelola Menu Sidebar Tambahan ({customMenus.length})
+                  </h3>
+                  <p className="mt-0.5 text-xs text-slate-500">
+                    Menu tambahan muncul otomatis di sidebar sebelah kiri pada seluruh aplikasi tertaut.
+                  </p>
+                </div>
+                {editingMenuId && (
+                  <button
+                    type="button"
+                    onClick={resetCustomMenuForm}
+                    className="inline-flex h-8 items-center gap-1 rounded-md border border-slate-200 bg-white px-2.5 text-xs font-medium text-slate-600 hover:bg-slate-50"
+                  >
+                    <X className="h-3.5 w-3.5" />
+                    <span>Batal Edit</span>
+                  </button>
+                )}
+              </div>
+
+              <form
+                onSubmit={handleSaveCustomMenu}
+                className="mb-5 grid grid-cols-1 gap-3 rounded-lg border border-slate-200 bg-slate-50/70 p-4 sm:grid-cols-12"
+              >
+                <div className="sm:col-span-5">
+                  <label htmlFor="cm-title" className="mb-1 block text-xs font-semibold text-slate-700">
+                    Nama Menu Baru
+                  </label>
+                  <input
+                    id="cm-title"
+                    type="text"
+                    required
+                    maxLength={60}
+                    value={customMenuTitle}
+                    onChange={(e) => setCustomMenuTitle(e.target.value)}
+                    placeholder="Contoh: Jadwal Ujian / Info Sekolah / Dapodik"
+                    className="h-9 w-full rounded-md border border-slate-200 bg-white px-3 text-sm text-slate-900 focus:border-navy-700 focus:outline-none focus:ring-1 focus:ring-navy-700"
+                  />
+                </div>
+                <div className="sm:col-span-3">
+                  <label htmlFor="cm-type" className="mb-1 block text-xs font-semibold text-slate-700">
+                    Jenis Menu
+                  </label>
+                  <select
+                    id="cm-type"
+                    value={customMenuType}
+                    onChange={(e) =>
+                      setCustomMenuType(e.target.value === 'link' ? 'link' : 'page')
+                    }
+                    className="h-9 w-full rounded-md border border-slate-200 bg-white px-3 text-sm text-slate-900 focus:border-navy-700 focus:outline-none"
+                  >
+                    <option value="page">Halaman Informasi</option>
+                    <option value="link">Tautan Eksternal (HTTPS)</option>
+                  </select>
+                </div>
+                <div className="sm:col-span-2">
+                  <label htmlFor="cm-order" className="mb-1 block text-xs font-semibold text-slate-700">
+                    Urutan
+                  </label>
+                  <input
+                    id="cm-order"
+                    type="number"
+                    min={0}
+                    max={1000}
+                    value={customMenuOrder}
+                    onChange={(e) => setCustomMenuOrder(Number(e.target.value))}
+                    className="h-9 w-full rounded-md border border-slate-200 bg-white px-3 font-mono text-sm text-slate-900 focus:border-navy-700 focus:outline-none"
+                  />
+                </div>
+                <div className="flex items-end sm:col-span-2">
+                  <label className="flex h-9 w-full cursor-pointer items-center justify-center gap-2 rounded-md border border-slate-200 bg-white px-2.5 text-xs font-medium text-slate-700">
+                    <input
+                      type="checkbox"
+                      checked={customMenuVisible}
+                      onChange={(e) => setCustomMenuVisible(e.target.checked)}
+                      className="h-4 w-4 rounded border-slate-300 text-navy-900"
+                    />
+                    <span>Tampilkan</span>
+                  </label>
+                </div>
+
+                {customMenuType === 'link' ? (
+                  <div className="sm:col-span-10">
+                    <label htmlFor="cm-url" className="mb-1 block text-xs font-semibold text-slate-700">
+                      URL Tujuan (Wajib diawali https://)
+                    </label>
+                    <input
+                      id="cm-url"
+                      type="url"
+                      required
+                      maxLength={300}
+                      value={customMenuUrl}
+                      onChange={(e) => setCustomMenuUrl(e.target.value)}
+                      placeholder="https://contoh-situs-sekolah.sch.id"
+                      className="h-9 w-full rounded-md border border-slate-200 bg-white px-3 font-mono text-xs text-slate-900 focus:border-navy-700 focus:outline-none focus:ring-1 focus:ring-navy-700"
+                    />
+                  </div>
+                ) : (
+                  <div className="sm:col-span-10">
+                    <label htmlFor="cm-content" className="mb-1 block text-xs font-semibold text-slate-700">
+                      Isi Konten Halaman Informasi
+                    </label>
+                    <textarea
+                      id="cm-content"
+                      rows={3}
+                      maxLength={2000}
+                      value={customMenuContent}
+                      onChange={(e) => setCustomMenuContent(e.target.value)}
+                      placeholder="Tuliskan informasi, pengumuman, tata tertib, atau jadwal kegiatan yang tampil saat menu diklik..."
+                      className="w-full rounded-md border border-slate-200 bg-white px-3 py-2 text-sm text-slate-900 focus:border-navy-700 focus:outline-none focus:ring-1 focus:ring-navy-700"
+                    />
+                  </div>
+                )}
+
+                <div className="flex items-end sm:col-span-2">
+                  <button
+                    type="submit"
+                    disabled={savingCustomMenu}
+                    className="inline-flex h-9 w-full items-center justify-center gap-1.5 whitespace-nowrap rounded-md bg-navy-900 px-3 text-xs font-semibold text-white transition-colors hover:bg-navy-800 disabled:opacity-60"
+                  >
+                    <Plus className="h-4 w-4" />
+                    <span>
+                      {savingCustomMenu
+                        ? 'Menyimpan...'
+                        : editingMenuId
+                        ? 'Perbarui Menu'
+                        : 'Tambah Menu'}
+                    </span>
+                  </button>
+                </div>
+              </form>
+
+              {customMenus.length > 0 && (
+                <div className="overflow-x-auto rounded-lg border border-slate-200">
+                  <table className="w-full min-w-[560px] border-collapse text-left text-xs">
+                    <thead className="border-b border-slate-200 bg-slate-50 font-semibold text-slate-700">
+                      <tr>
+                        <th className="w-16 px-3 py-2.5 text-center">Urutan</th>
+                        <th className="px-3 py-2.5">Nama Menu</th>
+                        <th className="w-36 px-3 py-2.5">Jenis</th>
+                        <th className="w-28 px-3 py-2.5">Status</th>
+                        <th className="w-32 px-3 py-2.5 text-center">Aksi</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100">
+                      {customMenus.map((item) => (
+                        <tr key={item.id} className="hover:bg-slate-50/70">
+                          <td className="px-3 py-2 text-center font-mono tabular-nums text-slate-500">
+                            {item.orderIndex}
+                          </td>
+                          <td className="px-3 py-2 font-semibold text-slate-900">{item.title}</td>
+                          <td className="px-3 py-2 text-slate-600">
+                            {item.menuType === 'link' ? 'Tautan HTTPS' : 'Halaman Info'}
+                          </td>
+                          <td className="px-3 py-2 text-slate-700">
+                            {item.isVisible ? 'Tampil' : 'Disembunyikan'}
+                          </td>
+                          <td className="px-3 py-2">
+                            <div className="flex items-center justify-center gap-1.5">
+                              <button
+                                type="button"
+                                onClick={() => handleToggleMenuVisibility(item)}
+                                title={item.isVisible ? 'Sembunyikan menu' : 'Tampilkan menu'}
+                                className="inline-flex h-7 w-7 items-center justify-center rounded border border-slate-200 bg-white text-slate-600 hover:bg-slate-100"
+                              >
+                                {item.isVisible ? (
+                                  <Eye className="h-3.5 w-3.5" />
+                                ) : (
+                                  <EyeOff className="h-3.5 w-3.5" />
+                                )}
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => handleStartEditMenu(item)}
+                                title="Edit menu"
+                                className="inline-flex h-7 w-7 items-center justify-center rounded border border-slate-200 bg-white text-navy-700 hover:bg-slate-100"
+                              >
+                                <Pencil className="h-3.5 w-3.5" />
+                              </button>
+                              <button
+                                type="button"
+                                disabled={deletingMenuId === item.id}
+                                onClick={() => handleDeleteCustomMenu(item.id)}
+                                title="Hapus menu"
+                                className="inline-flex h-7 w-7 items-center justify-center rounded border border-rose-200 bg-rose-50 text-rose-700 hover:bg-rose-100 disabled:opacity-50"
+                              >
+                                <Trash2 className="h-3.5 w-3.5" />
+                              </button>
+                            </div>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </div>
+          </div>
+        )}
+      </div>
+
+      {/* Export Backup & Optional Legacy Migration */}
+      <div className="rounded-xl border border-slate-200 bg-white p-5 sm:p-6">
+        <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+          <div>
+            <h3 className="text-sm font-bold text-navy-900">Cadangan Data &amp; Migrasi</h3>
+            <p className="mt-0.5 text-xs text-slate-500">
+              Ekspor salinan data Cloud saat ini ke file JSON atau unggah data lokal lama ke Cloud Firestore.
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center gap-2.5">
+            {hasLegacyData && (
+              <button
+                type="button"
+                disabled={migrating}
+                onClick={handleMigrateLegacy}
+                className="inline-flex h-10 shrink-0 items-center gap-2 whitespace-nowrap rounded-lg border border-navy-200 bg-navy-50 px-3.5 text-xs font-semibold text-navy-900 hover:bg-navy-100 disabled:opacity-60"
+              >
+                <CloudUpload className="h-4 w-4" />
+                <span>{migrating ? 'Mengunggah...' : 'Migrasikan Data Lokal ke Cloud'}</span>
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={handleExportJson}
+              className="inline-flex h-10 shrink-0 items-center gap-2 whitespace-nowrap rounded-lg border border-slate-200 bg-white px-3.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+            >
+              <Download className="h-4 w-4" />
+              <span>Unduh Backup (.json)</span>
+            </button>
+          </div>
+        </div>
+      </div>
+    </section>
+  );
+};

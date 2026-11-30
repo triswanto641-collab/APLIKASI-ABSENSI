@@ -1,0 +1,316 @@
+import React, { useMemo, useState } from 'react';
+import {
+  CalendarCheck2,
+  CalendarOff,
+  Compass,
+  GraduationCap,
+  Mail,
+  Maximize2,
+  Megaphone,
+  Target,
+  Users,
+  X,
+} from 'lucide-react';
+import {
+  CLASS_LIST,
+  getLocalDateISO,
+  SCHOOL_LOGO_URL,
+  SCHOOL_VISION_IMAGE_URL,
+  type AnnouncementItem,
+  type AppConfig,
+  type HolidayItem,
+  type SchoolSettings,
+  type Student,
+} from '../types';
+import { formatIndonesianDateWithDay, getDayHolidayInfo } from '../utils/holidays';
+import { DeveloperBanner } from './DeveloperBanner';
+
+interface HomeViewProps {
+  settings: SchoolSettings;
+  appConfig: AppConfig;
+  allStudents: Student[];
+  customHolidays: HolidayItem[];
+  latestAnnouncement?: AnnouncementItem;
+  onOpenAnnouncements?: () => void;
+}
+
+const MISI_SEKOLAH = [
+  'Membiasakan peserta didik mengamalkan ajaran agama dan menunjukkan akhlak mulia dalam kehidupan sehari-hari.',
+  'Menyelenggarakan pembelajaran yang menumbuhkan rasa ingin tahu, kemampuan bertanya, menganalisis informasi, memecahkan masalah, dan melakukan refleksi.',
+  'Mengembangkan kreativitas peserta didik melalui kegiatan seni, literasi, sains, teknologi sederhana, permainan edukatif, proyek, dan karya nyata.',
+  'Membudayakan perilaku hidup bersih dan sehat, aktivitas fisik, pola makan sehat, kesehatan diri, serta kepedulian terhadap lingkungan.',
+  'Menciptakan lingkungan belajar yang aman, nyaman, inklusif, ramah anak, bebas dari kekerasan dan perundungan.',
+  'Mengembangkan kolaborasi antara sekolah, orang tua, komite, dan masyarakat untuk mendukung perkembangan peserta didik.',
+  'Meningkatkan kompetensi guru melalui refleksi, kolaborasi sejawat, KKG, pelatihan, dan praktik pembelajaran yang berkelanjutan.',
+] as const;
+
+const TUJUAN_SEKOLAH = [
+  'Peserta didik memiliki keimanan, ketakwaan, dan akhlak mulia serta membiasakan perilaku baik.',
+  'Peserta didik mampu membaca, memahami, mengomunikasikan, dan menggunakan informasi secara tepat sesuai tahap perkembangannya.',
+  'Peserta didik mampu bernalar kritis melalui kegiatan mengamati, bertanya, mengumpulkan informasi, menganalisis, menyimpulkan, dan merefleksikan.',
+  'Peserta didik mampu memecahkan masalah kehidupan sehari-hari dengan strategi yang logis dan bertanggung jawab.',
+  'Peserta didik mampu menghasilkan gagasan, karya, atau solusi kreatif berdasarkan minat dan konteks lingkungan.',
+  'Peserta didik menerapkan kebiasaan hidup bersih dan sehat, aktif bergerak, menjaga kesehatan diri, dan peduli lingkungan.',
+  'Peserta didik mampu berkomunikasi dengan santun, bekerja sama, menghargai perbedaan, dan bertanggung jawab.',
+] as const;
+
+export const HomeView: React.FC<HomeViewProps> = ({
+  settings,
+  appConfig,
+  allStudents,
+  customHolidays,
+  latestAnnouncement,
+  onOpenAnnouncements,
+}) => {
+  const [posterZoomOpen, setPosterZoomOpen] = useState(false);
+
+  const todayISO = getLocalDateISO();
+  const todayInfo = useMemo(
+    () => getDayHolidayInfo(todayISO, customHolidays),
+    [todayISO, customHolidays]
+  );
+
+  return (
+    <section className="space-y-6">
+      {/* School Welcome Header Card */}
+      <div className="rounded-xl border border-slate-200 bg-white p-5 sm:p-6">
+        <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+          <div className="flex items-center gap-4">
+            <div className="flex h-16 w-16 shrink-0 items-center justify-center rounded-xl border border-slate-200 bg-white p-1 shadow-xs">
+              <img
+                src={SCHOOL_LOGO_URL}
+                alt="Logo Resmi Sekolah"
+                className="h-full w-full object-contain"
+              />
+            </div>
+            <div>
+              <p className="text-xs font-semibold uppercase tracking-wide text-navy-700">
+                Selamat Datang di Portal {appConfig.appName}
+              </p>
+              <h2 className="mt-0.5 text-lg font-bold text-navy-900 sm:text-xl">
+                {settings.schoolName}
+              </h2>
+              <p className="mt-0.5 text-xs text-slate-500">
+                {settings.schoolAddress} · Tahun Pelajaran {settings.academicYear} · Semester{' '}
+                {settings.semester}
+              </p>
+            </div>
+          </div>
+
+          <div className="rounded-lg border border-slate-200 bg-slate-50 px-4 py-2.5 text-xs">
+            <div className="flex items-center gap-2 font-semibold text-navy-900">
+              {todayInfo.isHoliday ? (
+                <CalendarOff className="h-4 w-4 text-rose-600" />
+              ) : (
+                <CalendarCheck2 className="h-4 w-4 text-emerald-600" />
+              )}
+              <span>{formatIndonesianDateWithDay(todayISO)}</span>
+            </div>
+            <p className="mt-0.5 text-slate-600">
+              {todayInfo.isHoliday ? `Hari Libur: ${todayInfo.reasons[0]}` : 'Hari Efektif Sekolah'}
+            </p>
+          </div>
+        </div>
+      </div>
+
+      {/* Pengumuman Real-Time dari Admin */}
+      {(latestAnnouncement || appConfig.announcementText.trim()) && (
+        <div className="rounded-xl border border-sky-200 bg-sky-50/80 p-4 sm:px-5">
+          <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+            <div className="flex items-start gap-3">
+              <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-sky-700 text-white">
+                <Megaphone className="h-4 w-4" />
+              </div>
+              <div className="min-w-0">
+                <p className="text-xs font-bold uppercase tracking-wide text-sky-900">
+                  {latestAnnouncement ? `Pengumuman: ${latestAnnouncement.title}` : 'Pengumuman Sekolah'}
+                </p>
+                <p className="mt-0.5 whitespace-pre-line text-sm leading-relaxed text-slate-800">
+                  {latestAnnouncement ? latestAnnouncement.content : appConfig.announcementText}
+                </p>
+              </div>
+            </div>
+            {onOpenAnnouncements && (
+              <button
+                type="button"
+                onClick={onOpenAnnouncements}
+                className="inline-flex h-8 shrink-0 items-center rounded-lg border border-sky-300 bg-white px-3 text-xs font-semibold text-sky-900 hover:bg-sky-100"
+              >
+                Buka Menu Pengumuman
+              </button>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* Sambutan Pengembang Aplikasi (Hanya di Tampilan Awal) */}
+      {appConfig.showDeveloperBanner && <DeveloperBanner />}
+
+      {/* Ringkasan Singkat Sekolah */}
+      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+        <div className="rounded-xl border border-slate-200 bg-white p-4">
+          <div className="flex items-center justify-between">
+            <p className="text-xs font-medium text-slate-500">{appConfig.rombelLabel}</p>
+            <GraduationCap className="h-4 w-4 text-navy-700" />
+          </div>
+          <p className="mt-1.5 font-mono text-2xl font-bold tabular-nums text-navy-900">
+            {CLASS_LIST.length}
+          </p>
+          <p className="mt-1 text-xs text-slate-500">Kelas 1 A hingga Kelas 6 B</p>
+        </div>
+
+        <div className="rounded-xl border border-slate-200 bg-white p-4">
+          <div className="flex items-center justify-between">
+            <p className="text-xs font-medium text-slate-500">Jumlah Siswa Terdaftar</p>
+            <Users className="h-4 w-4 text-navy-700" />
+          </div>
+          <p className="mt-1.5 font-mono text-2xl font-bold tabular-nums text-navy-900">
+            {allStudents.length}
+          </p>
+          <p className="mt-1 text-xs text-slate-500">Tersinkronisasi di Cloud Firestore</p>
+        </div>
+      </div>
+
+      {/* Visi, Misi dan Tujuan Sekolah (SD Negeri 06 Nyiur Melambai) */}
+      {appConfig.showVisiMisi && (
+      <div className="overflow-hidden rounded-xl border border-slate-200 bg-white">
+        {/* Banner Poster Header */}
+        <div className="border-b border-slate-200 bg-navy-900 px-5 py-4 text-white sm:px-6">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <p className="text-xs font-semibold uppercase tracking-wide text-blue-200">
+                SD Negeri 06 Nyiur Melambai · Kec. Jawai Selatan
+              </p>
+              <h3 className="mt-0.5 text-base font-bold tracking-tight sm:text-lg">
+                Visi, Misi dan Tujuan Sekolah
+              </h3>
+            </div>
+            <button
+              type="button"
+              onClick={() => setPosterZoomOpen(true)}
+              className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-white/10 px-3 text-xs font-semibold text-white ring-1 ring-white/20 transition-colors hover:bg-white/20"
+            >
+              <Maximize2 className="h-3.5 w-3.5" />
+              <span>Lihat Poster Penuh</span>
+            </button>
+          </div>
+        </div>
+
+        <div className="p-5 sm:p-6">
+          {/* Official Uploaded Poster Preview */}
+          <div className="mb-6 overflow-hidden rounded-xl border border-slate-200 bg-slate-50">
+            <button
+              type="button"
+              onClick={() => setPosterZoomOpen(true)}
+              className="group relative block w-full text-left focus:outline-none"
+              title="Klik untuk memperbesar poster Visi, Misi dan Tujuan Sekolah"
+            >
+              <img
+                src={SCHOOL_VISION_IMAGE_URL}
+                alt="Poster Visi, Misi dan Tujuan Sekolah SD Negeri 06 Nyiur Melambai"
+                className="mx-auto max-h-[520px] w-full object-contain"
+              />
+            </button>
+          </div>
+
+          {/* Visi Sekolah Highlight */}
+          <div className="mb-6 rounded-xl border border-sky-200 bg-sky-50/70 p-5 text-center">
+            <div className="inline-flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-navy-800">
+              <Compass className="h-4 w-4 text-sky-700" />
+              <span>Visi Sekolah</span>
+            </div>
+            <p className="mt-2 text-base font-bold uppercase tracking-wide text-navy-900 sm:text-lg">
+              &ldquo;Terwujudnya Peserta Didik yang Beriman, Bernalar Kritis, Kreatif, dan Sehat&rdquo;
+            </p>
+          </div>
+
+          {/* Misi & Tujuan Sekolah (2 Columns) */}
+          <div className="grid grid-cols-1 gap-5 lg:grid-cols-2">
+            <div className="rounded-xl border border-slate-200 bg-slate-50/60 p-5">
+              <div className="mb-3 flex items-center gap-2 border-b border-slate-200 pb-2.5">
+                <Target className="h-4 w-4 text-navy-800" />
+                <h4 className="text-sm font-bold uppercase tracking-wide text-navy-900">
+                  Misi Sekolah
+                </h4>
+              </div>
+              <ol className="space-y-2.5 text-xs leading-relaxed text-slate-700 sm:text-sm">
+                {MISI_SEKOLAH.map((item, idx) => (
+                  <li key={idx} className="flex items-start gap-2.5">
+                    <span className="mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded bg-navy-900 font-mono text-[11px] font-bold tabular-nums text-white">
+                      {idx + 1}
+                    </span>
+                    <span>{item}</span>
+                  </li>
+                ))}
+              </ol>
+            </div>
+
+            <div className="rounded-xl border border-slate-200 bg-slate-50/60 p-5">
+              <div className="mb-3 flex items-center gap-2 border-b border-slate-200 pb-2.5">
+                <GraduationCap className="h-4 w-4 text-sky-700" />
+                <h4 className="text-sm font-bold uppercase tracking-wide text-navy-900">
+                  Tujuan Sekolah
+                </h4>
+              </div>
+              <ol className="space-y-2.5 text-xs leading-relaxed text-slate-700 sm:text-sm">
+                {TUJUAN_SEKOLAH.map((item, idx) => (
+                  <li key={idx} className="flex items-start gap-2.5">
+                    <span className="mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded bg-sky-700 font-mono text-[11px] font-bold tabular-nums text-white">
+                      {idx + 1}
+                    </span>
+                    <span>{item}</span>
+                  </li>
+                ))}
+              </ol>
+            </div>
+          </div>
+
+          {/* Motto & Contact Strip */}
+          <div className="mt-5 flex flex-col gap-2 rounded-lg border border-slate-200 bg-navy-50/60 px-4 py-3 text-xs text-slate-700 sm:flex-row sm:items-center sm:justify-between">
+            <p className="font-semibold italic text-navy-900">
+              &ldquo;Mari bersama-sama mewujudkan visi dan misi sekolah kita demi masa depan yang lebih cemerlang&rdquo;
+            </p>
+            <div className="flex flex-wrap items-center gap-3 font-medium text-slate-600">
+              <span className="inline-flex items-center gap-1">
+                <Mail className="h-3.5 w-3.5 text-navy-700" />
+                sdnnyiurmelambai@gmail.com
+              </span>
+              <span aria-hidden="true">·</span>
+              <span>SDN 06 Nyiur Melambai</span>
+            </div>
+          </div>
+        </div>
+      </div>
+      )}
+
+      {/* Lightbox Modal for Full-Screen Poster View */}
+      {posterZoomOpen && (
+        <div
+          className="no-print fixed inset-0 z-50 flex items-center justify-center bg-slate-950/75 p-4 backdrop-blur-[1px]"
+          role="dialog"
+          aria-modal="true"
+          onClick={() => setPosterZoomOpen(false)}
+        >
+          <div
+            className="relative max-h-[92vh] max-w-5xl overflow-hidden rounded-xl border border-slate-200 bg-white p-2 shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <button
+              type="button"
+              onClick={() => setPosterZoomOpen(false)}
+              className="absolute right-3 top-3 z-10 flex h-9 w-9 items-center justify-center rounded-lg bg-slate-900/80 text-white hover:bg-slate-900"
+              aria-label="Tutup pratinjau poster"
+            >
+              <X className="h-5 w-5" />
+            </button>
+            <img
+              src={SCHOOL_VISION_IMAGE_URL}
+              alt="Poster Visi, Misi dan Tujuan Sekolah SD Negeri 06 Nyiur Melambai"
+              className="max-h-[88vh] w-auto rounded-lg object-contain"
+            />
+          </div>
+        </div>
+      )}
+    </section>
+  );
+};

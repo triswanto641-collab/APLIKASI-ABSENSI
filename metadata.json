@@ -1,0 +1,6 @@
+{
+  "name": "Sistem Absensi Siswa SD",
+  "description": "Aplikasi administrasi absensi harian, manajemen data siswa Excel, dan rekapitulasi kehadiran siswa Sekolah Dasar dengan dukungan offline.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
