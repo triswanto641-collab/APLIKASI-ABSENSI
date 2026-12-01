@@ -18,7 +18,9 @@ import {
   SCHOOL_VISION_IMAGE_URL,
   type AnnouncementItem,
   type AppConfig,
+  type ClassName,
   type HolidayItem,
+  type Model8355Entry,
   type SchoolSettings,
   type Student,
 } from '../types';
@@ -29,10 +31,25 @@ interface HomeViewProps {
   settings: SchoolSettings;
   appConfig: AppConfig;
   allStudents: Student[];
+  model8355ByStudent?: Record<string, Model8355Entry>;
   customHolidays: HolidayItem[];
   latestAnnouncement?: AnnouncementItem;
   onOpenAnnouncements?: () => void;
 }
+
+const SHORT_ROMBEL_LABEL: Record<ClassName, string> = {
+  'Kelas 1 A': '1A',
+  'Kelas 1 B': '1B',
+  'Kelas 2 A': '2A',
+  'Kelas 2 B': '2B',
+  'Kelas 3 A': '3A',
+  'Kelas 3 B': '3B',
+  'Kelas 4 A': '4A',
+  'Kelas 4 B': '4B',
+  'Kelas 5': '5',
+  'Kelas 6 A': '6A',
+  'Kelas 6 B': '6B',
+};
 
 const MISI_SEKOLAH = [
   'Membiasakan peserta didik mengamalkan ajaran agama dan menunjukkan akhlak mulia dalam kehidupan sehari-hari.',
@@ -58,6 +75,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
   settings,
   appConfig,
   allStudents,
+  model8355ByStudent = {},
   customHolidays,
   latestAnnouncement,
   onOpenAnnouncements,
@@ -69,6 +87,45 @@ export const HomeView: React.FC<HomeViewProps> = ({
     () => getDayHolidayInfo(todayISO, customHolidays),
     [todayISO, customHolidays]
   );
+
+  const rombelCounts = useMemo(() => {
+    const counts: Record<ClassName, number> = {
+      'Kelas 1 A': 0,
+      'Kelas 1 B': 0,
+      'Kelas 2 A': 0,
+      'Kelas 2 B': 0,
+      'Kelas 3 A': 0,
+      'Kelas 3 B': 0,
+      'Kelas 4 A': 0,
+      'Kelas 4 B': 0,
+      'Kelas 5': 0,
+      'Kelas 6 A': 0,
+      'Kelas 6 B': 0,
+    };
+    allStudents.forEach((student) => {
+      if (counts[student.className] !== undefined) {
+        counts[student.className]++;
+      }
+    });
+    return counts;
+  }, [allStudents]);
+
+  const genderCounts = useMemo(() => {
+    let male = 0;
+    let female = 0;
+    let unspecified = 0;
+    allStudents.forEach((student) => {
+      const gender = model8355ByStudent[student.id]?.gender;
+      if (gender === 'L') {
+        male++;
+      } else if (gender === 'P') {
+        female++;
+      } else {
+        unspecified++;
+      }
+    });
+    return { male, female, unspecified };
+  }, [allStudents, model8355ByStudent]);
 
   return (
     <section className="space-y-6">
@@ -147,7 +204,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
       {appConfig.showDeveloperBanner && <DeveloperBanner />}
 
       {/* Ringkasan Singkat Sekolah */}
-      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+      <div className="grid grid-cols-1 gap-3 lg:grid-cols-2">
         <div className="rounded-xl border border-slate-200 bg-white p-4">
           <div className="flex items-center justify-between">
             <p className="text-xs font-medium text-slate-500">Rombongan Belajar</p>
@@ -156,18 +213,53 @@ export const HomeView: React.FC<HomeViewProps> = ({
           <p className="mt-1.5 font-mono text-2xl font-bold tabular-nums text-navy-900">
             {CLASS_LIST.length}
           </p>
-          <p className="mt-1 text-xs text-slate-500">Kelas 1 A hingga Kelas 6 B</p>
+          <div className="mt-3 grid grid-cols-3 gap-1.5 sm:grid-cols-4 xl:grid-cols-6">
+            {CLASS_LIST.map((cls) => (
+              <div
+                key={cls}
+                className="flex items-center justify-between rounded-md border border-slate-200 bg-slate-50/80 px-2.5 py-1.5 text-xs"
+              >
+                <span className="font-medium text-slate-600">{SHORT_ROMBEL_LABEL[cls]}</span>
+                <span className="font-mono font-bold tabular-nums text-navy-900">
+                  {rombelCounts[cls]}
+                </span>
+              </div>
+            ))}
+          </div>
         </div>
 
-        <div className="rounded-xl border border-slate-200 bg-white p-4">
-          <div className="flex items-center justify-between">
-            <p className="text-xs font-medium text-slate-500">Jumlah Siswa Terdaftar</p>
-            <Users className="h-4 w-4 text-navy-700" />
+        <div className="flex flex-col justify-between rounded-xl border border-slate-200 bg-white p-4">
+          <div>
+            <div className="flex items-center justify-between">
+              <p className="text-xs font-medium text-slate-500">Jumlah Siswa Terdaftar</p>
+              <Users className="h-4 w-4 text-navy-700" />
+            </div>
+            <p className="mt-1.5 font-mono text-2xl font-bold tabular-nums text-navy-900">
+              {allStudents.length}
+            </p>
           </div>
-          <p className="mt-1.5 font-mono text-2xl font-bold tabular-nums text-navy-900">
-            {allStudents.length}
-          </p>
-          <p className="mt-1 text-xs text-slate-500">Tersinkronisasi di Cloud Firestore</p>
+
+          <div className="mt-3 space-y-2">
+            <div className="grid grid-cols-2 gap-2">
+              <div className="flex items-center justify-between rounded-md border border-slate-200 bg-slate-50/80 px-3 py-2 text-xs">
+                <span className="font-medium text-slate-600">Laki-laki</span>
+                <span className="font-mono text-sm font-bold tabular-nums text-navy-900">
+                  {genderCounts.male}
+                </span>
+              </div>
+              <div className="flex items-center justify-between rounded-md border border-slate-200 bg-slate-50/80 px-3 py-2 text-xs">
+                <span className="font-medium text-slate-600">Perempuan</span>
+                <span className="font-mono text-sm font-bold tabular-nums text-navy-900">
+                  {genderCounts.female}
+                </span>
+              </div>
+            </div>
+            <p className="text-xs text-slate-500">
+              {genderCounts.unspecified > 0
+                ? `Tersinkronisasi di Cloud Firestore · ${genderCounts.unspecified} siswa belum dilengkapi data L/P di Model 8355`
+                : 'Tersinkronisasi di Cloud Firestore'}
+            </p>
+          </div>
         </div>
       </div>
 

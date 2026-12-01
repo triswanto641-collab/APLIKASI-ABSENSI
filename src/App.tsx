@@ -1525,6 +1525,7 @@ export default function App() {
                 settings={settings}
                 appConfig={appConfig}
                 allStudents={allStudents}
+                model8355ByStudent={model8355ByStudent}
                 customHolidays={customHolidays}
                 latestAnnouncement={announcements[0]}
                 onOpenAnnouncements={() => {

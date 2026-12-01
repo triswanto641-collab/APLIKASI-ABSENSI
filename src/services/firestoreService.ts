@@ -31,6 +31,7 @@ import {
   type ScheduleDay,
   type SchoolSettings,
   type Student,
+  type TeacherItem,
   type UserProfile,
 } from '../types';
 
@@ -1412,6 +1413,105 @@ export async function deleteTeacherInFirestore(teacherId: string): Promise<void>
   } catch (error) {
     handleFirestoreError(error, OperationType.DELETE, path);
   }
+}
+
+export interface TeacherImportPayloadRow {
+  name: string;
+  nip: string;
+  position: string;
+  subject: string;
+  assignedClass: ClassName | '';
+  isActive: boolean;
+}
+
+export async function importTeachersBatch(params: {
+  rows: TeacherImportPayloadRow[];
+  mode: 'append' | 'replace';
+  existingTeachers: TeacherItem[];
+  uid: string;
+}): Promise<{ createdCount: number; updatedCount: number }> {
+  const { rows, mode, existingTeachers, uid } = params;
+  const ops: Array<(batch: ReturnType<typeof writeBatch>) => void> = [];
+
+  if (mode === 'replace' && existingTeachers.length > 0) {
+    existingTeachers.forEach((item) => {
+      const ref = doc(db, 'teachers', item.id);
+      ops.push((batch) => {
+        batch.delete(ref);
+      });
+    });
+  }
+
+  const byNip = new Map<string, TeacherItem>();
+  const byName = new Map<string, TeacherItem>();
+  if (mode === 'append') {
+    existingTeachers.forEach((item) => {
+      const nipKey = item.nip.trim();
+      if (nipKey && nipKey !== '-') byNip.set(nipKey, item);
+      const nameKey = item.name.trim().toLowerCase();
+      if (nameKey) byName.set(nameKey, item);
+    });
+  }
+
+  let createdCount = 0;
+  let updatedCount = 0;
+
+  rows.forEach((row) => {
+    const cleanName = clampStr(row.name, 120);
+    if (!cleanName) return;
+    const cleanNip = clampStr(row.nip, 40);
+    const cleanPosition = clampStr(row.position, 80) || 'Guru Kelas';
+    const cleanSubject = clampStr(row.subject, 100);
+    const cleanClass = normalizeAssignedClass(row.assignedClass);
+    const cleanActive = Boolean(row.isActive);
+
+    const existingMatch =
+      mode === 'append'
+        ? (cleanNip ? byNip.get(cleanNip) : undefined) || byName.get(cleanName.toLowerCase())
+        : undefined;
+
+    if (existingMatch) {
+      updatedCount++;
+      const ref = doc(db, 'teachers', existingMatch.id);
+      ops.push((batch) => {
+        batch.update(ref, {
+          name: cleanName,
+          nip: cleanNip,
+          position: cleanPosition,
+          subject: cleanSubject,
+          assignedClass: cleanClass,
+          isActive: cleanActive,
+          updatedBy: uid,
+          updatedAt: serverTimestamp(),
+        });
+      });
+    } else {
+      createdCount++;
+      const id = generateSafeId('tch');
+      const ref = doc(db, 'teachers', id);
+      ops.push((batch) => {
+        batch.set(ref, {
+          schoolId: SCHOOL_ID,
+          name: cleanName,
+          nip: cleanNip,
+          position: cleanPosition,
+          subject: cleanSubject,
+          assignedClass: cleanClass,
+          isActive: cleanActive,
+          createdBy: uid,
+          createdAt: serverTimestamp(),
+          updatedBy: uid,
+          updatedAt: serverTimestamp(),
+        });
+      });
+    }
+  });
+
+  if (ops.length > 0) {
+    await commitBatchedOperations(ops, 'teachers', 300);
+  }
+
+  return { createdCount, updatedCount };
 }
 
 export async function createTeacherAccountInFirestore(params: {

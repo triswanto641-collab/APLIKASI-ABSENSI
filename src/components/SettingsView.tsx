@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   CalendarOff,
   CloudUpload,
@@ -6,6 +6,7 @@ import {
   ExternalLink,
   Eye,
   EyeOff,
+  FileDown,
   KeyRound,
   Layers,
   Link2,
@@ -16,10 +17,12 @@ import {
   Search,
   ShieldCheck,
   Trash2,
+  Upload,
   UserPlus,
   Users,
   X,
 } from 'lucide-react';
+import * as XLSX from 'xlsx';
 import {
   createCustomMenuInFirestore,
   createHolidayInFirestore,
@@ -29,6 +32,7 @@ import {
   deleteHolidayInFirestore,
   deleteTeacherAccountInFirestore,
   deleteTeacherInFirestore,
+  importTeachersBatch,
   migrateLegacyLocalStorageToFirestore,
   saveSchoolSettingsOnly,
   updateCustomMenuInFirestore,
@@ -57,6 +61,7 @@ import {
   type TeacherItem,
   type UserProfile,
 } from '../types';
+import { parseTeacherExcelBuffer } from '../utils/excelTeacherParser';
 import { formatIndonesianDateWithDay, getHolidaysForYear } from '../utils/holidays';
 import { ConfirmModal, type ConfirmModalButton } from './ConfirmModal';
 import { useToast } from './Toast';
@@ -115,6 +120,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   const [hasLegacyData, setHasLegacyData] = useState(false);
 
   // Tambah Guru State
+  const teacherExcelInputRef = useRef<HTMLInputElement | null>(null);
+  const [importingTeachers, setImportingTeachers] = useState(false);
   const [teacherSearch, setTeacherSearch] = useState('');
   const [editingTeacherId, setEditingTeacherId] = useState<string | null>(null);
   const [teacherNameInput, setTeacherNameInput] = useState('');
@@ -541,6 +548,117 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     setTeacherActiveInput(true);
   };
 
+  const handleDownloadTeacherTemplate = () => {
+    const aoa: Array<Array<string | number>> = [
+      ['No', 'Nama Guru', 'NIP / NUPTK', 'Jabatan', 'Mata Pelajaran', 'Rombel Tugas', 'Status'],
+      [1, 'Siti Aminah, S.Pd.', '198504122010012014', 'Guru Kelas', 'Guru Kelas', 'Kelas 1 A', 'Aktif'],
+      [2, 'Ahmad Fauzi, S.Pd.I.', '198807152014021003', 'Guru Pendidikan Agama Islam', 'Pendidikan Agama Islam', 'Lintas Kelas', 'Aktif'],
+      [3, 'Budi Santoso, S.Pd.', '', 'Guru PJOK', 'PJOK', 'Lintas Kelas', 'Aktif'],
+    ];
+    const wb = XLSX.utils.book_new();
+    const ws = XLSX.utils.aoa_to_sheet(aoa);
+    ws['!cols'] = [
+      { wch: 6 },
+      { wch: 28 },
+      { wch: 22 },
+      { wch: 26 },
+      { wch: 24 },
+      { wch: 16 },
+      { wch: 12 },
+    ];
+    XLSX.utils.book_append_sheet(wb, ws, 'Template Guru');
+    XLSX.writeFile(wb, 'Template_Import_Guru_SD.xlsx');
+    showToast('Template Excel daftar guru berhasil diunduh.', 'success');
+  };
+
+  const handleTeacherExcelFile = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file || !isAdmin) return;
+
+    const reader = new FileReader();
+    reader.onerror = () => {
+      showToast('Gagal membaca file Excel dari perangkat.', 'error');
+    };
+    reader.onload = async (ev) => {
+      try {
+        const buffer = ev.target?.result;
+        if (!(buffer instanceof ArrayBuffer)) {
+          showToast('File Excel tidak dapat dibaca.', 'error');
+          return;
+        }
+
+        const { rows: parsedRows } = parseTeacherExcelBuffer(buffer, file.name);
+
+        const executeImport = async (mode: 'append' | 'replace') => {
+          setImportingTeachers(true);
+          try {
+            const res = await importTeachersBatch({
+              rows: parsedRows,
+              mode,
+              existingTeachers: teachersList,
+              uid,
+            });
+            if (mode === 'replace') {
+              showToast(
+                `${res.createdCount} data guru dari Excel berhasil menggantikan daftar guru sebelumnya.`,
+                'success'
+              );
+            } else {
+              showToast(
+                `Impor guru selesai: ${res.createdCount} ditambahkan, ${res.updatedCount} diperbarui.`,
+                'success'
+              );
+            }
+          } catch (err) {
+            showToast(
+              err instanceof Error ? err.message : 'Gagal menyimpan hasil impor Excel guru.',
+              'error'
+            );
+          } finally {
+            setImportingTeachers(false);
+          }
+        };
+
+        if (teachersList.length === 0) {
+          await executeImport('append');
+          return;
+        }
+
+        setConfirmState({
+          open: true,
+          title: 'Impor Data Guru dari Excel',
+          message: (
+            <>
+              Ditemukan <strong>{parsedRows.length} data guru</strong> dari file{' '}
+              <strong>{file.name}</strong>. Saat ini sudah ada{' '}
+              <strong>{teachersList.length} guru</strong> tersimpan. Pilih metode impor:
+            </>
+          ),
+          buttons: [
+            { label: 'Batal', variant: 'secondary' },
+            {
+              label: 'Tambahkan / Perbarui',
+              variant: 'primary',
+              onClick: () => executeImport('append'),
+            },
+            {
+              label: 'Ganti Semua Data Guru',
+              variant: 'danger',
+              onClick: () => executeImport('replace'),
+            },
+          ],
+        });
+      } catch (err) {
+        showToast(
+          err instanceof Error ? err.message : 'Gagal membaca isi file Excel guru.',
+          'error'
+        );
+      }
+    };
+    reader.readAsArrayBuffer(file);
+  };
+
   const handleSaveTeacher = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!isAdmin) return;
@@ -948,16 +1066,48 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 </p>
               </div>
             </div>
-            {editingTeacherId && (
-              <button
-                type="button"
-                onClick={resetTeacherForm}
-                className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 text-xs font-semibold text-slate-700 hover:bg-slate-50"
-              >
-                <X className="h-3.5 w-3.5" />
-                <span>Batal Edit</span>
-              </button>
-            )}
+            <div className="flex flex-wrap items-center gap-2">
+              {isAdmin && (
+                <>
+                  <button
+                    type="button"
+                    disabled={importingTeachers}
+                    onClick={handleDownloadTeacherTemplate}
+                    className="inline-flex h-9 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg border border-slate-200 bg-white px-3 text-xs font-semibold text-slate-700 transition-colors hover:bg-slate-50 disabled:opacity-60"
+                  >
+                    <FileDown className="h-4 w-4 text-navy-700" />
+                    <span>Download Template Excel</span>
+                  </button>
+                  <button
+                    type="button"
+                    disabled={importingTeachers}
+                    onClick={() => teacherExcelInputRef.current?.click()}
+                    className="inline-flex h-9 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg bg-emerald-600 px-3 text-xs font-semibold text-white transition-colors hover:bg-emerald-700 disabled:opacity-60"
+                  >
+                    <Upload className="h-4 w-4" />
+                    <span>{importingTeachers ? 'Mengimpor...' : 'Impor Excel'}</span>
+                  </button>
+                  <input
+                    ref={teacherExcelInputRef}
+                    type="file"
+                    accept=".xlsx,.xls,.csv"
+                    onChange={handleTeacherExcelFile}
+                    className="hidden"
+                    aria-label="Pilih file Excel data guru"
+                  />
+                </>
+              )}
+              {editingTeacherId && (
+                <button
+                  type="button"
+                  onClick={resetTeacherForm}
+                  className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                >
+                  <X className="h-3.5 w-3.5" />
+                  <span>Batal Edit</span>
+                </button>
+              )}
+            </div>
           </div>
 
           {!isAdmin ? (
