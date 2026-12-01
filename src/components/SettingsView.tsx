@@ -6,30 +6,42 @@ import {
   ExternalLink,
   Eye,
   EyeOff,
+  KeyRound,
   Layers,
   Link2,
   Pencil,
   Plus,
   RefreshCw,
   Save,
+  Search,
   ShieldCheck,
   Trash2,
+  UserPlus,
+  Users,
   X,
 } from 'lucide-react';
 import {
   createCustomMenuInFirestore,
   createHolidayInFirestore,
+  createTeacherAccountInFirestore,
+  createTeacherInFirestore,
   deleteCustomMenuInFirestore,
   deleteHolidayInFirestore,
+  deleteTeacherAccountInFirestore,
+  deleteTeacherInFirestore,
   migrateLegacyLocalStorageToFirestore,
   saveSchoolSettingsOnly,
   updateCustomMenuInFirestore,
+  updateSignedInUserRoleInFirestore,
+  updateTeacherAccountInFirestore,
+  updateTeacherInFirestore,
 } from '../services/firestoreService';
 import {
   isValidNetlifyBuildHookUrl,
   syncMenuChangeToNetlify,
 } from '../services/netlifySyncService';
 import {
+  CLASS_LIST,
   getLocalDateISO,
   NETLIFY_PROJECT_URL,
   SCHOOL_LOGO_URL,
@@ -41,9 +53,25 @@ import {
   type HomeroomTeacher,
   type SchoolSettings,
   type Student,
+  type TeacherAccountItem,
+  type TeacherItem,
+  type UserProfile,
 } from '../types';
 import { formatIndonesianDateWithDay, getHolidaysForYear } from '../utils/holidays';
+import { ConfirmModal, type ConfirmModalButton } from './ConfirmModal';
 import { useToast } from './Toast';
+
+type SettingsSectionTab = 'all' | 'school' | 'teachers' | 'accounts' | 'holidays' | 'menus';
+
+const TEACHER_POSITION_OPTIONS = [
+  'Guru Kelas',
+  'Guru Mata Pelajaran',
+  'Guru Pendidikan Agama Islam',
+  'Guru PJOK',
+  'Guru Bahasa Inggris',
+  'Kepala Sekolah',
+  'Operator / Tenaga Kependidikan',
+] as const;
 
 interface SettingsViewProps {
   settings: SchoolSettings;
@@ -52,7 +80,11 @@ interface SettingsViewProps {
   hasExistingAppConfig: boolean;
   customMenus: CustomMenuItem[];
   isAdmin: boolean;
+  isBootstrappedAdmin: boolean;
   teachersByClass: Partial<Record<ClassName, HomeroomTeacher>>;
+  teachersList: TeacherItem[];
+  teacherAccounts: TeacherAccountItem[];
+  registeredUsers: UserProfile[];
   allStudents: Student[];
   attendanceRecords: AttendanceRecord[];
   customHolidays: HolidayItem[];
@@ -66,16 +98,50 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   hasExistingAppConfig,
   customMenus,
   isAdmin,
+  isBootstrappedAdmin,
   teachersByClass,
+  teachersList,
+  teacherAccounts,
+  registeredUsers,
   allStudents,
   attendanceRecords,
   customHolidays,
   uid,
 }) => {
   const { showToast } = useToast();
+  const [activeSection, setActiveSection] = useState<SettingsSectionTab>('all');
   const [saving, setSaving] = useState(false);
   const [migrating, setMigrating] = useState(false);
   const [hasLegacyData, setHasLegacyData] = useState(false);
+
+  // Tambah Guru State
+  const [teacherSearch, setTeacherSearch] = useState('');
+  const [editingTeacherId, setEditingTeacherId] = useState<string | null>(null);
+  const [teacherNameInput, setTeacherNameInput] = useState('');
+  const [teacherNipInput, setTeacherNipInput] = useState('');
+  const [teacherPositionInput, setTeacherPositionInput] = useState<string>('Guru Kelas');
+  const [teacherSubjectInput, setTeacherSubjectInput] = useState('');
+  const [teacherAssignedClassInput, setTeacherAssignedClassInput] = useState<ClassName | ''>('');
+  const [teacherActiveInput, setTeacherActiveInput] = useState(true);
+  const [savingTeacher, setSavingTeacher] = useState(false);
+
+  // Akun Guru State
+  const [accountSearch, setAccountSearch] = useState('');
+  const [editingAccountId, setEditingAccountId] = useState<string | null>(null);
+  const [accountTeacherNameInput, setAccountTeacherNameInput] = useState('');
+  const [accountEmailInput, setAccountEmailInput] = useState('');
+  const [accountRoleInput, setAccountRoleInput] = useState<'admin' | 'user'>('user');
+  const [accountActiveInput, setAccountActiveInput] = useState(true);
+  const [accountNotesInput, setAccountNotesInput] = useState('');
+  const [savingAccount, setSavingAccount] = useState(false);
+  const [togglingUserUid, setTogglingUserUid] = useState<string | null>(null);
+
+  const [confirmState, setConfirmState] = useState<{
+    open: boolean;
+    title: string;
+    message: React.ReactNode;
+    buttons: ConfirmModalButton[];
+  }>({ open: false, title: '', message: null, buttons: [] });
 
   const [menuConfigForm, setMenuConfigForm] = useState<AppConfig>(appConfig);
   const [savingAppConfig, setSavingAppConfig] = useState(false);
@@ -441,8 +507,288 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     }
   };
 
+  const filteredTeachersList = useMemo(() => {
+    const q = teacherSearch.trim().toLowerCase();
+    if (!q) return teachersList;
+    return teachersList.filter(
+      (t) =>
+        t.name.toLowerCase().includes(q) ||
+        t.nip.toLowerCase().includes(q) ||
+        t.position.toLowerCase().includes(q) ||
+        t.subject.toLowerCase().includes(q) ||
+        t.assignedClass.toLowerCase().includes(q)
+    );
+  }, [teachersList, teacherSearch]);
+
+  const filteredTeacherAccounts = useMemo(() => {
+    const q = accountSearch.trim().toLowerCase();
+    if (!q) return teacherAccounts;
+    return teacherAccounts.filter(
+      (a) =>
+        a.teacherName.toLowerCase().includes(q) ||
+        a.email.toLowerCase().includes(q) ||
+        a.notes.toLowerCase().includes(q)
+    );
+  }, [teacherAccounts, accountSearch]);
+
+  const resetTeacherForm = () => {
+    setEditingTeacherId(null);
+    setTeacherNameInput('');
+    setTeacherNipInput('');
+    setTeacherPositionInput('Guru Kelas');
+    setTeacherSubjectInput('');
+    setTeacherAssignedClassInput('');
+    setTeacherActiveInput(true);
+  };
+
+  const handleSaveTeacher = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!isAdmin) return;
+    const cleanName = teacherNameInput.trim();
+    if (!cleanName) {
+      showToast('Nama lengkap guru wajib diisi.', 'error');
+      return;
+    }
+    setSavingTeacher(true);
+    try {
+      if (editingTeacherId) {
+        await updateTeacherInFirestore({
+          teacherId: editingTeacherId,
+          name: cleanName,
+          nip: teacherNipInput.trim(),
+          position: teacherPositionInput.trim() || 'Guru Kelas',
+          subject: teacherSubjectInput.trim(),
+          assignedClass: teacherAssignedClassInput,
+          isActive: teacherActiveInput,
+          uid,
+        });
+        showToast(`Data guru "${cleanName}" berhasil diperbarui.`, 'success');
+      } else {
+        await createTeacherInFirestore({
+          name: cleanName,
+          nip: teacherNipInput.trim(),
+          position: teacherPositionInput.trim() || 'Guru Kelas',
+          subject: teacherSubjectInput.trim(),
+          assignedClass: teacherAssignedClassInput,
+          isActive: teacherActiveInput,
+          uid,
+        });
+        showToast(`Guru "${cleanName}" berhasil ditambahkan ke daftar sekolah.`, 'success');
+      }
+      resetTeacherForm();
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Gagal menyimpan data guru.', 'error');
+    } finally {
+      setSavingTeacher(false);
+    }
+  };
+
+  const handleStartEditTeacher = (item: TeacherItem) => {
+    setEditingTeacherId(item.id);
+    setTeacherNameInput(item.name);
+    setTeacherNipInput(item.nip);
+    setTeacherPositionInput(item.position || 'Guru Kelas');
+    setTeacherSubjectInput(item.subject);
+    setTeacherAssignedClassInput(item.assignedClass);
+    setTeacherActiveInput(item.isActive);
+  };
+
+  const handleDeleteTeacher = (item: TeacherItem) => {
+    if (!isAdmin) return;
+    setConfirmState({
+      open: true,
+      title: 'Hapus Data Guru',
+      message: (
+        <>
+          Hapus data guru <strong>{item.name}</strong> dari daftar guru sekolah?
+        </>
+      ),
+      buttons: [
+        { label: 'Batal', variant: 'secondary' },
+        {
+          label: 'Ya, Hapus',
+          variant: 'danger',
+          onClick: async () => {
+            await deleteTeacherInFirestore(item.id);
+            if (editingTeacherId === item.id) resetTeacherForm();
+            showToast(`Data guru "${item.name}" berhasil dihapus.`, 'info');
+          },
+        },
+      ],
+    });
+  };
+
+  const resetAccountForm = () => {
+    setEditingAccountId(null);
+    setAccountTeacherNameInput('');
+    setAccountEmailInput('');
+    setAccountRoleInput('user');
+    setAccountActiveInput(true);
+    setAccountNotesInput('');
+  };
+
+  const handleSaveTeacherAccount = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!isAdmin) return;
+    const cleanName = accountTeacherNameInput.trim();
+    const cleanEmail = accountEmailInput.trim().toLowerCase();
+    if (!cleanName) {
+      showToast('Nama guru wajib diisi.', 'error');
+      return;
+    }
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
+      showToast('Format email Google / Belajar.id tidak valid.', 'error');
+      return;
+    }
+
+    setSavingAccount(true);
+    try {
+      if (editingAccountId) {
+        await updateTeacherAccountInFirestore({
+          accountId: editingAccountId,
+          teacherName: cleanName,
+          email: cleanEmail,
+          role: accountRoleInput,
+          isActive: accountActiveInput,
+          notes: accountNotesInput.trim(),
+          uid,
+        });
+        showToast(`Akun guru "${cleanName}" diperbarui.`, 'success');
+      } else {
+        await createTeacherAccountInFirestore({
+          teacherName: cleanName,
+          email: cleanEmail,
+          role: accountRoleInput,
+          isActive: accountActiveInput,
+          notes: accountNotesInput.trim(),
+          uid,
+        });
+        showToast(`Akun guru "${cleanName}" berhasil didaftarkan.`, 'success');
+      }
+      resetAccountForm();
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Gagal menyimpan akun guru.', 'error');
+    } finally {
+      setSavingAccount(false);
+    }
+  };
+
+  const handleStartEditAccount = (item: TeacherAccountItem) => {
+    setEditingAccountId(item.id);
+    setAccountTeacherNameInput(item.teacherName);
+    setAccountEmailInput(item.email);
+    setAccountRoleInput(item.role);
+    setAccountActiveInput(item.isActive);
+    setAccountNotesInput(item.notes);
+  };
+
+  const handleToggleAccountActive = async (item: TeacherAccountItem) => {
+    if (!isAdmin) return;
+    await updateTeacherAccountInFirestore({
+      accountId: item.id,
+      teacherName: item.teacherName,
+      email: item.email,
+      role: item.role,
+      isActive: !item.isActive,
+      notes: item.notes,
+      uid,
+    });
+    showToast(
+      `Status akun "${item.teacherName}" diubah menjadi ${!item.isActive ? 'Aktif' : 'Nonaktif'}.`,
+      'info'
+    );
+  };
+
+  const handleDeleteTeacherAccount = (item: TeacherAccountItem) => {
+    if (!isAdmin) return;
+    setConfirmState({
+      open: true,
+      title: 'Hapus Akun Guru',
+      message: (
+        <>
+          Hapus akun <strong>{item.teacherName}</strong> ({item.email}) dari daftar akun guru?
+        </>
+      ),
+      buttons: [
+        { label: 'Batal', variant: 'secondary' },
+        {
+          label: 'Ya, Hapus',
+          variant: 'danger',
+          onClick: async () => {
+            await deleteTeacherAccountInFirestore(item.id);
+            if (editingAccountId === item.id) resetAccountForm();
+            showToast(`Akun guru "${item.teacherName}" dihapus.`, 'info');
+          },
+        },
+      ],
+    });
+  };
+
+  const handleToggleSignedInUserRole = async (target: UserProfile) => {
+    if (!isBootstrappedAdmin) return;
+    if (target.uid === uid) {
+      showToast('Akun Admin Utama tidak dapat diturunkan perannya sendiri.', 'info');
+      return;
+    }
+    const nextRole: 'admin' | 'user' = target.role === 'admin' ? 'user' : 'admin';
+    setTogglingUserUid(target.uid);
+    try {
+      await updateSignedInUserRoleInFirestore({
+        targetUid: target.uid,
+        targetEmail: target.email,
+        targetDisplayName: target.displayName,
+        nextRole,
+        adminUid: uid,
+      });
+      showToast(
+        `Peran "${target.displayName}" diubah menjadi ${nextRole === 'admin' ? 'Admin' : 'Guru / User'}.`,
+        'success'
+      );
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Gagal memperbarui peran akun.', 'error');
+    } finally {
+      setTogglingUserUid(null);
+    }
+  };
+
   return (
     <section className="space-y-6">
+      {/* Sub-Menu Navigasi Pengaturan Sekolah */}
+      <div className="rounded-xl border border-slate-200 bg-white p-3 sm:p-4">
+        <div className="flex flex-wrap items-center gap-2" role="tablist" aria-label="Menu Pengaturan Sekolah">
+          {(
+            [
+              { id: 'all', label: 'Semua Pengaturan', Icon: Layers },
+              { id: 'school', label: 'Identitas Sekolah', Icon: ShieldCheck },
+              { id: 'teachers', label: 'Tambah Guru', Icon: UserPlus },
+              { id: 'accounts', label: 'Akun Guru', Icon: KeyRound },
+              { id: 'holidays', label: 'Kalender Libur', Icon: CalendarOff },
+              { id: 'menus', label: 'Menu & Netlify', Icon: Link2 },
+            ] as const
+          ).map(({ id, label, Icon }) => {
+            const isTabActive = activeSection === id;
+            return (
+              <button
+                key={id}
+                type="button"
+                role="tab"
+                aria-selected={isTabActive}
+                onClick={() => setActiveSection(id)}
+                className={`inline-flex h-10 items-center gap-2 rounded-lg border px-3.5 text-xs font-semibold transition-colors ${
+                  isTabActive
+                    ? 'border-navy-900 bg-navy-900 text-white shadow-sm'
+                    : 'border-slate-200 bg-slate-50/80 text-slate-700 hover:bg-slate-100'
+                }`}
+              >
+                <Icon className="h-4 w-4 shrink-0" />
+                <span>{label}</span>
+              </button>
+            );
+          })}
+        </div>
+      </div>
+
+      {(activeSection === 'all' || activeSection === 'school') && (
       <form onSubmit={handleSubmit} className="space-y-6">
         {/* Identitas Sekolah & Kepala Sekolah */}
         <div className="rounded-xl border border-slate-200 bg-white p-5 sm:p-6">
@@ -585,8 +931,554 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           </div>
         </div>
       </form>
+      )}
+
+      {/* Menu Tambah Guru (Direktori Tenaga Pendidik & Kependidikan) */}
+      {(activeSection === 'all' || activeSection === 'teachers') && (
+        <div className="rounded-xl border border-slate-200 bg-white p-5 sm:p-6">
+          <div className="mb-5 flex flex-wrap items-start justify-between gap-3 border-b border-slate-100 pb-4">
+            <div className="flex items-start gap-3">
+              <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-navy-900 text-white">
+                <UserPlus className="h-5 w-5" />
+              </div>
+              <div>
+                <h2 className="text-base font-bold text-navy-900">Tambah Guru</h2>
+                <p className="mt-0.5 text-xs text-slate-500">
+                  Kelola daftar guru dan tenaga pendidik {settings.schoolName} yang tersimpan di Cloud Firestore.
+                </p>
+              </div>
+            </div>
+            {editingTeacherId && (
+              <button
+                type="button"
+                onClick={resetTeacherForm}
+                className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+              >
+                <X className="h-3.5 w-3.5" />
+                <span>Batal Edit</span>
+              </button>
+            )}
+          </div>
+
+          {!isAdmin ? (
+            <div className="mb-5 flex items-start gap-3 rounded-lg border border-slate-200 bg-slate-50 p-4 text-xs text-slate-700">
+              <ShieldCheck className="mt-0.5 h-4 w-4 shrink-0 text-navy-700" />
+              <p>
+                Penambahan, pengeditan, dan penghapusan data guru hanya dapat dilakukan oleh akun <strong>Admin Sekolah</strong>.
+              </p>
+            </div>
+          ) : (
+            <form
+              onSubmit={handleSaveTeacher}
+              className="mb-5 grid grid-cols-1 gap-3 rounded-lg border border-slate-200 bg-slate-50/70 p-4 sm:grid-cols-12"
+            >
+              <div className="sm:col-span-4">
+                <label htmlFor="tch-name" className="mb-1 block text-xs font-semibold text-slate-700">
+                  Nama Lengkap Guru (Beserta Gelar)
+                </label>
+                <input
+                  id="tch-name"
+                  type="text"
+                  required
+                  maxLength={120}
+                  value={teacherNameInput}
+                  onChange={(e) => setTeacherNameInput(e.target.value)}
+                  placeholder="Contoh: Siti Aminah, S.Pd."
+                  className="h-9 w-full rounded-md border border-slate-200 bg-white px-3 text-sm text-slate-900 focus:border-navy-700 focus:outline-none focus:ring-1 focus:ring-navy-700"
+                />
+              </div>
+              <div className="sm:col-span-3">
+                <label htmlFor="tch-nip" className="mb-1 block text-xs font-semibold text-slate-700">
+                  NIP / NUPTK (Opsional)
+                </label>
+                <input
+                  id="tch-nip"
+                  type="text"
+                  maxLength={40}
+                  value={teacherNipInput}
+                  onChange={(e) => setTeacherNipInput(e.target.value)}
+                  placeholder="Contoh: 198504122010012014"
+                  className="h-9 w-full rounded-md border border-slate-200 bg-white px-3 font-mono text-xs tabular-nums text-slate-900 focus:border-navy-700 focus:outline-none focus:ring-1 focus:ring-navy-700"
+                />
+              </div>
+              <div className="sm:col-span-3">
+                <label htmlFor="tch-position" className="mb-1 block text-xs font-semibold text-slate-700">
+                  Jabatan / Tugas
+                </label>
+                <select
+                  id="tch-position"
+                  value={teacherPositionInput}
+                  onChange={(e) => setTeacherPositionInput(e.target.value)}
+                  className="h-9 w-full rounded-md border border-slate-200 bg-white px-3 text-sm text-slate-900 focus:border-navy-700 focus:outline-none"
+                >
+                  {TEACHER_POSITION_OPTIONS.map((pos) => (
+                    <option key={pos} value={pos}>
+                      {pos}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div className="sm:col-span-2">
+                <label htmlFor="tch-class" className="mb-1 block text-xs font-semibold text-slate-700">
+                  Rombel Tugas
+                </label>
+                <select
+                  id="tch-class"
+                  value={teacherAssignedClassInput}
+                  onChange={(e) => setTeacherAssignedClassInput(e.target.value as ClassName | '')}
+                  className="h-9 w-full rounded-md border border-slate-200 bg-white px-3 text-sm text-slate-900 focus:border-navy-700 focus:outline-none"
+                >
+                  <option value="">Lintas Kelas / Mapel</option>
+                  {CLASS_LIST.map((cls) => (
+                    <option key={cls} value={cls}>
+                      {cls}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div className="sm:col-span-6">
+                <label htmlFor="tch-subject" className="mb-1 block text-xs font-semibold text-slate-700">
+                  Mata Pelajaran / Bidang Diampu (Opsional)
+                </label>
+                <input
+                  id="tch-subject"
+                  type="text"
+                  maxLength={100}
+                  value={teacherSubjectInput}
+                  onChange={(e) => setTeacherSubjectInput(e.target.value)}
+                  placeholder="Contoh: Guru Kelas, PAI, PJOK, Bahasa Inggris"
+                  className="h-9 w-full rounded-md border border-slate-200 bg-white px-3 text-sm text-slate-900 focus:border-navy-700 focus:outline-none focus:ring-1 focus:ring-navy-700"
+                />
+              </div>
+
+              <div className="flex items-end sm:col-span-3">
+                <label className="flex h-9 w-full cursor-pointer items-center gap-2 rounded-md border border-slate-200 bg-white px-3 text-xs font-medium text-slate-700">
+                  <input
+                    type="checkbox"
+                    checked={teacherActiveInput}
+                    onChange={(e) => setTeacherActiveInput(e.target.checked)}
+                    className="h-4 w-4 rounded border-slate-300 text-navy-900"
+                  />
+                  <span>Status Aktif Mengajar</span>
+                </label>
+              </div>
+
+              <div className="flex items-end sm:col-span-3">
+                <button
+                  type="submit"
+                  disabled={savingTeacher}
+                  className="inline-flex h-9 w-full items-center justify-center gap-1.5 whitespace-nowrap rounded-md bg-navy-900 px-3 text-xs font-semibold text-white transition-colors hover:bg-navy-800 disabled:opacity-60"
+                >
+                  <Plus className="h-4 w-4" />
+                  <span>
+                    {savingTeacher
+                      ? 'Menyimpan...'
+                      : editingTeacherId
+                      ? 'Perbarui Data Guru'
+                      : 'Simpan Tambah Guru'}
+                  </span>
+                </button>
+              </div>
+            </form>
+          )}
+
+          {/* Filter & Tabel Daftar Guru */}
+          <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+            <div className="relative w-full sm:w-72">
+              <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
+              <input
+                type="text"
+                value={teacherSearch}
+                onChange={(e) => setTeacherSearch(e.target.value)}
+                placeholder="Cari nama guru, NIP, atau mapel..."
+                className="h-9 w-full rounded-lg border border-slate-200 bg-white pl-9 pr-3 text-xs text-slate-900 placeholder:text-slate-400 focus:border-navy-700 focus:outline-none"
+              />
+            </div>
+          </div>
+
+          {filteredTeachersList.length === 0 ? (
+            <div className="rounded-lg border border-dashed border-slate-200 bg-slate-50/60 px-4 py-8 text-center text-xs text-slate-500">
+              {teachersList.length === 0
+                ? 'Belum ada data guru yang ditambahkan pada menu Tambah Guru.'
+                : 'Tidak ada data guru yang cocok dengan pencarian.'}
+            </div>
+          ) : (
+            <div className="overflow-x-auto rounded-lg border border-slate-200">
+              <table className="w-full min-w-[680px] border-collapse text-left text-xs">
+                <thead className="border-b border-slate-200 bg-slate-50 font-semibold text-slate-700">
+                  <tr>
+                    <th className="w-10 px-3 py-2.5 text-center">No</th>
+                    <th className="px-3 py-2.5">Nama Guru</th>
+                    <th className="w-40 px-3 py-2.5">NIP / NUPTK</th>
+                    <th className="w-44 px-3 py-2.5">Jabatan</th>
+                    <th className="w-40 px-3 py-2.5">Mapel / Rombel</th>
+                    <th className="w-24 px-3 py-2.5">Status</th>
+                    {isAdmin && <th className="w-28 px-3 py-2.5 text-center">Aksi</th>}
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {filteredTeachersList.map((t, idx) => (
+                    <tr key={t.id} className="hover:bg-slate-50/70">
+                      <td className="px-3 py-2.5 text-center font-mono tabular-nums text-slate-500">
+                        {idx + 1}
+                      </td>
+                      <td className="px-3 py-2.5 font-semibold text-slate-900">{t.name}</td>
+                      <td className="px-3 py-2.5 font-mono tabular-nums text-slate-600">
+                        {t.nip || '-'}
+                      </td>
+                      <td className="px-3 py-2.5 text-slate-700">{t.position}</td>
+                      <td className="px-3 py-2.5 text-slate-600">
+                        {[t.subject, t.assignedClass].filter(Boolean).join(' · ') || '-'}
+                      </td>
+                      <td className="px-3 py-2.5 font-medium text-slate-700">
+                        {t.isActive ? 'Aktif' : 'Nonaktif'}
+                      </td>
+                      {isAdmin && (
+                        <td className="px-3 py-2.5">
+                          <div className="flex items-center justify-center gap-1.5">
+                            <button
+                              type="button"
+                              onClick={() => handleStartEditTeacher(t)}
+                              title="Edit data guru"
+                              className="inline-flex h-7 w-7 items-center justify-center rounded border border-slate-200 bg-white text-navy-700 hover:bg-slate-100"
+                            >
+                              <Pencil className="h-3.5 w-3.5" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => handleDeleteTeacher(t)}
+                              title="Hapus data guru"
+                              className="inline-flex h-7 w-7 items-center justify-center rounded border border-rose-200 bg-rose-50 text-rose-700 hover:bg-rose-100"
+                            >
+                              <Trash2 className="h-3.5 w-3.5" />
+                            </button>
+                          </div>
+                        </td>
+                      )}
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* Menu Akun Guru (Pendaftaran Email Google Guru & Kelola Peran Akses) */}
+      {(activeSection === 'all' || activeSection === 'accounts') && (
+        <div className="rounded-xl border border-slate-200 bg-white p-5 sm:p-6">
+          <div className="mb-5 flex flex-wrap items-start justify-between gap-3 border-b border-slate-100 pb-4">
+            <div className="flex items-start gap-3">
+              <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-navy-900 text-white">
+                <KeyRound className="h-5 w-5" />
+              </div>
+              <div>
+                <h2 className="text-base font-bold text-navy-900">Akun Guru</h2>
+                <p className="mt-0.5 text-xs text-slate-500">
+                  Daftarkan email akun Google / Belajar.id guru untuk pendataan akses sekolah. Guru masuk ke aplikasi melalui tombol <strong>Masuk dengan Google</strong> pada halaman login.
+                </p>
+              </div>
+            </div>
+            {editingAccountId && (
+              <button
+                type="button"
+                onClick={resetAccountForm}
+                className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+              >
+                <X className="h-3.5 w-3.5" />
+                <span>Batal Edit</span>
+              </button>
+            )}
+          </div>
+
+          {!isAdmin ? (
+            <div className="flex items-start gap-3 rounded-lg border border-slate-200 bg-slate-50 p-4 text-xs text-slate-700">
+              <ShieldCheck className="mt-0.5 h-4 w-4 shrink-0 text-navy-700" />
+              <p>
+                Pengelolaan pendaftaran Akun Guru dan hak akses Admin dikelola oleh <strong>Admin Sekolah</strong>.
+              </p>
+            </div>
+          ) : (
+            <div className="space-y-6">
+              <form
+                onSubmit={handleSaveTeacherAccount}
+                className="grid grid-cols-1 gap-3 rounded-lg border border-slate-200 bg-slate-50/70 p-4 sm:grid-cols-12"
+              >
+                {teachersList.length > 0 && (
+                  <div className="sm:col-span-4">
+                    <label htmlFor="acc-pick-teacher" className="mb-1 block text-xs font-semibold text-slate-700">
+                      Ambil dari Daftar Guru (Opsional)
+                    </label>
+                    <select
+                      id="acc-pick-teacher"
+                      value=""
+                      onChange={(e) => {
+                        if (e.target.value) setAccountTeacherNameInput(e.target.value);
+                      }}
+                      className="h-9 w-full rounded-md border border-slate-200 bg-white px-3 text-sm text-slate-900 focus:border-navy-700 focus:outline-none"
+                    >
+                      <option value="">-- Pilih Guru --</option>
+                      {teachersList.map((t) => (
+                        <option key={t.id} value={t.name}>
+                          {t.name}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                )}
+
+                <div className={teachersList.length > 0 ? 'sm:col-span-4' : 'sm:col-span-5'}>
+                  <label htmlFor="acc-name" className="mb-1 block text-xs font-semibold text-slate-700">
+                    Nama Guru
+                  </label>
+                  <input
+                    id="acc-name"
+                    type="text"
+                    required
+                    maxLength={120}
+                    value={accountTeacherNameInput}
+                    onChange={(e) => setAccountTeacherNameInput(e.target.value)}
+                    placeholder="Contoh: Siti Aminah, S.Pd."
+                    className="h-9 w-full rounded-md border border-slate-200 bg-white px-3 text-sm text-slate-900 focus:border-navy-700 focus:outline-none focus:ring-1 focus:ring-navy-700"
+                  />
+                </div>
+
+                <div className={teachersList.length > 0 ? 'sm:col-span-4' : 'sm:col-span-4'}>
+                  <label htmlFor="acc-email" className="mb-1 block text-xs font-semibold text-slate-700">
+                    Email Google / Belajar.id Guru
+                  </label>
+                  <input
+                    id="acc-email"
+                    type="email"
+                    required
+                    maxLength={200}
+                    value={accountEmailInput}
+                    onChange={(e) => setAccountEmailInput(e.target.value)}
+                    placeholder="nama@guru.sd.belajar.id"
+                    className="h-9 w-full rounded-md border border-slate-200 bg-white px-3 font-mono text-xs text-slate-900 focus:border-navy-700 focus:outline-none focus:ring-1 focus:ring-navy-700"
+                  />
+                </div>
+
+                <div className="sm:col-span-3">
+                  <label htmlFor="acc-role" className="mb-1 block text-xs font-semibold text-slate-700">
+                    Peran Akses
+                  </label>
+                  <select
+                    id="acc-role"
+                    value={accountRoleInput}
+                    onChange={(e) =>
+                      setAccountRoleInput(e.target.value === 'admin' ? 'admin' : 'user')
+                    }
+                    className="h-9 w-full rounded-md border border-slate-200 bg-white px-3 text-sm text-slate-900 focus:border-navy-700 focus:outline-none"
+                  >
+                    <option value="user">Guru / User</option>
+                    <option value="admin">Admin Sekolah</option>
+                  </select>
+                </div>
+
+                <div className="sm:col-span-4">
+                  <label htmlFor="acc-notes" className="mb-1 block text-xs font-semibold text-slate-700">
+                    Keterangan / Rombel (Opsional)
+                  </label>
+                  <input
+                    id="acc-notes"
+                    type="text"
+                    maxLength={150}
+                    value={accountNotesInput}
+                    onChange={(e) => setAccountNotesInput(e.target.value)}
+                    placeholder="Contoh: Wali Kelas 3A"
+                    className="h-9 w-full rounded-md border border-slate-200 bg-white px-3 text-sm text-slate-900 focus:border-navy-700 focus:outline-none"
+                  />
+                </div>
+
+                <div className="flex items-end sm:col-span-2">
+                  <label className="flex h-9 w-full cursor-pointer items-center gap-2 rounded-md border border-slate-200 bg-white px-3 text-xs font-medium text-slate-700">
+                    <input
+                      type="checkbox"
+                      checked={accountActiveInput}
+                      onChange={(e) => setAccountActiveInput(e.target.checked)}
+                      className="h-4 w-4 rounded border-slate-300 text-navy-900"
+                    />
+                    <span>Aktif</span>
+                  </label>
+                </div>
+
+                <div className="flex items-end sm:col-span-3">
+                  <button
+                    type="submit"
+                    disabled={savingAccount}
+                    className="inline-flex h-9 w-full items-center justify-center gap-1.5 whitespace-nowrap rounded-md bg-navy-900 px-3 text-xs font-semibold text-white transition-colors hover:bg-navy-800 disabled:opacity-60"
+                  >
+                    <Plus className="h-4 w-4" />
+                    <span>
+                      {savingAccount
+                        ? 'Menyimpan...'
+                        : editingAccountId
+                        ? 'Perbarui Akun'
+                        : 'Tambah Akun Guru'}
+                    </span>
+                  </button>
+                </div>
+              </form>
+
+              <div>
+                <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+                  <div className="relative w-full sm:w-72">
+                    <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
+                    <input
+                      type="text"
+                      value={accountSearch}
+                      onChange={(e) => setAccountSearch(e.target.value)}
+                      placeholder="Cari nama atau email akun guru..."
+                      className="h-9 w-full rounded-lg border border-slate-200 bg-white pl-9 pr-3 text-xs text-slate-900 placeholder:text-slate-400 focus:border-navy-700 focus:outline-none"
+                    />
+                  </div>
+                </div>
+
+                {filteredTeacherAccounts.length === 0 ? (
+                  <div className="rounded-lg border border-dashed border-slate-200 bg-slate-50/60 px-4 py-8 text-center text-xs text-slate-500">
+                    {teacherAccounts.length === 0
+                      ? 'Belum ada akun guru yang didaftarkan.'
+                      : 'Tidak ada akun guru yang cocok dengan pencarian.'}
+                  </div>
+                ) : (
+                  <div className="overflow-x-auto rounded-lg border border-slate-200">
+                    <table className="w-full min-w-[680px] border-collapse text-left text-xs">
+                      <thead className="border-b border-slate-200 bg-slate-50 font-semibold text-slate-700">
+                        <tr>
+                          <th className="w-10 px-3 py-2.5 text-center">No</th>
+                          <th className="px-3 py-2.5">Nama Guru</th>
+                          <th className="px-3 py-2.5">Email Google / Belajar.id</th>
+                          <th className="w-32 px-3 py-2.5">Peran</th>
+                          <th className="w-24 px-3 py-2.5">Status</th>
+                          <th className="w-40 px-3 py-2.5">Keterangan</th>
+                          <th className="w-28 px-3 py-2.5 text-center">Aksi</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-100">
+                        {filteredTeacherAccounts.map((acc, idx) => (
+                          <tr key={acc.id} className="hover:bg-slate-50/70">
+                            <td className="px-3 py-2.5 text-center font-mono tabular-nums text-slate-500">
+                              {idx + 1}
+                            </td>
+                            <td className="px-3 py-2.5 font-semibold text-slate-900">
+                              {acc.teacherName}
+                            </td>
+                            <td className="px-3 py-2.5 font-mono text-slate-700">{acc.email}</td>
+                            <td className="px-3 py-2.5 text-slate-700">
+                              {acc.role === 'admin' ? 'Admin Sekolah' : 'Guru / User'}
+                            </td>
+                            <td className="px-3 py-2.5">
+                              <button
+                                type="button"
+                                onClick={() => handleToggleAccountActive(acc)}
+                                className="font-semibold text-navy-800 underline-offset-2 hover:underline"
+                              >
+                                {acc.isActive ? 'Aktif' : 'Nonaktif'}
+                              </button>
+                            </td>
+                            <td className="px-3 py-2.5 text-slate-600">{acc.notes || '-'}</td>
+                            <td className="px-3 py-2.5">
+                              <div className="flex items-center justify-center gap-1.5">
+                                <button
+                                  type="button"
+                                  onClick={() => handleStartEditAccount(acc)}
+                                  title="Edit akun guru"
+                                  className="inline-flex h-7 w-7 items-center justify-center rounded border border-slate-200 bg-white text-navy-700 hover:bg-slate-100"
+                                >
+                                  <Pencil className="h-3.5 w-3.5" />
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => handleDeleteTeacherAccount(acc)}
+                                  title="Hapus akun guru"
+                                  className="inline-flex h-7 w-7 items-center justify-center rounded border border-rose-200 bg-rose-50 text-rose-700 hover:bg-rose-100"
+                                >
+                                  <Trash2 className="h-3.5 w-3.5" />
+                                </button>
+                              </div>
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+              </div>
+
+              {/* Kelola Akun Google yang Sudah Login (Khusus Admin Utama) */}
+              {isBootstrappedAdmin && (
+                <div className="border-t border-slate-200 pt-5">
+                  <div className="mb-3 flex items-center gap-2">
+                    <Users className="h-4 w-4 text-navy-900" />
+                    <h3 className="text-sm font-bold text-navy-900">
+                      Akun Google yang Sudah Masuk ke Aplikasi
+                    </h3>
+                  </div>
+                  {registeredUsers.length === 0 ? (
+                    <p className="text-xs text-slate-500">Belum ada akun pengguna lain yang tercatat login.</p>
+                  ) : (
+                    <div className="overflow-x-auto rounded-lg border border-slate-200">
+                      <table className="w-full min-w-[600px] border-collapse text-left text-xs">
+                        <thead className="border-b border-slate-200 bg-slate-50 font-semibold text-slate-700">
+                          <tr>
+                            <th className="w-10 px-3 py-2.5 text-center">No</th>
+                            <th className="px-3 py-2.5">Nama Akun Google</th>
+                            <th className="px-3 py-2.5">Email</th>
+                            <th className="w-32 px-3 py-2.5">Peran Saat Ini</th>
+                            <th className="w-40 px-3 py-2.5 text-center">Kelola Hak Akses</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-slate-100">
+                          {registeredUsers.map((u, idx) => {
+                            const isSelf = u.uid === uid;
+                            return (
+                              <tr key={u.uid} className="hover:bg-slate-50/70">
+                                <td className="px-3 py-2.5 text-center font-mono tabular-nums text-slate-500">
+                                  {idx + 1}
+                                </td>
+                                <td className="px-3 py-2.5 font-semibold text-slate-900">
+                                  {u.displayName}
+                                </td>
+                                <td className="px-3 py-2.5 font-mono text-slate-700">{u.email}</td>
+                                <td className="px-3 py-2.5 font-medium text-slate-800">
+                                  {u.role === 'admin' ? 'Admin' : 'Guru / User'}
+                                </td>
+                                <td className="px-3 py-2.5 text-center">
+                                  {isSelf ? (
+                                    <span className="text-slate-400">Admin Utama</span>
+                                  ) : (
+                                    <button
+                                      type="button"
+                                      disabled={togglingUserUid === u.uid}
+                                      onClick={() => handleToggleSignedInUserRole(u)}
+                                      className="inline-flex h-8 items-center rounded-md border border-slate-200 bg-white px-2.5 text-xs font-semibold text-navy-900 hover:bg-slate-50 disabled:opacity-50"
+                                    >
+                                      {togglingUserUid === u.uid
+                                        ? 'Memproses...'
+                                        : u.role === 'admin'
+                                        ? 'Ubah ke Guru'
+                                        : 'Jadikan Admin'}
+                                    </button>
+                                  )}
+                                </td>
+                              </tr>
+                            );
+                          })}
+                        </tbody>
+                      </table>
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
+          )}
+        </div>
+      )}
 
       {/* Kalender Hari Libur Nasional, Akhir Pekan & Cuti Bersama */}
+      {(activeSection === 'all' || activeSection === 'holidays') && (
       <div className="rounded-xl border border-slate-200 bg-white p-5 sm:p-6">
         <div className="mb-5 flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 pb-4">
           <div className="flex items-start gap-3">
@@ -710,8 +1602,10 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           </table>
         </div>
       </div>
+      )}
 
       {/* Manajemen Menu & Pembaruan Aplikasi Real-Time (Khusus Admin) */}
+      {(activeSection === 'all' || activeSection === 'menus') && (
       <div className="rounded-xl border border-slate-200 bg-white p-5 sm:p-6">
         <div className="mb-5 flex flex-wrap items-start justify-between gap-3 border-b border-slate-100 pb-4">
           <div className="flex items-start gap-3">
@@ -1227,8 +2121,10 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           </div>
         )}
       </div>
+      )}
 
       {/* Export Backup & Optional Legacy Migration */}
+      {activeSection === 'all' && (
       <div className="rounded-xl border border-slate-200 bg-white p-5 sm:p-6">
         <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
           <div>
@@ -1260,6 +2156,15 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           </div>
         </div>
       </div>
+      )}
+
+      <ConfirmModal
+        open={confirmState.open}
+        title={confirmState.title}
+        message={confirmState.message}
+        buttons={confirmState.buttons}
+        onClose={() => setConfirmState((prev) => ({ ...prev, open: false }))}
+      />
     </section>
   );
 };

@@ -829,12 +829,12 @@
         },
         "startTime": {
           "type": "string",
-          "pattern": "^([01]\\d|2[0-3]):[0-5]\\d$",
+          "pattern": "^([01]\\d|2[0-3])[:.][0-5]\\d$",
           "maxLength": 5
         },
         "endTime": {
           "type": "string",
-          "pattern": "^([01]\\d|2[0-3]):[0-5]\\d$",
+          "pattern": "^([01]\\d|2[0-3])[:.][0-5]\\d$",
           "maxLength": 5
         },
         "subject": {
@@ -880,6 +880,142 @@
         "endTime",
         "subject",
         "teacherName",
+        "notes",
+        "createdBy",
+        "createdAt",
+        "updatedBy",
+        "updatedAt"
+      ]
+    },
+    "Teacher": {
+      "title": "Teacher",
+      "description": "School teacher and staff directory record managed in School Settings.",
+      "type": "object",
+      "properties": {
+        "schoolId": {
+          "type": "string",
+          "pattern": "^sd_utama$",
+          "maxLength": 32
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "nip": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "position": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "subject": {
+          "type": "string",
+          "maxLength": 100
+        },
+        "assignedClass": {
+          "type": "string",
+          "maxLength": 30
+        },
+        "isActive": {
+          "type": "boolean"
+        },
+        "createdBy": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedBy": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "schoolId",
+        "name",
+        "nip",
+        "position",
+        "subject",
+        "assignedClass",
+        "isActive",
+        "createdBy",
+        "createdAt",
+        "updatedBy",
+        "updatedAt"
+      ]
+    },
+    "TeacherAccount": {
+      "title": "TeacherAccount",
+      "description": "Teacher Google account registration and access role entry managed in School Settings.",
+      "type": "object",
+      "properties": {
+        "schoolId": {
+          "type": "string",
+          "pattern": "^sd_utama$",
+          "maxLength": 32
+        },
+        "teacherName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "minLength": 3,
+          "maxLength": 200
+        },
+        "role": {
+          "type": "string",
+          "enum": ["admin", "user"]
+        },
+        "isActive": {
+          "type": "boolean"
+        },
+        "notes": {
+          "type": "string",
+          "maxLength": 150
+        },
+        "createdBy": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedBy": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "schoolId",
+        "teacherName",
+        "email",
+        "role",
+        "isActive",
         "notes",
         "createdBy",
         "createdAt",
@@ -940,6 +1076,14 @@
     "/lesson_schedules/{scheduleId}": {
       "schema": { "$ref": "#/entities/LessonSchedule" },
       "description": "Class lesson schedules (Jadwal Pelajaran) per Rombel from Kelas 1 A to Kelas 6 B."
+    },
+    "/teachers/{teacherId}": {
+      "schema": { "$ref": "#/entities/Teacher" },
+      "description": "School teacher and staff directory records."
+    },
+    "/teacher_accounts/{accountId}": {
+      "schema": { "$ref": "#/entities/TeacherAccount" },
+      "description": "Registered teacher Google accounts and role access entries."
     }
   }
 }

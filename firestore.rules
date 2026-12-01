@@ -323,10 +323,53 @@ service cloud.firestore {
         && isValidClassName(data.className)
         && data.day is string && data.day in ['Senin', 'Selasa', 'Rabu', 'Kamis', 'Jumat']
         && data.periodNumber is number && data.periodNumber >= 1 && data.periodNumber <= 20
-        && data.startTime is string && data.startTime.size() == 5 && data.startTime.matches('^([01]\\d|2[0-3]):[0-5]\\d$')
-        && data.endTime is string && data.endTime.size() == 5 && data.endTime.matches('^([01]\\d|2[0-3]):[0-5]\\d$')
+        && data.startTime is string && data.startTime.size() == 5 && data.startTime.matches('^([01]\\d|2[0-3])[:.][0-5]\\d$')
+        && data.endTime is string && data.endTime.size() == 5 && data.endTime.matches('^([01]\\d|2[0-3])[:.][0-5]\\d$')
         && data.subject is string && data.subject.size() >= 1 && data.subject.size() <= 100
         && data.teacherName is string && data.teacherName.size() <= 120
+        && data.notes is string && data.notes.size() <= 150
+        && isValidId(data.createdBy)
+        && data.createdAt is timestamp
+        && isValidId(data.updatedBy)
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidTeacher(data) {
+      return data.keys().hasAll([
+          'schoolId', 'name', 'nip', 'position', 'subject', 'assignedClass',
+          'isActive', 'createdBy', 'createdAt', 'updatedBy', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'schoolId', 'name', 'nip', 'position', 'subject', 'assignedClass',
+          'isActive', 'createdBy', 'createdAt', 'updatedBy', 'updatedAt'
+        ])
+        && isValidSchoolId(data.schoolId)
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 120
+        && data.nip is string && data.nip.size() <= 40
+        && data.position is string && data.position.size() >= 1 && data.position.size() <= 80
+        && data.subject is string && data.subject.size() <= 100
+        && data.assignedClass is string && data.assignedClass.size() <= 30 && (data.assignedClass == '' || isValidClassName(data.assignedClass))
+        && data.isActive is bool
+        && isValidId(data.createdBy)
+        && data.createdAt is timestamp
+        && isValidId(data.updatedBy)
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidTeacherAccount(data) {
+      return data.keys().hasAll([
+          'schoolId', 'teacherName', 'email', 'role', 'isActive', 'notes',
+          'createdBy', 'createdAt', 'updatedBy', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'schoolId', 'teacherName', 'email', 'role', 'isActive', 'notes',
+          'createdBy', 'createdAt', 'updatedBy', 'updatedAt'
+        ])
+        && isValidSchoolId(data.schoolId)
+        && data.teacherName is string && data.teacherName.size() >= 1 && data.teacherName.size() <= 120
+        && data.email is string && data.email.size() >= 3 && data.email.size() <= 200 && data.email.matches('^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$')
+        && data.role is string && data.role in ['admin', 'user']
+        && data.isActive is bool
         && data.notes is string && data.notes.size() <= 150
         && isValidId(data.createdBy)
         && data.createdAt is timestamp
@@ -698,6 +741,56 @@ service cloud.firestore {
         );
 
       allow delete: if isValidId(scheduleId) && isVerified() && (resource == null || isValidSchoolId(existing().schoolId));
+    }
+
+    // 14. Teachers Directory / Daftar Guru (Signed-In Read, Admin-Only Write)
+    match /teachers/{teacherId} {
+      allow get: if isValidId(teacherId) && isSignedIn() && (resource == null || isValidSchoolId(existing().schoolId));
+      allow list: if isSignedIn() && isValidSchoolId(existing().schoolId);
+
+      allow create: if isValidId(teacherId)
+        && isAdmin()
+        && isValidTeacher(incoming())
+        && incoming().createdBy == request.auth.uid
+        && incoming().updatedBy == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isValidId(teacherId)
+        && isAdmin()
+        && isValidTeacher(incoming())
+        && incoming().schoolId == existing().schoolId
+        && incoming().createdBy == existing().createdBy
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedBy == request.auth.uid
+        && incoming().updatedAt == request.time;
+
+      allow delete: if isValidId(teacherId) && isAdmin() && (resource == null || isValidSchoolId(existing().schoolId));
+    }
+
+    // 15. Teacher Accounts / Akun Guru (PII Email Protected: Admin Write & Own/BootstrappedAdmin Read)
+    match /teacher_accounts/{accountId} {
+      allow get: if isValidId(accountId) && isVerified() && (isAdmin() || (resource != null && existing().email.lower() == request.auth.token.email.lower()));
+      allow list: if isVerified() && (isBootstrappedAdmin() || existing().email.lower() == request.auth.token.email.lower());
+
+      allow create: if isValidId(accountId)
+        && isAdmin()
+        && isValidTeacherAccount(incoming())
+        && incoming().createdBy == request.auth.uid
+        && incoming().updatedBy == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isValidId(accountId)
+        && isAdmin()
+        && isValidTeacherAccount(incoming())
+        && incoming().schoolId == existing().schoolId
+        && incoming().createdBy == existing().createdBy
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedBy == request.auth.uid
+        && incoming().updatedAt == request.time;
+
+      allow delete: if isValidId(accountId) && isAdmin() && (resource == null || isValidSchoolId(existing().schoolId));
     }
   }
 }

@@ -68,6 +68,8 @@ import {
   type SchoolSettings,
   type Student,
   type StudentCase,
+  type TeacherAccountItem,
+  type TeacherItem,
   type UserProfile,
 } from './types';
 
@@ -111,6 +113,9 @@ export default function App() {
   const [studentCases, setStudentCases] = useState<StudentCase[]>([]);
   const [model8355ByStudent, setModel8355ByStudent] = useState<Record<string, Model8355Entry>>({});
   const [lessonSchedules, setLessonSchedules] = useState<LessonScheduleItem[]>([]);
+  const [teachersList, setTeachersList] = useState<TeacherItem[]>([]);
+  const [teacherAccounts, setTeacherAccounts] = useState<TeacherAccountItem[]>([]);
+  const [registeredUsers, setRegisteredUsers] = useState<UserProfile[]>([]);
 
   const initialAppConfigLoadedRef = useRef(false);
   const lastConfigVersionRef = useRef<number>(DEFAULT_APP_CONFIG.configVersion);
@@ -158,6 +163,9 @@ export default function App() {
         setStudentCases([]);
         setModel8355ByStudent({});
         setLessonSchedules([]);
+        setTeachersList([]);
+        setTeacherAccounts([]);
+        setRegisteredUsers([]);
         initialAppConfigLoadedRef.current = false;
         initialCustomMenusLoadedRef.current = false;
         knownCustomMenuIdsRef.current = new Set();
@@ -648,6 +656,118 @@ export default function App() {
       }
     );
 
+    const isBootAdmin = Boolean(
+      firebaseUser.emailVerified &&
+        (firebaseUser.email || '').trim().toLowerCase() === ADMIN_EMAIL
+    );
+    const userEmailLower = (firebaseUser.email || '').trim().toLowerCase();
+
+    const unsubSchoolTeachers = onSnapshot(
+      query(collection(db, 'teachers'), where('schoolId', '==', SCHOOL_ID)),
+      (snap) => {
+        const list: TeacherItem[] = [];
+        snap.forEach((docSnap) => {
+          const d = docSnap.data();
+          const createdAtMs =
+            typeof d.createdAt?.toMillis === 'function' ? d.createdAt.toMillis() : 0;
+          const updatedAtMs =
+            typeof d.updatedAt?.toMillis === 'function' ? d.updatedAt.toMillis() : createdAtMs;
+          list.push({
+            id: docSnap.id,
+            schoolId: d.schoolId || SCHOOL_ID,
+            name: String(d.name || ''),
+            nip: String(d.nip || ''),
+            position: String(d.position || 'Guru Kelas'),
+            subject: String(d.subject || ''),
+            assignedClass: (CLASS_LIST as readonly string[]).includes(d.assignedClass)
+              ? (d.assignedClass as ClassName)
+              : '',
+            isActive: d.isActive !== false,
+            createdBy: d.createdBy,
+            createdAtMs,
+            updatedAtMs,
+          });
+        });
+        list.sort((a, b) => a.name.localeCompare(b.name, 'id'));
+        setTeachersList(list);
+      },
+      (error) => {
+        try {
+          handleFirestoreError(error, OperationType.LIST, 'teachers');
+        } catch (wrapped) {
+          console.warn('Gagal memuat daftar guru:', wrapped);
+        }
+      }
+    );
+
+    const accountsQuery = isBootAdmin
+      ? query(collection(db, 'teacher_accounts'), where('schoolId', '==', SCHOOL_ID))
+      : query(collection(db, 'teacher_accounts'), where('email', '==', userEmailLower));
+
+    const unsubTeacherAccounts = userEmailLower
+      ? onSnapshot(
+          accountsQuery,
+          (snap) => {
+            const list: TeacherAccountItem[] = [];
+            snap.forEach((docSnap) => {
+              const d = docSnap.data();
+              const createdAtMs =
+                typeof d.createdAt?.toMillis === 'function' ? d.createdAt.toMillis() : 0;
+              const updatedAtMs =
+                typeof d.updatedAt?.toMillis === 'function' ? d.updatedAt.toMillis() : createdAtMs;
+              list.push({
+                id: docSnap.id,
+                schoolId: d.schoolId || SCHOOL_ID,
+                teacherName: String(d.teacherName || ''),
+                email: String(d.email || ''),
+                role: d.role === 'admin' ? 'admin' : 'user',
+                isActive: d.isActive !== false,
+                notes: String(d.notes || ''),
+                createdBy: d.createdBy,
+                createdAtMs,
+                updatedAtMs,
+              });
+            });
+            list.sort((a, b) => a.teacherName.localeCompare(b.teacherName, 'id'));
+            setTeacherAccounts(list);
+          },
+          (error) => {
+            try {
+              handleFirestoreError(error, OperationType.LIST, 'teacher_accounts');
+            } catch (wrapped) {
+              console.warn('Gagal memuat akun guru:', wrapped);
+            }
+          }
+        )
+      : () => {};
+
+    const unsubRegisteredUsers = isBootAdmin
+      ? onSnapshot(
+          collection(db, 'users'),
+          (snap) => {
+            const list: UserProfile[] = [];
+            snap.forEach((docSnap) => {
+              const d = docSnap.data();
+              list.push({
+                uid: String(d.uid || docSnap.id),
+                email: String(d.email || ''),
+                displayName: String(d.displayName || d.email || 'Pengguna'),
+                role: d.role === 'admin' ? 'admin' : 'user',
+              });
+            });
+            list.sort((a, b) => a.displayName.localeCompare(b.displayName, 'id'));
+            setRegisteredUsers(list);
+          },
+          (error) => {
+            try {
+              handleFirestoreError(error, OperationType.LIST, 'users');
+            } catch (wrapped) {
+              console.warn('Gagal memuat daftar pengguna:', wrapped);
+            }
+          }
+        )
+      : () => {};
+
     return () => {
       unsubAttendance();
       unsubHolidays();
@@ -657,6 +777,9 @@ export default function App() {
       unsubStudentCases();
       unsubModel8355();
       unsubLessonSchedules();
+      unsubSchoolTeachers();
+      unsubTeacherAccounts();
+      unsubRegisteredUsers();
     };
   }, [authReady, firebaseUser, showToast]);
 
@@ -808,6 +931,10 @@ export default function App() {
   }
 
   const uid = firebaseUser.uid;
+  const isBootstrappedAdmin = Boolean(
+    firebaseUser.emailVerified &&
+      (firebaseUser.email || '').trim().toLowerCase() === ADMIN_EMAIL
+  );
   const isAdmin = userProfile?.role === 'admin';
   const userRoleLabel = isAdmin ? 'Admin' : 'Guru / User';
 
@@ -1107,25 +1234,14 @@ export default function App() {
                 setActiveCustomMenuId(null);
                 setMobileSidebarOpen(false);
               }}
-              className={`flex w-full items-center justify-between rounded-lg px-3 py-2.5 text-left text-sm font-medium transition-colors ${
+              className={`flex w-full items-center gap-2.5 rounded-lg px-3 py-2.5 text-left text-sm font-medium transition-colors ${
                 activeTab === 'schedules'
                   ? 'bg-white text-navy-900 shadow-sm'
                   : 'text-blue-100/90 hover:bg-white/10 hover:text-white'
               }`}
             >
-              <span className="flex min-w-0 items-center gap-2.5">
-                <CalendarDays className="h-4 w-4 shrink-0" />
-                <span className="truncate">Jadwal Pelajaran</span>
-              </span>
-              {lessonSchedules.length > 0 && (
-                <span
-                  className={`ml-2 shrink-0 font-mono text-xs tabular-nums ${
-                    activeTab === 'schedules' ? 'font-semibold text-navy-700' : 'text-blue-200/80'
-                  }`}
-                >
-                  {lessonSchedules.length}
-                </span>
-              )}
+              <CalendarDays className="h-4 w-4 shrink-0" />
+              <span className="truncate">Jadwal Pelajaran</span>
             </button>
           </div>
 
@@ -1495,7 +1611,11 @@ export default function App() {
                 hasExistingAppConfig={hasExistingAppConfig}
                 customMenus={customMenus}
                 isAdmin={isAdmin}
+                isBootstrappedAdmin={isBootstrappedAdmin}
                 teachersByClass={teachersByClass}
+                teachersList={teachersList}
+                teacherAccounts={teacherAccounts}
+                registeredUsers={registeredUsers}
                 allStudents={allStudents}
                 attendanceRecords={monthlyRecords}
                 customHolidays={customHolidays}

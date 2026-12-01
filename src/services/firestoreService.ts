@@ -1175,8 +1175,17 @@ export async function importModel8355Batch(params: {
 }
 
 function normalizeScheduleTime(raw: string | undefined | null, fallback: string): string {
-  const trimmed = clampStr(raw, 5);
-  return /^([01]\d|2[0-3]):[0-5]\d$/.test(trimmed) ? trimmed : fallback;
+  const cleaned = clampStr(raw, 10).replace(/\s+/g, '');
+  const match = /^(\d{1,2})[:.](\d{2})$/.exec(cleaned);
+  if (match) {
+    const hh = Number(match[1]);
+    const mm = Number(match[2]);
+    if (hh >= 0 && hh <= 23 && mm >= 0 && mm <= 59) {
+      const sep = cleaned.includes(':') ? ':' : '.';
+      return `${String(hh).padStart(2, '0')}${sep}${String(mm).padStart(2, '0')}`;
+    }
+  }
+  return fallback;
 }
 
 function normalizeScheduleDay(raw: string | undefined | null): ScheduleDay {
@@ -1332,5 +1341,179 @@ export async function replaceOrAppendClassSchedulesInFirestore(params: {
   }
   return created;
 }
+
+function normalizeAssignedClass(raw: string | undefined | null): ClassName | '' {
+  const trimmed = clampStr(raw, 30);
+  return (CLASS_LIST as readonly string[]).includes(trimmed) ? (trimmed as ClassName) : '';
+}
+
+export async function createTeacherInFirestore(params: {
+  name: string;
+  nip: string;
+  position: string;
+  subject: string;
+  assignedClass: ClassName | '';
+  isActive: boolean;
+  uid: string;
+}): Promise<string> {
+  const id = generateSafeId('tch');
+  const path = `teachers/${id}`;
+  try {
+    await setDoc(doc(db, 'teachers', id), {
+      schoolId: SCHOOL_ID,
+      name: clampStr(params.name, 120) || 'Guru',
+      nip: clampStr(params.nip, 40),
+      position: clampStr(params.position, 80) || 'Guru Kelas',
+      subject: clampStr(params.subject, 100),
+      assignedClass: normalizeAssignedClass(params.assignedClass),
+      isActive: Boolean(params.isActive),
+      createdBy: params.uid,
+      createdAt: serverTimestamp(),
+      updatedBy: params.uid,
+      updatedAt: serverTimestamp(),
+    });
+    return id;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, path);
+  }
+}
+
+export async function updateTeacherInFirestore(params: {
+  teacherId: string;
+  name: string;
+  nip: string;
+  position: string;
+  subject: string;
+  assignedClass: ClassName | '';
+  isActive: boolean;
+  uid: string;
+}): Promise<void> {
+  const path = `teachers/${params.teacherId}`;
+  try {
+    await updateDoc(doc(db, 'teachers', params.teacherId), {
+      name: clampStr(params.name, 120) || 'Guru',
+      nip: clampStr(params.nip, 40),
+      position: clampStr(params.position, 80) || 'Guru Kelas',
+      subject: clampStr(params.subject, 100),
+      assignedClass: normalizeAssignedClass(params.assignedClass),
+      isActive: Boolean(params.isActive),
+      updatedBy: params.uid,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function deleteTeacherInFirestore(teacherId: string): Promise<void> {
+  const path = `teachers/${teacherId}`;
+  try {
+    await deleteDoc(doc(db, 'teachers', teacherId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
+export async function createTeacherAccountInFirestore(params: {
+  teacherName: string;
+  email: string;
+  role: 'admin' | 'user';
+  isActive: boolean;
+  notes: string;
+  uid: string;
+}): Promise<string> {
+  const id = generateSafeId('acc');
+  const path = `teacher_accounts/${id}`;
+  const cleanEmail = clampStr(params.email, 200).toLowerCase();
+  try {
+    await setDoc(doc(db, 'teacher_accounts', id), {
+      schoolId: SCHOOL_ID,
+      teacherName: clampStr(params.teacherName, 120) || 'Guru',
+      email: cleanEmail,
+      role: params.role === 'admin' ? 'admin' : 'user',
+      isActive: Boolean(params.isActive),
+      notes: clampStr(params.notes, 150),
+      createdBy: params.uid,
+      createdAt: serverTimestamp(),
+      updatedBy: params.uid,
+      updatedAt: serverTimestamp(),
+    });
+    return id;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, path);
+  }
+}
+
+export async function updateTeacherAccountInFirestore(params: {
+  accountId: string;
+  teacherName: string;
+  email: string;
+  role: 'admin' | 'user';
+  isActive: boolean;
+  notes: string;
+  uid: string;
+}): Promise<void> {
+  const path = `teacher_accounts/${params.accountId}`;
+  const cleanEmail = clampStr(params.email, 200).toLowerCase();
+  try {
+    await updateDoc(doc(db, 'teacher_accounts', params.accountId), {
+      teacherName: clampStr(params.teacherName, 120) || 'Guru',
+      email: cleanEmail,
+      role: params.role === 'admin' ? 'admin' : 'user',
+      isActive: Boolean(params.isActive),
+      notes: clampStr(params.notes, 150),
+      updatedBy: params.uid,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function deleteTeacherAccountInFirestore(accountId: string): Promise<void> {
+  const path = `teacher_accounts/${accountId}`;
+  try {
+    await deleteDoc(doc(db, 'teacher_accounts', accountId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
+export async function updateSignedInUserRoleInFirestore(params: {
+  targetUid: string;
+  targetEmail: string;
+  targetDisplayName: string;
+  nextRole: 'admin' | 'user';
+  adminUid: string;
+}): Promise<void> {
+  const userPath = `users/${params.targetUid}`;
+  const batch = writeBatch(db);
+  const userRef = doc(db, 'users', params.targetUid);
+  const adminRef = doc(db, 'admins', params.targetUid);
+
+  batch.update(userRef, {
+    displayName: clampStr(params.targetDisplayName, 120) || 'Pengguna',
+    role: params.nextRole,
+    lastLoginAt: serverTimestamp(),
+  });
+
+  if (params.nextRole === 'admin') {
+    batch.set(adminRef, {
+      uid: params.targetUid,
+      email: clampStr(params.targetEmail, 200).toLowerCase(),
+      grantedBy: params.adminUid,
+      createdAt: serverTimestamp(),
+    });
+  } else {
+    batch.delete(adminRef);
+  }
+
+  try {
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, userPath);
+  }
+}
+
 
 export type { HomeroomTeacher };

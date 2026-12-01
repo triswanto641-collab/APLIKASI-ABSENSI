@@ -196,6 +196,33 @@ export interface HomeroomTeacher {
   nip: string;
 }
 
+export interface TeacherItem {
+  id: string;
+  schoolId: string;
+  name: string;
+  nip: string;
+  position: string;
+  subject: string;
+  assignedClass: ClassName | '';
+  isActive: boolean;
+  createdBy?: string;
+  createdAtMs?: number;
+  updatedAtMs?: number;
+}
+
+export interface TeacherAccountItem {
+  id: string;
+  schoolId: string;
+  teacherName: string;
+  email: string;
+  role: 'admin' | 'user';
+  isActive: boolean;
+  notes: string;
+  createdBy?: string;
+  createdAtMs?: number;
+  updatedAtMs?: number;
+}
+
 export interface Student {
   id: string;
   schoolId: string;
