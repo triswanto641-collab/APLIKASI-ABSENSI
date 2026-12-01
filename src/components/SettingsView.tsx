@@ -879,7 +879,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             [
               { id: 'all', label: 'Semua Pengaturan', Icon: Layers },
               { id: 'school', label: 'Identitas Sekolah', Icon: ShieldCheck },
-              { id: 'teachers', label: 'Tambah Guru', Icon: UserPlus },
+              { id: 'teachers', label: 'Tambah Guru & Tendik', Icon: UserPlus },
               { id: 'accounts', label: 'Akun Guru', Icon: KeyRound },
               { id: 'holidays', label: 'Kalender Libur', Icon: CalendarOff },
               { id: 'menus', label: 'Menu & Cloudflare', Icon: Link2 },
@@ -1061,9 +1061,9 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 <UserPlus className="h-5 w-5" />
               </div>
               <div>
-                <h2 className="text-base font-bold text-navy-900">Tambah Guru</h2>
+                <h2 className="text-base font-bold text-navy-900">Tambah Guru &amp; Tendik</h2>
                 <p className="mt-0.5 text-xs text-slate-500">
-                  Kelola daftar guru dan tenaga pendidik {settings.schoolName} yang tersimpan di Cloud Firestore.
+                  Kelola daftar guru dan tenaga kependidikan (Tendik) {settings.schoolName} yang tersimpan di Cloud Firestore.
                 </p>
               </div>
             </div>
@@ -1226,8 +1226,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                     {savingTeacher
                       ? 'Menyimpan...'
                       : editingTeacherId
-                      ? 'Perbarui Data Guru'
-                      : 'Simpan Tambah Guru'}
+                      ? 'Perbarui Data Guru & Tendik'
+                      : 'Simpan Tambah Guru & Tendik'}
                   </span>
                 </button>
               </div>
@@ -1251,8 +1251,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           {filteredTeachersList.length === 0 ? (
             <div className="rounded-lg border border-dashed border-slate-200 bg-slate-50/60 px-4 py-8 text-center text-xs text-slate-500">
               {teachersList.length === 0
-                ? 'Belum ada data guru yang ditambahkan pada menu Tambah Guru.'
-                : 'Tidak ada data guru yang cocok dengan pencarian.'}
+                ? 'Belum ada data guru & tendik yang ditambahkan pada menu Tambah Guru & Tendik.'
+                : 'Tidak ada data guru & tendik yang cocok dengan pencarian.'}
             </div>
           ) : (
             <div className="overflow-x-auto rounded-lg border border-slate-200">
@@ -1359,7 +1359,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 {teachersList.length > 0 && (
                   <div className="sm:col-span-4">
                     <label htmlFor="acc-pick-teacher" className="mb-1 block text-xs font-semibold text-slate-700">
-                      Ambil dari Daftar Guru (Opsional)
+                      Ambil dari Daftar Guru &amp; Tendik (Opsional)
                     </label>
                     <select
                       id="acc-pick-teacher"

@@ -1645,7 +1645,7 @@ export default function App() {
                 allStudents={allStudents}
                 model8355ByStudent={model8355ByStudent}
                 settings={settings}
-                teachersByClass={teachersByClass}
+                teachersList={teachersList}
                 reporterName={userProfile?.displayName || firebaseUser.displayName || 'Guru / Admin'}
                 uid={uid}
               />

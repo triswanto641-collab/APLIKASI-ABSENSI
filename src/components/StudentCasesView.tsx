@@ -23,11 +23,11 @@ import {
   getLocalDateISO,
   SCHOOL_LOGO_URL,
   type ClassName,
-  type HomeroomTeacher,
   type Model8355Entry,
   type SchoolSettings,
   type Student,
   type StudentCase,
+  type TeacherItem,
 } from '../types';
 import { formatIndonesianDateWithDay } from '../utils/holidays';
 import { ConfirmModal, type ConfirmModalButton } from './ConfirmModal';
@@ -39,7 +39,7 @@ interface StudentCasesViewProps {
   allStudents: Student[];
   model8355ByStudent?: Record<string, Model8355Entry>;
   settings: SchoolSettings;
-  teachersByClass: Partial<Record<ClassName, HomeroomTeacher>>;
+  teachersList?: TeacherItem[];
   reporterName: string;
   uid: string;
 }
@@ -57,7 +57,7 @@ export const StudentCasesView: React.FC<StudentCasesViewProps> = ({
   allStudents,
   model8355ByStudent = {},
   settings,
-  teachersByClass,
+  teachersList = [],
   reporterName,
   uid,
 }) => {
@@ -129,33 +129,35 @@ export const StudentCasesView: React.FC<StudentCasesViewProps> = ({
     return calculateAgeDetail(selectedStudent8355.birthDate, getLocalDateISO());
   }, [selectedStudent8355]);
 
-  // Daftar Kepala Sekolah & Guru Wali Kelas dari Pengaturan Sekolah & Pengaturan Wali Kelas
+  // Daftar Guru & Tendik aktif dari Pengaturan Sekolah (Menu Tambah Guru & Tendik) serta Kepala Sekolah
   const schoolTeacherChoices = useMemo(() => {
-    const principalName = String(settings.principalName || '').trim();
-    const homerooms: Array<{ name: string; classLabel: ClassName; nip: string }> = [];
+    const directoryTeachers = [...teachersList]
+      .filter((t) => t.isActive !== false && String(t.name || '').trim())
+      .sort((a, b) => a.name.localeCompare(b.name, 'id'));
 
-    CLASS_LIST.forEach((cls) => {
-      const t = teachersByClass[cls];
-      const tName = String(t?.name || '').trim();
-      if (tName) {
-        homerooms.push({
-          name: tName,
-          classLabel: cls,
-          nip: String(t?.nip || '').trim(),
-        });
-      }
-    });
+    const directoryNamesLower = new Set(
+      directoryTeachers.map((t) => t.name.trim().toLowerCase())
+    );
+
+    const rawPrincipalName = String(settings.principalName || '').trim();
+    const principalName =
+      rawPrincipalName && !directoryNamesLower.has(rawPrincipalName.toLowerCase())
+        ? rawPrincipalName
+        : '';
 
     const validNamesSet = new Set<string>();
-    if (principalName) validNamesSet.add(principalName);
-    homerooms.forEach((h) => validNamesSet.add(h.name));
+    teachersList.forEach((t) => {
+      const clean = String(t.name || '').trim();
+      if (clean) validNamesSet.add(clean);
+    });
+    if (rawPrincipalName) validNamesSet.add(rawPrincipalName);
 
     return {
+      directoryTeachers,
       principalName,
-      homerooms,
       validNamesSet,
     };
-  }, [settings.principalName, teachersByClass]);
+  }, [teachersList, settings.principalName]);
 
   const resolvedDutyTeacher =
     dutyTeacherSelect === MANUAL_TEACHER_VALUE
@@ -411,7 +413,8 @@ export const StudentCasesView: React.FC<StudentCasesViewProps> = ({
   };
 
   const hasConfiguredTeachers =
-    Boolean(schoolTeacherChoices.principalName) || schoolTeacherChoices.homerooms.length > 0;
+    schoolTeacherChoices.directoryTeachers.length > 0 ||
+    Boolean(schoolTeacherChoices.principalName);
 
   return (
     <section className="space-y-6">
@@ -547,23 +550,25 @@ export const StudentCasesView: React.FC<StudentCasesViewProps> = ({
             >
               <option value="">
                 {hasConfiguredTeachers
-                  ? '-- Pilih Guru / Kepala Sekolah --'
-                  : '-- Belum ada data di Pengaturan Wali Kelas --'}
+                  ? '-- Pilih Guru / Tendik --'
+                  : '-- Belum ada data di Menu Tambah Guru & Tendik --'}
               </option>
+              {schoolTeacherChoices.directoryTeachers.length > 0 && (
+                <optgroup label="Daftar Guru &amp; Tendik (Pengaturan Sekolah)">
+                  {schoolTeacherChoices.directoryTeachers.map((t) => (
+                    <option key={t.id} value={t.name}>
+                      {t.name}
+                      {t.position ? ` · ${t.position}` : ''}
+                      {t.assignedClass ? ` (${t.assignedClass})` : ''}
+                    </option>
+                  ))}
+                </optgroup>
+              )}
               {schoolTeacherChoices.principalName && (
                 <optgroup label="Kepala Sekolah">
                   <option value={schoolTeacherChoices.principalName}>
                     {schoolTeacherChoices.principalName} (Kepala Sekolah)
                   </option>
-                </optgroup>
-              )}
-              {schoolTeacherChoices.homerooms.length > 0 && (
-                <optgroup label="Daftar Wali Kelas (Pengaturan Wali Kelas)">
-                  {schoolTeacherChoices.homerooms.map((h) => (
-                    <option key={`${h.classLabel}-${h.name}`} value={h.name}>
-                      {h.name} · Wali {h.classLabel}
-                    </option>
-                  ))}
                 </optgroup>
               )}
               <option value={MANUAL_TEACHER_VALUE}>+ Ketik Nama Guru Lainnya (Manual)</option>
