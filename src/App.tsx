@@ -46,13 +46,14 @@ import { ensureUserProfile } from './services/firestoreService';
 import {
   ADMIN_EMAIL,
   CLASS_LIST,
+  CLOUDFLARE_DASHBOARD_URL,
   DEFAULT_APP_CONFIG,
   DEFAULT_SCHOOL_SETTINGS,
   getLocalDateISO,
-  NETLIFY_PROJECT_URL,
   SCHEDULE_DAYS,
   SCHOOL_ID,
   SCHOOL_LOGO_URL,
+  SI_NYIUR_WEB_URL,
   type AnnouncementItem,
   type AppConfig,
   type AppTab,
@@ -379,9 +380,15 @@ export default function App() {
             configVersion: typeof d.configVersion === 'number' ? d.configVersion : 1,
             forceReloadToken: typeof d.forceReloadToken === 'number' ? d.forceReloadToken : 0,
             netlifyProjectUrl:
-              typeof d.netlifyProjectUrl === 'string' && d.netlifyProjectUrl.trim()
+              typeof d.netlifyProjectUrl === 'string' &&
+              d.netlifyProjectUrl.trim() &&
+              !d.netlifyProjectUrl.includes('netlify.com')
                 ? d.netlifyProjectUrl.trim()
-                : NETLIFY_PROJECT_URL,
+                : CLOUDFLARE_DASHBOARD_URL,
+            siNyiurWebUrl:
+              typeof d.siNyiurWebUrl === 'string' && d.siNyiurWebUrl.trim()
+                ? d.siNyiurWebUrl.trim()
+                : SI_NYIUR_WEB_URL,
             netlifyBuildHookUrl:
               typeof d.netlifyBuildHookUrl === 'string' ? d.netlifyBuildHookUrl : '',
             autoSyncNetlify: typeof d.autoSyncNetlify === 'boolean' ? d.autoSyncNetlify : true,

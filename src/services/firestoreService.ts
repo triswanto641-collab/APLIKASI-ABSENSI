@@ -636,13 +636,16 @@ function buildSafeAppConfigPayload(
     Math.min(10000000000000, Math.floor(overrides?.forceReloadToken ?? config.forceReloadToken ?? 0))
   );
   const rawProjectUrl = clampStr(config.netlifyProjectUrl, 300);
-  const safeProjectUrl = /^https:\/\/[^\s]{1,292}$/.test(rawProjectUrl)
-    ? rawProjectUrl
-    : DEFAULT_APP_CONFIG.netlifyProjectUrl;
+  const safeProjectUrl =
+    /^https:\/\/[^\s]{1,292}$/.test(rawProjectUrl) && !rawProjectUrl.includes('netlify.com')
+      ? rawProjectUrl
+      : DEFAULT_APP_CONFIG.netlifyProjectUrl;
+  const rawSiNyiurUrl = clampStr(config.siNyiurWebUrl, 300);
+  const safeSiNyiurUrl = /^https:\/\/[^\s]{1,292}$/.test(rawSiNyiurUrl)
+    ? rawSiNyiurUrl
+    : DEFAULT_APP_CONFIG.siNyiurWebUrl;
   const rawHookUrl = clampStr(config.netlifyBuildHookUrl, 300);
-  const safeHookUrl = /^https:\/\/api\.netlify\.com\/build_hooks\/[a-zA-Z0-9_-]{8,120}$/.test(rawHookUrl)
-    ? rawHookUrl
-    : '';
+  const safeHookUrl = /^https:\/\/[^\s]{1,292}$/.test(rawHookUrl) ? rawHookUrl : '';
 
   return {
     schoolId: SCHOOL_ID,
@@ -660,6 +663,7 @@ function buildSafeAppConfigPayload(
     configVersion: safeVersion,
     forceReloadToken: safeReloadToken,
     netlifyProjectUrl: safeProjectUrl,
+    siNyiurWebUrl: safeSiNyiurUrl,
     netlifyBuildHookUrl: safeHookUrl,
     autoSyncNetlify: typeof config.autoSyncNetlify === 'boolean' ? config.autoSyncNetlify : true,
     lastNetlifySyncAt: clampStr(overrides?.lastNetlifySyncAt ?? config.lastNetlifySyncAt, 40),

@@ -46,7 +46,9 @@ export const ADMIN_EMAIL = 'triswanto641@admin.sd.belajar.id';
 export const SCHOOL_LOGO_URL = '/assets/aistudio/logo_baru_sd_2_e4a73bd9.png';
 export const DEVELOPER_PHOTO_URL = '/assets/aistudio/11111111111111_2b5757cb.png';
 export const SCHOOL_VISION_IMAGE_URL = '/assets/aistudio/WhatsApp_Image_2026-11-06_at_10.44.17_e048538d.jpeg';
-export const NETLIFY_PROJECT_URL = 'https://app.netlify.com/projects/bejewelled-lolly-26dbdc/agent-runs/new';
+export const CLOUDFLARE_DASHBOARD_URL = 'https://dash.cloudflare.com/';
+export const SI_NYIUR_WEB_URL = 'https://si-nyiur.triswanto641.workers.dev/';
+export const NETLIFY_PROJECT_URL = CLOUDFLARE_DASHBOARD_URL;
 
 export type AppTab = 'home' | 'announcements' | 'daily' | 'recap' | 'students' | 'settings' | 'homeroom' | 'cases' | 'model8355' | 'schedules' | 'custom';
 
@@ -86,6 +88,7 @@ export interface AppConfig {
   configVersion: number;
   forceReloadToken: number;
   netlifyProjectUrl: string;
+  siNyiurWebUrl: string;
   netlifyBuildHookUrl: string;
   autoSyncNetlify: boolean;
   lastNetlifySyncAt: string;
@@ -107,7 +110,8 @@ export const DEFAULT_APP_CONFIG: AppConfig = {
   announcementText: '',
   configVersion: 1,
   forceReloadToken: 0,
-  netlifyProjectUrl: NETLIFY_PROJECT_URL,
+  netlifyProjectUrl: CLOUDFLARE_DASHBOARD_URL,
+  siNyiurWebUrl: SI_NYIUR_WEB_URL,
   netlifyBuildHookUrl: '',
   autoSyncNetlify: true,
   lastNetlifySyncAt: '',

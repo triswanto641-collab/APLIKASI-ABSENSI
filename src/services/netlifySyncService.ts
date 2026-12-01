@@ -1,41 +1,51 @@
 import { doc, serverTimestamp, setDoc, updateDoc } from 'firebase/firestore';
 import { db } from '../firebase';
-import { DEFAULT_APP_CONFIG, NETLIFY_PROJECT_URL, SCHOOL_ID, type AppConfig } from '../types';
+import {
+  CLOUDFLARE_DASHBOARD_URL,
+  DEFAULT_APP_CONFIG,
+  SCHOOL_ID,
+  SI_NYIUR_WEB_URL,
+  type AppConfig,
+} from '../types';
 
 export interface NetlifySyncResult {
   syncedToFirestore: boolean;
   webhookTriggered: boolean;
   projectUrl: string;
+  siNyiurWebUrl: string;
   syncedAtIso: string;
 }
 
-export function isValidNetlifyBuildHookUrl(url: string): boolean {
-  const trimmed = url.trim();
-  if (!trimmed) return false;
-  return /^https:\/\/api\.netlify\.com\/build_hooks\/[a-zA-Z0-9_-]{8,120}$/.test(trimmed);
-}
-
-export function isValidNetlifyProjectUrl(url: string): boolean {
+export function isValidHttpsUrl(url: string): boolean {
   const trimmed = url.trim();
   if (!trimmed) return false;
   return /^https:\/\/[^\s]{1,292}$/.test(trimmed);
 }
 
+export function isValidCloudflareWebhookUrl(url: string): boolean {
+  return isValidHttpsUrl(url);
+}
+
+export const isValidNetlifyBuildHookUrl = isValidCloudflareWebhookUrl;
+export const isValidNetlifyProjectUrl = isValidHttpsUrl;
+
 /**
- * Triggers a Netlify Build Hook if configured by the Admin.
+ * Triggers a Cloudflare Deploy Hook / Worker Webhook if configured by the Admin.
  * Falls back to no-cors when browser blocks preflight response headers so the POST still executes.
  */
 export async function triggerNetlifyWebhook(params: {
   buildHookUrl: string;
   eventSummary: string;
   projectUrl: string;
+  siNyiurWebUrl?: string;
 }): Promise<boolean> {
   const hook = params.buildHookUrl.trim();
-  if (!isValidNetlifyBuildHookUrl(hook)) return false;
+  if (!isValidCloudflareWebhookUrl(hook)) return false;
 
   const payload = JSON.stringify({
     trigger_title: `SI-NYIUR: ${params.eventSummary.slice(0, 100)}`,
-    project_url: params.projectUrl || NETLIFY_PROJECT_URL,
+    cloudflare_dashboard_url: params.projectUrl || CLOUDFLARE_DASHBOARD_URL,
+    si_nyiur_web_url: params.siNyiurWebUrl || SI_NYIUR_WEB_URL,
   });
 
   try {
@@ -60,10 +70,10 @@ export async function triggerNetlifyWebhook(params: {
 }
 
 /**
- * Keeps the Netlify deployment connected by:
+ * Keeps Cloudflare & the dedicated SI-NYIUR web deployment connected by:
  * 1) Recording the menu/config update version + event in shared Cloud Firestore (`app_config/main`)
- *    so the connected Netlify app updates live via real-time `onSnapshot`.
- * 2) Triggering the configured Netlify Build Hook for `bejewelled-lolly-26dbdc` when enabled.
+ *    so the connected SI-NYIUR app updates live via real-time `onSnapshot`.
+ * 2) Triggering the configured Cloudflare Deploy Hook / Worker webhook when enabled.
  */
 export async function syncMenuChangeToNetlify(params: {
   config: AppConfig;
@@ -73,11 +83,14 @@ export async function syncMenuChangeToNetlify(params: {
   bumpReloadToken?: boolean;
 }): Promise<NetlifySyncResult> {
   const { config, hasExistingAppConfig, eventSummary, uid, bumpReloadToken = false } = params;
+  const rawProjectUrl = (config.netlifyProjectUrl || '').trim();
   const projectUrl =
-    isValidNetlifyProjectUrl(config.netlifyProjectUrl)
-      ? config.netlifyProjectUrl.trim()
-      : NETLIFY_PROJECT_URL;
-  const buildHookUrl = isValidNetlifyBuildHookUrl(config.netlifyBuildHookUrl)
+    isValidHttpsUrl(rawProjectUrl) && !rawProjectUrl.includes('netlify.com')
+      ? rawProjectUrl
+      : CLOUDFLARE_DASHBOARD_URL;
+  const rawSiNyiurUrl = (config.siNyiurWebUrl || '').trim();
+  const siNyiurWebUrl = isValidHttpsUrl(rawSiNyiurUrl) ? rawSiNyiurUrl : SI_NYIUR_WEB_URL;
+  const buildHookUrl = isValidCloudflareWebhookUrl(config.netlifyBuildHookUrl)
     ? config.netlifyBuildHookUrl.trim()
     : '';
   const syncedAtIso = new Date().toISOString();
@@ -89,6 +102,7 @@ export async function syncMenuChangeToNetlify(params: {
       buildHookUrl,
       eventSummary: safeEvent,
       projectUrl,
+      siNyiurWebUrl,
     });
   }
 
@@ -114,6 +128,7 @@ export async function syncMenuChangeToNetlify(params: {
     configVersion: nextVersion,
     forceReloadToken: nextReloadToken,
     netlifyProjectUrl: projectUrl.slice(0, 300),
+    siNyiurWebUrl: siNyiurWebUrl.slice(0, 300),
     netlifyBuildHookUrl: buildHookUrl.slice(0, 300),
     autoSyncNetlify: Boolean(config.autoSyncNetlify),
     lastNetlifySyncAt: syncedAtIso.slice(0, 40),
@@ -132,14 +147,16 @@ export async function syncMenuChangeToNetlify(params: {
       syncedToFirestore: true,
       webhookTriggered,
       projectUrl,
+      siNyiurWebUrl,
       syncedAtIso,
     };
   } catch (err) {
-    console.warn('Sinkronisasi app_config Netlify tertunda:', err);
+    console.warn('Sinkronisasi app_config Cloudflare & SI-NYIUR tertunda:', err);
     return {
       syncedToFirestore: false,
       webhookTriggered,
       projectUrl,
+      siNyiurWebUrl,
       syncedAtIso,
     };
   }

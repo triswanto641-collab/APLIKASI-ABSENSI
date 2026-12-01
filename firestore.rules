@@ -187,7 +187,7 @@ service cloud.firestore {
           'dailyLabel', 'recapLabel', 'studentsLabel',
           'showVisiMisi', 'showDeveloperBanner', 'showLiveClock',
           'announcementText', 'configVersion', 'forceReloadToken',
-          'netlifyProjectUrl', 'netlifyBuildHookUrl', 'autoSyncNetlify',
+          'netlifyProjectUrl', 'siNyiurWebUrl', 'netlifyBuildHookUrl', 'autoSyncNetlify',
           'lastNetlifySyncAt', 'lastNetlifySyncEvent',
           'updatedBy', 'updatedAt'
         ])
@@ -206,7 +206,8 @@ service cloud.firestore {
         && data.configVersion is number && data.configVersion >= 0 && data.configVersion <= 1000000
         && data.forceReloadToken is number && data.forceReloadToken >= 0 && data.forceReloadToken <= 10000000000000
         && (!('netlifyProjectUrl' in data) || (data.netlifyProjectUrl is string && data.netlifyProjectUrl.size() <= 300 && (data.netlifyProjectUrl == '' || data.netlifyProjectUrl.matches('^https://[^\\s]{1,292}$'))))
-        && (!('netlifyBuildHookUrl' in data) || (data.netlifyBuildHookUrl is string && data.netlifyBuildHookUrl.size() <= 300 && (data.netlifyBuildHookUrl == '' || data.netlifyBuildHookUrl.matches('^https://api\\.netlify\\.com/build_hooks/[a-zA-Z0-9_\\-]{8,120}$'))))
+        && (!('siNyiurWebUrl' in data) || (data.siNyiurWebUrl is string && data.siNyiurWebUrl.size() <= 300 && (data.siNyiurWebUrl == '' || data.siNyiurWebUrl.matches('^https://[^\\s]{1,292}$'))))
+        && (!('netlifyBuildHookUrl' in data) || (data.netlifyBuildHookUrl is string && data.netlifyBuildHookUrl.size() <= 300 && (data.netlifyBuildHookUrl == '' || data.netlifyBuildHookUrl.matches('^https://[^\\s]{1,292}$'))))
         && (!('autoSyncNetlify' in data) || data.autoSyncNetlify is bool)
         && (!('lastNetlifySyncAt' in data) || (data.lastNetlifySyncAt is string && data.lastNetlifySyncAt.size() <= 40))
         && (!('lastNetlifySyncEvent' in data) || (data.lastNetlifySyncEvent is string && data.lastNetlifySyncEvent.size() <= 120))

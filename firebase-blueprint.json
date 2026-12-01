@@ -449,6 +449,10 @@
           "type": "string",
           "maxLength": 300
         },
+        "siNyiurWebUrl": {
+          "type": "string",
+          "maxLength": 300
+        },
         "netlifyBuildHookUrl": {
           "type": "string",
           "maxLength": 300

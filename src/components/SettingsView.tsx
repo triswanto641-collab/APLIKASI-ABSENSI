@@ -41,14 +41,15 @@ import {
   updateTeacherInFirestore,
 } from '../services/firestoreService';
 import {
-  isValidNetlifyBuildHookUrl,
+  isValidCloudflareWebhookUrl,
   syncMenuChangeToNetlify,
 } from '../services/netlifySyncService';
 import {
   CLASS_LIST,
+  CLOUDFLARE_DASHBOARD_URL,
   getLocalDateISO,
-  NETLIFY_PROJECT_URL,
   SCHOOL_LOGO_URL,
+  SI_NYIUR_WEB_URL,
   type AppConfig,
   type AttendanceRecord,
   type ClassName,
@@ -313,10 +314,10 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     if (!isAdmin) return;
     if (
       menuConfigForm.netlifyBuildHookUrl.trim() &&
-      !isValidNetlifyBuildHookUrl(menuConfigForm.netlifyBuildHookUrl)
+      !isValidCloudflareWebhookUrl(menuConfigForm.netlifyBuildHookUrl)
     ) {
       showToast(
-        'Format Netlify Build Hook URL tidak valid. Gunakan format https://api.netlify.com/build_hooks/...',
+        'Format Webhook / Deploy Hook URL tidak valid. Gunakan format https://...',
         'error'
       );
       return;
@@ -331,8 +332,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       });
       showToast(
         res.webhookTriggered
-          ? 'Perubahan menu tersimpan, tersinkron real-time, dan memicu build Netlify (bejewelled-lolly-26dbdc).'
-          : 'Pembaruan menu & konfigurasi tersimpan dan langsung disinkronkan ke aplikasi Netlify tertaut.',
+          ? 'Perubahan menu tersimpan, tersinkron real-time, dan memicu deploy Cloudflare & Web SI-NYIUR.'
+          : 'Pembaruan menu & konfigurasi tersimpan dan disinkronkan ke Cloudflare & Web SI-NYIUR.',
         'success'
       );
     } finally {
@@ -347,14 +348,14 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       const res = await syncMenuChangeToNetlify({
         config: menuConfigForm,
         hasExistingAppConfig,
-        eventSummary: 'Siaran pembaruan & muat ulang versi aplikasi',
+        eventSummary: 'Siaran pembaruan & muat ulang versi aplikasi ke Cloudflare & Web SI-NYIUR',
         uid,
         bumpReloadToken: true,
       });
       showToast(
         res.webhookTriggered
-          ? 'Sinyal muat ulang dikirim ke semua perangkat & build Netlify (bejewelled-lolly-26dbdc) dipicu.'
-          : 'Sinyal muat ulang versi terbaru dikirim ke seluruh aplikasi Netlify, Firebase, dan PWA yang aktif.',
+          ? 'Sinyal muat ulang dikirim ke semua perangkat & deploy webhook Cloudflare / Web SI-NYIUR dipicu.'
+          : 'Sinyal muat ulang versi terbaru dikirim ke seluruh aplikasi Cloudflare, Web SI-NYIUR, Firebase, dan PWA yang aktif.',
         'success'
       );
     } finally {
@@ -366,10 +367,10 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     if (!isAdmin) return;
     if (
       menuConfigForm.netlifyBuildHookUrl.trim() &&
-      !isValidNetlifyBuildHookUrl(menuConfigForm.netlifyBuildHookUrl)
+      !isValidCloudflareWebhookUrl(menuConfigForm.netlifyBuildHookUrl)
     ) {
       showToast(
-        'Format Netlify Build Hook URL tidak valid. Gunakan format https://api.netlify.com/build_hooks/...',
+        'Format Webhook / Deploy Hook URL tidak valid. Gunakan format https://...',
         'error'
       );
       return;
@@ -379,13 +380,13 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       const res = await syncMenuChangeToNetlify({
         config: menuConfigForm,
         hasExistingAppConfig,
-        eventSummary: 'Sinkronisasi manual ke Netlify project bejewelled-lolly-26dbdc',
+        eventSummary: 'Sinkronisasi manual ke Cloudflare & Web SI-NYIUR',
         uid,
       });
       showToast(
         res.webhookTriggered
-          ? 'Koneksi & build hook Netlify (bejewelled-lolly-26dbdc) berhasil dipicu!'
-          : 'Konfigurasi koneksi Netlify tersimpan & tersinkron real-time via Cloud Firestore.',
+          ? 'Koneksi & webhook Cloudflare / Web SI-NYIUR berhasil dipicu!'
+          : 'Konfigurasi koneksi Cloudflare & Web SI-NYIUR tersimpan & tersinkron real-time via Cloud Firestore.',
         'success'
       );
     } finally {
@@ -426,7 +427,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         });
         showToast(
           res.webhookTriggered
-            ? `Menu "${cleanTitle}" diperbarui & disinkronkan ke Netlify.`
+            ? `Menu "${cleanTitle}" diperbarui & disinkronkan ke Cloudflare & Web SI-NYIUR.`
             : `Menu "${cleanTitle}" diperbarui ke seluruh aplikasi tertaut.`,
           'success'
         );
@@ -448,7 +449,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         });
         showToast(
           res.webhookTriggered
-            ? `Menu baru "${cleanTitle}" ditambahkan & disinkronkan ke Netlify.`
+            ? `Menu baru "${cleanTitle}" ditambahkan & disinkronkan ke Cloudflare & Web SI-NYIUR.`
             : `Menu tambahan baru "${cleanTitle}" ditambahkan ke bilah Menu Tambahan & aplikasi tertaut.`,
           'success'
         );
@@ -881,7 +882,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               { id: 'teachers', label: 'Tambah Guru', Icon: UserPlus },
               { id: 'accounts', label: 'Akun Guru', Icon: KeyRound },
               { id: 'holidays', label: 'Kalender Libur', Icon: CalendarOff },
-              { id: 'menus', label: 'Menu & Netlify', Icon: Link2 },
+              { id: 'menus', label: 'Menu & Cloudflare', Icon: Link2 },
             ] as const
           ).map(({ id, label, Icon }) => {
             const isTabActive = activeSection === id;
@@ -1767,7 +1768,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 Manajemen Menu &amp; Sinkronisasi Otomatis Aplikasi Tertaut
               </h2>
               <p className="mt-0.5 text-xs text-slate-500">
-                Setiap perubahan menu, label, pengumuman, atau penambahan menu baru di sini langsung tersinkronisasi otomatis secara real-time ke seluruh perangkat dan domain tertaut (Netlify, Firebase Hosting, Cloud Run, &amp; PWA).
+                Setiap perubahan menu, label, pengumuman, atau penambahan menu baru di sini langsung tersinkronisasi otomatis secara real-time ke seluruh perangkat dan domain tertaut (Cloudflare Dashboard, Web Khusus SI-NYIUR, Firebase Hosting, &amp; PWA).
               </p>
             </div>
           </div>
@@ -1971,61 +1972,88 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               </div>
             </form>
 
-            {/* Koneksi Otomatis Netlify Project (bejewelled-lolly-26dbdc) */}
+            {/* Koneksi Otomatis Cloudflare & Web Khusus SI-NYIUR */}
             <div className="rounded-lg border border-slate-200 bg-slate-50/70 p-4 sm:p-5">
               <div className="flex flex-col gap-3 border-b border-slate-200/80 pb-3 sm:flex-row sm:items-center sm:justify-between">
                 <div className="flex items-start gap-2.5">
                   <Link2 className="mt-0.5 h-4 w-4 shrink-0 text-navy-800" />
                   <div>
                     <h3 className="text-sm font-bold text-navy-900">
-                      Koneksi Proyek Netlify (bejewelled-lolly-26dbdc)
+                      Koneksi Cloudflare &amp; Web Khusus SI-NYIUR
                     </h3>
                     <p className="mt-0.5 text-xs text-slate-600">
-                      Aplikasi AI Studio dan Netlify berbagi database Cloud Firestore yang sama dan otomatis menyinkronkan setiap perubahan atau penambahan menu.
+                      Dashboard Cloudflare dan Web Khusus SI-NYIUR berbagi database Cloud Firestore yang sama dan otomatis menyinkronkan setiap pembaruan maupun siaran muat ulang versi terbaru.
                     </p>
                   </div>
                 </div>
-                <a
-                  href={menuConfigForm.netlifyProjectUrl || NETLIFY_PROJECT_URL}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="inline-flex h-9 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg border border-navy-200 bg-white px-3 text-xs font-semibold text-navy-900 transition-colors hover:bg-navy-50"
-                >
-                  <ExternalLink className="h-3.5 w-3.5" />
-                  <span>Buka Proyek Netlify</span>
-                </a>
+                <div className="flex flex-wrap items-center gap-2">
+                  <a
+                    href={menuConfigForm.netlifyProjectUrl || CLOUDFLARE_DASHBOARD_URL}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex h-9 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg border border-navy-200 bg-white px-3 text-xs font-semibold text-navy-900 transition-colors hover:bg-navy-50"
+                  >
+                    <ExternalLink className="h-3.5 w-3.5" />
+                    <span>Buka Cloudflare Dashboard</span>
+                  </a>
+                  <a
+                    href={menuConfigForm.siNyiurWebUrl || SI_NYIUR_WEB_URL}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex h-9 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg border border-emerald-200 bg-emerald-50 px-3 text-xs font-semibold text-emerald-900 transition-colors hover:bg-emerald-100"
+                  >
+                    <ExternalLink className="h-3.5 w-3.5" />
+                    <span>Buka Web SI-NYIUR</span>
+                  </a>
+                </div>
               </div>
 
               <div className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-12">
-                <div className="sm:col-span-6">
-                  <label htmlFor="cfg-netlify-project" className="mb-1 block text-xs font-semibold text-slate-700">
-                    URL Proyek Netlify Tertaut
+                <div className="sm:col-span-4">
+                  <label htmlFor="cfg-cloudflare-dashboard" className="mb-1 block text-xs font-semibold text-slate-700">
+                    URL Dashboard Cloudflare
                   </label>
                   <input
-                    id="cfg-netlify-project"
+                    id="cfg-cloudflare-dashboard"
                     type="url"
                     maxLength={300}
                     value={menuConfigForm.netlifyProjectUrl}
                     onChange={(e) =>
                       setMenuConfigForm((p) => ({ ...p, netlifyProjectUrl: e.target.value }))
                     }
-                    placeholder={NETLIFY_PROJECT_URL}
+                    placeholder={CLOUDFLARE_DASHBOARD_URL}
                     className="h-9 w-full rounded-md border border-slate-200 bg-white px-3 font-mono text-xs text-slate-900 focus:border-navy-700 focus:outline-none focus:ring-1 focus:ring-navy-700"
                   />
                 </div>
-                <div className="sm:col-span-6">
-                  <label htmlFor="cfg-netlify-hook" className="mb-1 block text-xs font-semibold text-slate-700">
-                    Netlify Build Hook URL (Opsional untuk Picu Build Otomatis)
+                <div className="sm:col-span-4">
+                  <label htmlFor="cfg-sinyiur-web" className="mb-1 block text-xs font-semibold text-slate-700">
+                    URL Web Khusus SI-NYIUR
                   </label>
                   <input
-                    id="cfg-netlify-hook"
+                    id="cfg-sinyiur-web"
+                    type="url"
+                    maxLength={300}
+                    value={menuConfigForm.siNyiurWebUrl}
+                    onChange={(e) =>
+                      setMenuConfigForm((p) => ({ ...p, siNyiurWebUrl: e.target.value }))
+                    }
+                    placeholder={SI_NYIUR_WEB_URL}
+                    className="h-9 w-full rounded-md border border-slate-200 bg-white px-3 font-mono text-xs text-slate-900 focus:border-navy-700 focus:outline-none focus:ring-1 focus:ring-navy-700"
+                  />
+                </div>
+                <div className="sm:col-span-4">
+                  <label htmlFor="cfg-cloudflare-hook" className="mb-1 block text-xs font-semibold text-slate-700">
+                    Cloudflare Deploy Hook / Webhook URL (Opsional)
+                  </label>
+                  <input
+                    id="cfg-cloudflare-hook"
                     type="url"
                     maxLength={300}
                     value={menuConfigForm.netlifyBuildHookUrl}
                     onChange={(e) =>
                       setMenuConfigForm((p) => ({ ...p, netlifyBuildHookUrl: e.target.value }))
                     }
-                    placeholder="https://api.netlify.com/build_hooks/..."
+                    placeholder="https://api.cloudflare.com/client/v4/pages/webhooks/deploy_hooks/..."
                     className="h-9 w-full rounded-md border border-slate-200 bg-white px-3 font-mono text-xs text-slate-900 placeholder:text-slate-400 focus:border-navy-700 focus:outline-none focus:ring-1 focus:ring-navy-700"
                   />
                 </div>
@@ -2041,7 +2069,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                     }
                     className="h-4 w-4 rounded border-slate-300 text-navy-900 focus:ring-navy-700"
                   />
-                  <span>Otomatis sinkronkan ke Netlify setiap kali menu berubah atau bertambah</span>
+                  <span>Otomatis sinkronkan ke Cloudflare &amp; Web SI-NYIUR setiap kali menu berubah atau bertambah</span>
                 </label>
 
                 <button
@@ -2051,7 +2079,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                   className="inline-flex h-9 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg bg-emerald-600 px-3.5 text-xs font-semibold text-white transition-colors hover:bg-emerald-700 disabled:opacity-60"
                 >
                   <RefreshCw className={`h-3.5 w-3.5 ${syncingNetlify ? 'animate-spin' : ''}`} />
-                  <span>{syncingNetlify ? 'Menyinkronkan...' : 'Sinkronkan ke Netlify Sekarang'}</span>
+                  <span>{syncingNetlify ? 'Menyinkronkan...' : 'Sinkronkan ke Cloudflare & SI-NYIUR Sekarang'}</span>
                 </button>
               </div>
 
