@@ -1,5 +1,5 @@
 import jsPDF from 'jspdf';
-import autoTable from 'jspdf-autotable';
+import autoTable, { type RowInput } from 'jspdf-autotable';
 import {
   CLASS_LIST,
   SCHEDULE_DAYS,
@@ -7,9 +7,9 @@ import {
   type ClassName,
   type HomeroomTeacher,
   type LessonScheduleItem,
-  type ScheduleDay,
   type SchoolSettings,
 } from '../types';
+import { buildMatrixTimelineRows } from './scheduleTimeline';
 
 const F4_WIDTH_MM = 330;
 const F4_HEIGHT_MM = 215;
@@ -109,32 +109,51 @@ export async function exportClassSchedulePdfF4(params: {
     subtitle
   );
 
-  // Group into period rows for weekly matrix
-  const periodMap = new Map<number, { startTime: string; endTime: string; byDay: Partial<Record<ScheduleDay, LessonScheduleItem[]>> }>();
-  items.forEach((item) => {
-    const existing = periodMap.get(item.periodNumber);
-    if (!existing) {
-      periodMap.set(item.periodNumber, {
-        startTime: item.startTime,
-        endTime: item.endTime,
-        byDay: { [item.day]: [item] },
-      });
-    } else {
-      const list = existing.byDay[item.day] || [];
-      list.push(item);
-      existing.byDay[item.day] = list;
-    }
+  const timelineRows = buildMatrixTimelineRows({
+    items,
+    selectedDayFilter: 'ALL',
   });
 
-  const sortedPeriods = Array.from(periodMap.entries()).sort((a, b) => a[0] - b[0]);
+  const body: RowInput[] = timelineRows.map((row) => {
+    if (row.kind === 'break') {
+      return [
+        {
+          content: 'Istirahat',
+          styles: {
+            fillColor: [254, 243, 199],
+            textColor: [146, 64, 14],
+            fontStyle: 'bold',
+            halign: 'center',
+          },
+        },
+        {
+          content: `${row.breakSlot.startTime} - ${row.breakSlot.endTime}`,
+          styles: {
+            fillColor: [254, 243, 199],
+            textColor: [146, 64, 14],
+            fontStyle: 'bold',
+            halign: 'center',
+          },
+        },
+        {
+          content: `${row.breakSlot.label.toUpperCase()} (${row.breakSlot.startTime} – ${row.breakSlot.endTime}) · ${row.breakSlot.notes}`,
+          colSpan: SCHEDULE_DAYS.length,
+          styles: {
+            fillColor: [254, 243, 199],
+            textColor: [146, 64, 14],
+            fontStyle: 'bold',
+            halign: 'center',
+          },
+        },
+      ];
+    }
 
-  const body = sortedPeriods.map(([period, info]) => {
     const dayCells = SCHEDULE_DAYS.map((day) => {
-      const dayItems = info.byDay[day] || [];
+      const dayItems = row.byDay[day] || [];
       if (dayItems.length === 0) return '-';
       return dayItems
         .map((entry) => {
-          const parts = [entry.subject];
+          const parts = [entry.isFixed ? `${entry.subject} (Jadwal Baku)` : entry.subject];
           if (entry.teacherName) parts.push(`(${entry.teacherName})`);
           if (entry.notes) parts.push(`[${entry.notes}]`);
           return parts.join('\n');
@@ -143,8 +162,8 @@ export async function exportClassSchedulePdfF4(params: {
     });
 
     return [
-      String(period),
-      `${info.startTime} - ${info.endTime}`,
+      String(row.periodNumber),
+      `${row.startTime} - ${row.endTime}`,
       ...dayCells,
     ];
   });
@@ -152,7 +171,7 @@ export async function exportClassSchedulePdfF4(params: {
   autoTable(doc, {
     startY,
     margin: { left: 12, right: 12, bottom: 14 },
-    head: [['Jam Ke', 'Waktu', ...SCHEDULE_DAYS]],
+    head: [['Nomor', 'Waktu', ...SCHEDULE_DAYS]],
     body,
     theme: 'grid',
     styles: {

@@ -38,6 +38,12 @@ import {
   exportAllSchedulesSummaryPdfF4,
   exportClassSchedulePdfF4,
 } from '../utils/schedulePdf';
+import {
+  buildDailyListTimelineRows,
+  buildMatrixTimelineRows,
+  isFixedMondayFlagSlot,
+  STANDARD_FLAG_CEREMONY,
+} from '../utils/scheduleTimeline';
 import { ConfirmModal, type ConfirmModalButton } from './ConfirmModal';
 import { usePrint } from './PrintProvider';
 import { SignatureBlock } from './SignatureBlock';
@@ -67,7 +73,7 @@ const SHORT_CLASS_LABEL: Record<ClassName, string> = {
 };
 
 const SD_SUBJECT_SUGGESTIONS = [
-  'Upacara Bendera & Pembiasaan',
+  'Upacara Bendera',
   'Pendidikan Agama & Budi Pekerti',
   'Pendidikan Pancasila',
   'Bahasa Indonesia',
@@ -86,14 +92,16 @@ const DEFAULT_PERIOD_TIMES: Record<number, { start: string; end: string }> = {
   1: { start: '07.00', end: '07.35' },
   2: { start: '07.35', end: '08.10' },
   3: { start: '08.10', end: '08.45' },
+  // Istirahat I: 08.45 - 09.00
   4: { start: '09.00', end: '09.35' },
   5: { start: '09.35', end: '10.10' },
-  6: { start: '10.25', end: '11.00' },
+  6: { start: '10.10', end: '10.45' },
+  // Istirahat II: 10.45 - 11.00
   7: { start: '11.00', end: '11.35' },
   8: { start: '11.35', end: '12.10' },
 };
 
-const QUICK_PERIOD_CHOICES = [1, 2, 3, 4] as const;
+const QUICK_PERIOD_CHOICES = [1, 2, 3, 4, 5, 6] as const;
 
 function parseManualScheduleTime(raw: string): { formatted: string; minutes: number } | null {
   const cleaned = raw.trim().replace(/\s+/g, '');
@@ -124,8 +132,8 @@ function buildStandardSdTemplate(
     notes: string = ''
   ): LessonScheduleSeedRow => {
     const slot = DEFAULT_PERIOD_TIMES[periodNumber] || {
-      start: '07:00',
-      end: '07:35',
+      start: '07.00',
+      end: '07.35',
     };
     return {
       day,
@@ -140,7 +148,13 @@ function buildStandardSdTemplate(
 
   if (isLowerGrade) {
     return [
-      coreSlot('Senin', 1, 'Upacara Bendera', teacher, 'Lapangan'),
+      coreSlot(
+        'Senin',
+        1,
+        STANDARD_FLAG_CEREMONY.subject,
+        STANDARD_FLAG_CEREMONY.teacherName,
+        STANDARD_FLAG_CEREMONY.notes
+      ),
       coreSlot('Senin', 2, 'Pendidikan Pancasila', teacher),
       coreSlot('Senin', 3, 'Bahasa Indonesia', teacher),
       coreSlot('Senin', 4, 'Matematika', teacher),
@@ -164,26 +178,40 @@ function buildStandardSdTemplate(
   }
 
   return [
-    coreSlot('Senin', 1, 'Upacara Bendera', teacher, 'Lapangan'),
+    coreSlot(
+      'Senin',
+      1,
+      STANDARD_FLAG_CEREMONY.subject,
+      STANDARD_FLAG_CEREMONY.teacherName,
+      STANDARD_FLAG_CEREMONY.notes
+    ),
     coreSlot('Senin', 2, 'Pendidikan Pancasila', teacher),
     coreSlot('Senin', 3, 'Bahasa Indonesia', teacher),
     coreSlot('Senin', 4, 'Matematika', teacher),
     coreSlot('Senin', 5, 'Ilmu Pengetahuan Alam dan Sosial (IPAS)', teacher),
+    coreSlot('Senin', 6, 'Seni Budaya & Prakarya', teacher),
+    coreSlot('Senin', 7, 'Projek Penguatan Profil Pelajar Pancasila (P5)', teacher),
     coreSlot('Selasa', 1, 'Matematika', teacher),
     coreSlot('Selasa', 2, 'Bahasa Indonesia', teacher),
     coreSlot('Selasa', 3, 'Pendidikan Agama & Budi Pekerti', 'Guru PAI'),
     coreSlot('Selasa', 4, 'Pendidikan Agama & Budi Pekerti', 'Guru PAI'),
     coreSlot('Selasa', 5, 'Seni Budaya & Prakarya', teacher),
+    coreSlot('Selasa', 6, 'Ilmu Pengetahuan Alam dan Sosial (IPAS)', teacher),
+    coreSlot('Selasa', 7, 'Bimbingan & Literasi', teacher),
     coreSlot('Rabu', 1, 'PJOK', 'Guru PJOK', 'Lapangan'),
     coreSlot('Rabu', 2, 'PJOK', 'Guru PJOK', 'Lapangan'),
     coreSlot('Rabu', 3, 'Ilmu Pengetahuan Alam dan Sosial (IPAS)', teacher),
     coreSlot('Rabu', 4, 'Bahasa Inggris', 'Guru B. Inggris'),
     coreSlot('Rabu', 5, 'Matematika', teacher),
+    coreSlot('Rabu', 6, 'Bahasa Indonesia', teacher),
+    coreSlot('Rabu', 7, 'Pendidikan Pancasila', teacher),
     coreSlot('Kamis', 1, 'Bahasa Indonesia', teacher),
     coreSlot('Kamis', 2, 'Pendidikan Pancasila', teacher),
     coreSlot('Kamis', 3, 'Ilmu Pengetahuan Alam dan Sosial (IPAS)', teacher),
     coreSlot('Kamis', 4, 'Matematika', teacher),
     coreSlot('Kamis', 5, 'Muatan Lokal / Bahasa Daerah', teacher),
+    coreSlot('Kamis', 6, 'Bahasa Inggris', 'Guru B. Inggris'),
+    coreSlot('Kamis', 7, 'Bimbingan & Literasi', teacher),
     coreSlot('Jumat', 1, 'Pembiasaan & Senam Pagi', teacher, 'Halaman'),
     coreSlot('Jumat', 2, 'Projek Penguatan Profil Pelajar Pancasila (P5)', teacher),
     coreSlot('Jumat', 3, 'Bimbingan & Literasi', teacher),
@@ -270,49 +298,25 @@ export const LessonSchedulesView: React.FC<LessonSchedulesViewProps> = ({
       );
   }, [schedules, activeClass]);
 
-  const filteredClassItems = useMemo(() => {
-    const q = searchQuery.trim().toLowerCase();
-    return activeClassItems.filter((item) => {
-      if (selectedDayFilter !== 'ALL' && item.day !== selectedDayFilter) return false;
-      if (!q) return true;
-      return (
-        item.subject.toLowerCase().includes(q) ||
-        item.teacherName.toLowerCase().includes(q) ||
-        item.notes.toLowerCase().includes(q) ||
-        item.day.toLowerCase().includes(q)
-      );
-    });
-  }, [activeClassItems, selectedDayFilter, searchQuery]);
+  const matrixRows = useMemo(
+    () =>
+      buildMatrixTimelineRows({
+        items: activeClassItems,
+        selectedDayFilter,
+        searchQuery,
+      }),
+    [activeClassItems, selectedDayFilter, searchQuery]
+  );
 
-  const matrixRows = useMemo(() => {
-    const periodMap = new Map<
-      number,
-      {
-        periodNumber: number;
-        startTime: string;
-        endTime: string;
-        byDay: Partial<Record<ScheduleDay, LessonScheduleItem[]>>;
-      }
-    >();
-
-    filteredClassItems.forEach((item) => {
-      const existing = periodMap.get(item.periodNumber);
-      if (!existing) {
-        periodMap.set(item.periodNumber, {
-          periodNumber: item.periodNumber,
-          startTime: item.startTime,
-          endTime: item.endTime,
-          byDay: { [item.day]: [item] },
-        });
-      } else {
-        const list = existing.byDay[item.day] || [];
-        list.push(item);
-        existing.byDay[item.day] = list;
-      }
-    });
-
-    return Array.from(periodMap.values()).sort((a, b) => a.periodNumber - b.periodNumber);
-  }, [filteredClassItems]);
+  const dailyListRows = useMemo(
+    () =>
+      buildDailyListTimelineRows({
+        items: activeClassItems,
+        selectedDayFilter,
+        searchQuery,
+      }),
+    [activeClassItems, selectedDayFilter, searchQuery]
+  );
 
   const activeTeacher = teachersByClass[activeClass];
 
@@ -347,7 +351,7 @@ export const LessonSchedulesView: React.FC<LessonSchedulesViewProps> = ({
     e.preventDefault();
     const parsedPeriod = Number(formPeriodInput.trim());
     if (!Number.isInteger(parsedPeriod) || parsedPeriod < 1 || parsedPeriod > 20) {
-      showToast('Kolom Jam Ke- harus berupa angka 1 sampai 20.', 'error');
+      showToast('Kolom Nomor harus berupa angka 1 sampai 20.', 'error');
       return;
     }
 
@@ -365,6 +369,31 @@ export const LessonSchedulesView: React.FC<LessonSchedulesViewProps> = ({
 
     if (parsedEnd.minutes <= parsedStart.minutes) {
       showToast('Jam selesai harus lebih akhir daripada jam mulai.', 'error');
+      return;
+    }
+
+    if (
+      isFixedMondayFlagSlot({
+        day: formDay,
+        periodNumber: parsedPeriod,
+        startTime: parsedStart.formatted,
+        endTime: parsedEnd.formatted,
+      })
+    ) {
+      showToast(
+        'Hari Senin pukul 07.00 – 07.35 (Nomor 1) adalah jadwal baku untuk Upacara Bendera bagi semua kelas.',
+        'error'
+      );
+      return;
+    }
+
+    const overlapsBreak1 = parsedStart.minutes < 9 * 60 && parsedEnd.minutes > 8 * 60 + 45;
+    const overlapsBreak2 = parsedStart.minutes < 11 * 60 && parsedEnd.minutes > 10 * 60 + 45;
+    if (overlapsBreak1 || overlapsBreak2) {
+      showToast(
+        'Pukul 08.45 – 09.00 (Istirahat I) dan 10.45 – 11.00 (Istirahat II) adalah jam istirahat baku.',
+        'error'
+      );
       return;
     }
 
@@ -389,7 +418,7 @@ export const LessonSchedulesView: React.FC<LessonSchedulesViewProps> = ({
           notes: formNotes.trim(),
           uid,
         });
-        showToast(`Jadwal ${formClass} (${formDay}, Jam ke-${parsedPeriod}) diperbarui.`, 'success');
+        showToast(`Jadwal ${formClass} (${formDay}, Nomor ${parsedPeriod}) diperbarui.`, 'success');
       } else {
         await createLessonScheduleInFirestore({
           className: formClass,
@@ -402,7 +431,7 @@ export const LessonSchedulesView: React.FC<LessonSchedulesViewProps> = ({
           notes: formNotes.trim(),
           uid,
         });
-        showToast(`Jadwal ${formClass} (${formDay}, Jam ke-${parsedPeriod}) ditambahkan.`, 'success');
+        showToast(`Jadwal ${formClass} (${formDay}, Nomor ${parsedPeriod}) ditambahkan.`, 'success');
       }
       if (formClass !== activeClass) {
         onClassChange(formClass);
@@ -425,7 +454,7 @@ export const LessonSchedulesView: React.FC<LessonSchedulesViewProps> = ({
       message: (
         <>
           Hapus mata pelajaran <strong>{item.subject}</strong> pada hari{' '}
-          <strong>{item.day}</strong> Jam ke-{item.periodNumber} ({item.className})?
+          <strong>{item.day}</strong> Nomor {item.periodNumber} ({item.className})?
         </>
       ),
       buttons: [
@@ -542,10 +571,10 @@ export const LessonSchedulesView: React.FC<LessonSchedulesViewProps> = ({
     const wb = XLSX.utils.book_new();
 
     if (viewMode === 'class') {
-      if (activeClassItems.length === 0) {
-        showToast(`Belum ada jadwal pelajaran di ${activeClass} untuk diekspor.`, 'info');
-        return;
-      }
+      const exportRows = buildDailyListTimelineRows({
+        items: activeClassItems,
+        selectedDayFilter: 'ALL',
+      });
       const aoa: Array<Array<string | number>> = [
         [`JADWAL PELAJARAN — ${activeClass.toUpperCase()}`],
         [settings.schoolName],
@@ -555,26 +584,26 @@ export const LessonSchedulesView: React.FC<LessonSchedulesViewProps> = ({
           }`,
         ],
         [],
-        ['Hari', 'Jam Ke', 'Waktu Mulai', 'Waktu Selesai', 'Mata Pelajaran', 'Guru Pengampu', 'Keterangan'],
-        ...activeClassItems.map((item) => [
-          item.day,
-          item.periodNumber,
-          item.startTime,
-          item.endTime,
-          item.subject,
-          item.teacherName || '-',
-          item.notes || '-',
+        ['Hari', 'Nomor', 'Waktu Mulai', 'Waktu Selesai', 'Mata Pelajaran', 'Guru Pengampu', 'Keterangan'],
+        ...exportRows.map((row) => [
+          row.day,
+          row.periodLabel,
+          row.startTime,
+          row.endTime,
+          row.subject,
+          row.teacherName || '-',
+          row.notes || '-',
         ]),
       ];
       const ws = XLSX.utils.aoa_to_sheet(aoa);
       ws['!cols'] = [
         { wch: 12 },
-        { wch: 10 },
+        { wch: 12 },
         { wch: 14 },
         { wch: 14 },
         { wch: 36 },
         { wch: 26 },
-        { wch: 24 },
+        { wch: 28 },
       ];
       XLSX.utils.book_append_sheet(wb, ws, SHORT_CLASS_LABEL[activeClass]);
       XLSX.writeFile(wb, `Jadwal_Pelajaran_${activeClass.replace(/\s+/g, '_')}.xlsx`);
@@ -615,34 +644,31 @@ export const LessonSchedulesView: React.FC<LessonSchedulesViewProps> = ({
     XLSX.utils.book_append_sheet(wb, wsSummary, 'Rekap 11 Rombel');
 
     CLASS_LIST.forEach((cls) => {
-      const list = schedules
-        .filter((s) => s.className === cls)
-        .sort(
-          (a, b) =>
-            SCHEDULE_DAYS.indexOf(a.day) - SCHEDULE_DAYS.indexOf(b.day) ||
-            a.periodNumber - b.periodNumber
-        );
-      if (list.length === 0) return;
+      const clsItems = schedules.filter((s) => s.className === cls);
+      const exportRows = buildDailyListTimelineRows({
+        items: clsItems,
+        selectedDayFilter: 'ALL',
+      });
       const clsAoa: Array<Array<string | number>> = [
         [`JADWAL PELAJARAN — ${cls.toUpperCase()}`],
-        ['Hari', 'Jam Ke', 'Waktu', 'Mata Pelajaran', 'Guru Pengampu', 'Keterangan'],
-        ...list.map((i) => [
-          i.day,
-          i.periodNumber,
-          `${i.startTime} - ${i.endTime}`,
-          i.subject,
-          i.teacherName || '-',
-          i.notes || '-',
+        ['Hari', 'Nomor', 'Waktu', 'Mata Pelajaran', 'Guru Pengampu', 'Keterangan'],
+        ...exportRows.map((row) => [
+          row.day,
+          row.periodLabel,
+          `${row.startTime} - ${row.endTime}`,
+          row.subject,
+          row.teacherName || '-',
+          row.notes || '-',
         ]),
       ];
       const wsCls = XLSX.utils.aoa_to_sheet(clsAoa);
       wsCls['!cols'] = [
         { wch: 12 },
-        { wch: 10 },
+        { wch: 12 },
         { wch: 16 },
         { wch: 36 },
         { wch: 26 },
-        { wch: 22 },
+        { wch: 26 },
       ];
       XLSX.utils.book_append_sheet(wb, wsCls, `Kls ${SHORT_CLASS_LABEL[cls]}`);
     });
@@ -652,10 +678,6 @@ export const LessonSchedulesView: React.FC<LessonSchedulesViewProps> = ({
   };
 
   const handleExportPdfF4 = async () => {
-    if (viewMode === 'class' && activeClassItems.length === 0) {
-      showToast(`Belum ada jadwal pelajaran di ${activeClass} untuk dicetak ke PDF F4.`, 'error');
-      return;
-    }
     setExportingPdf(true);
     try {
       const fileName =
@@ -925,212 +947,269 @@ export const LessonSchedulesView: React.FC<LessonSchedulesViewProps> = ({
 
         {/* Mode 1: Class View */}
         {viewMode === 'class' ? (
-          activeClassItems.length === 0 ? (
-            <div className="rounded-xl border border-dashed border-slate-200 bg-slate-50/60 px-6 py-12 text-center">
-              <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-xl bg-slate-100 text-slate-500">
-                <CalendarDays className="h-6 w-6" />
-              </div>
-              <h3 className="mt-4 text-base font-semibold text-slate-900">
-                Belum ada jadwal pelajaran untuk {activeClass}
-              </h3>
-              <p className="mx-auto mt-1 max-w-md text-sm text-slate-500">
-                Tambahkan mata pelajaran satu per satu, salin jadwal dari rombel lain, atau gunakan Template Jadwal SD standar.
-              </p>
-              <div className="no-print mt-5 flex flex-wrap justify-center gap-2.5">
-                <button
-                  type="button"
-                  onClick={() => openAddModal()}
-                  className="inline-flex h-10 items-center gap-2 rounded-lg bg-navy-900 px-4 text-xs font-semibold text-white hover:bg-navy-800"
-                >
-                  <Plus className="h-4 w-4" />
-                  <span>Tambah Jadwal Pertama</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={handleApplyTemplate}
-                  className="inline-flex h-10 items-center gap-2 rounded-lg border border-slate-200 bg-white px-4 text-xs font-semibold text-slate-700 hover:bg-slate-50"
-                >
-                  <Sparkles className="h-4 w-4 text-amber-600" />
-                  <span>Isi Template Jadwal SD</span>
-                </button>
-              </div>
-            </div>
-          ) : filteredClassItems.length === 0 ? (
+          matrixRows.length === 0 && dailyListRows.length === 0 ? (
             <div className="py-10 text-center text-sm text-slate-500">
-              Tidak ada mata pelajaran pada {activeClass} yang cocok dengan filter saat ini.
-            </div>
-          ) : layoutMode === 'matrix' ? (
-            /* Weekly Matrix Grid (Senin - Sabtu) */
-            <div className="print-table-wrap overflow-x-auto">
-              <table className="print-table w-full min-w-[920px] border-collapse border border-slate-300 text-left text-xs">
-                <thead>
-                  <tr className="bg-navy-900 text-white">
-                    <th className="w-16 border border-slate-300 px-2 py-2.5 text-center font-semibold">
-                      Jam Ke
-                    </th>
-                    <th className="w-28 border border-slate-300 px-2.5 py-2.5 text-center font-semibold">
-                      Waktu
-                    </th>
-                    {(selectedDayFilter === 'ALL' ? SCHEDULE_DAYS : [selectedDayFilter]).map(
-                      (day) => (
-                        <th
-                          key={day}
-                          className="border border-slate-300 px-3 py-2.5 text-center font-semibold"
-                        >
-                          {day}
-                        </th>
-                      )
-                    )}
-                  </tr>
-                </thead>
-                <tbody>
-                  {matrixRows.map((row) => (
-                    <tr key={row.periodNumber} className="align-top odd:bg-white even:bg-slate-50/50">
-                      <td className="border border-slate-300 px-2 py-3 text-center font-mono text-sm font-bold tabular-nums text-navy-900">
-                        {row.periodNumber}
-                      </td>
-                      <td className="border border-slate-300 px-2.5 py-3 text-center font-mono text-[11px] tabular-nums text-slate-700 whitespace-nowrap">
-                        {row.startTime} – {row.endTime}
-                      </td>
-                      {(selectedDayFilter === 'ALL' ? SCHEDULE_DAYS : [selectedDayFilter]).map(
-                        (day) => {
-                          const cellItems = row.byDay[day] || [];
-                          return (
-                            <td
-                              key={day}
-                              className="border border-slate-300 p-2 align-top"
-                            >
-                              {cellItems.length === 0 ? (
-                                <button
-                                  type="button"
-                                  onClick={() => openAddModal(day, row.periodNumber)}
-                                  className="no-print flex h-full min-h-[48px] w-full items-center justify-center rounded-md border border-dashed border-transparent text-[11px] text-slate-300 transition-colors hover:border-slate-300 hover:bg-slate-100/70 hover:text-slate-600"
-                                  title={`Tambah jadwal ${day} jam ke-${row.periodNumber}`}
-                                >
-                                  + Isi
-                                </button>
-                              ) : (
-                                <div className="space-y-1.5">
-                                  {cellItems.map((entry) => (
-                                    <div
-                                      key={entry.id}
-                                      className="group relative rounded-md border border-slate-200 bg-white px-2.5 py-2 transition-colors hover:border-navy-300"
-                                    >
-                                      <p className="font-semibold leading-snug text-slate-900">
-                                        {entry.subject}
-                                      </p>
-                                      {(entry.teacherName || entry.notes) && (
-                                        <p className="mt-1 text-[11px] leading-snug text-slate-500">
-                                          {[entry.teacherName, entry.notes]
-                                            .filter(Boolean)
-                                            .join(' · ')}
-                                        </p>
-                                      )}
-                                      <div className="no-print mt-1.5 flex items-center justify-end gap-1 opacity-100 sm:opacity-0 sm:group-hover:opacity-100 transition-opacity">
-                                        <button
-                                          type="button"
-                                          onClick={() => openEditModal(entry)}
-                                          className="inline-flex h-6 items-center gap-1 rounded border border-slate-200 bg-white px-1.5 text-[10px] font-medium text-slate-700 hover:bg-slate-50"
-                                          title="Edit slot"
-                                        >
-                                          <Pencil className="h-3 w-3" />
-                                          <span>Edit</span>
-                                        </button>
-                                        <button
-                                          type="button"
-                                          onClick={() => handleDeleteSlot(entry)}
-                                          className="inline-flex h-6 items-center gap-1 rounded border border-rose-200 bg-rose-50 px-1.5 text-[10px] font-medium text-rose-700 hover:bg-rose-100"
-                                          title="Hapus slot"
-                                        >
-                                          <Trash2 className="h-3 w-3" />
-                                        </button>
-                                      </div>
-                                    </div>
-                                  ))}
-                                </div>
-                              )}
-                            </td>
-                          );
-                        }
-                      )}
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
+              Tidak ada jadwal pada {activeClass} yang cocok dengan pencarian atau filter saat ini.
             </div>
           ) : (
-            /* List View Grouped / Tabular Per Hari */
-            <div className="print-table-wrap overflow-x-auto">
-              <table className="print-table w-full min-w-[760px] border-collapse border border-slate-300 text-left text-xs">
-                <thead>
-                  <tr className="bg-navy-900 text-white">
-                    <th className="w-24 border border-slate-300 px-3 py-2.5 font-semibold">
-                      Hari
-                    </th>
-                    <th className="w-20 border border-slate-300 px-3 py-2.5 text-center font-semibold">
-                      Jam Ke
-                    </th>
-                    <th className="w-32 border border-slate-300 px-3 py-2.5 text-center font-semibold">
-                      Waktu
-                    </th>
-                    <th className="border border-slate-300 px-3 py-2.5 font-semibold">
-                      Mata Pelajaran / Kegiatan
-                    </th>
-                    <th className="w-48 border border-slate-300 px-3 py-2.5 font-semibold">
-                      Guru Pengampu
-                    </th>
-                    <th className="w-40 border border-slate-300 px-3 py-2.5 font-semibold">
-                      Keterangan
-                    </th>
-                    <th className="no-print w-32 border border-slate-300 px-3 py-2.5 text-right font-semibold">
-                      Aksi
-                    </th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {filteredClassItems.map((item) => (
-                    <tr key={item.id} className="odd:bg-white even:bg-slate-50/50 hover:bg-slate-50">
-                      <td className="border border-slate-300 px-3 py-2.5 font-semibold text-navy-900">
-                        {item.day}
-                      </td>
-                      <td className="border border-slate-300 px-3 py-2.5 text-center font-mono font-semibold tabular-nums text-slate-800">
-                        {item.periodNumber}
-                      </td>
-                      <td className="border border-slate-300 px-3 py-2.5 text-center font-mono tabular-nums text-slate-700 whitespace-nowrap">
-                        {item.startTime} – {item.endTime}
-                      </td>
-                      <td className="border border-slate-300 px-3 py-2.5 font-semibold text-slate-900">
-                        {item.subject}
-                      </td>
-                      <td className="border border-slate-300 px-3 py-2.5 text-slate-700">
-                        {item.teacherName || '-'}
-                      </td>
-                      <td className="border border-slate-300 px-3 py-2.5 text-slate-600">
-                        {item.notes || '-'}
-                      </td>
-                      <td className="no-print border border-slate-300 px-3 py-2.5 text-right">
-                        <div className="inline-flex items-center justify-end gap-1.5">
-                          <button
-                            type="button"
-                            onClick={() => openEditModal(item)}
-                            className="inline-flex h-8 items-center gap-1 rounded-md border border-slate-200 bg-white px-2.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
-                          >
-                            <Pencil className="h-3.5 w-3.5" />
-                            <span>Edit</span>
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => handleDeleteSlot(item)}
-                            className="inline-flex h-8 items-center gap-1 rounded-md border border-rose-200 bg-rose-50 px-2.5 text-xs font-medium text-rose-700 hover:bg-rose-100"
-                          >
-                            <Trash2 className="h-3.5 w-3.5" />
-                          </button>
-                        </div>
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
+            <div className="space-y-4">
+              {activeClassItems.length === 0 && (
+                <div className="no-print flex flex-wrap items-center justify-between gap-3 rounded-lg border border-sky-200 bg-sky-50/70 px-4 py-3 text-xs text-sky-950">
+                  <div>
+                    <strong>Jadwal Baku Sekolah Aktif</strong> — Senin 07.00–07.35 (Upacara Bendera), Istirahat I (08.45–09.00), &amp; Istirahat II (10.45–11.00) otomatis diterapkan untuk {activeClass}. Tambahkan mata pelajaran atau gunakan template SD.
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => openAddModal('Selasa', 1)}
+                      className="inline-flex h-8 items-center gap-1.5 rounded-md bg-navy-900 px-3 text-xs font-semibold text-white hover:bg-navy-800"
+                    >
+                      <Plus className="h-3.5 w-3.5" />
+                      <span>Tambah Jadwal</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleApplyTemplate}
+                      className="inline-flex h-8 items-center gap-1.5 rounded-md border border-slate-200 bg-white px-3 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                    >
+                      <Sparkles className="h-3.5 w-3.5 text-amber-600" />
+                      <span>Template Jadwal SD</span>
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              {layoutMode === 'matrix' ? (
+                /* Weekly Matrix Grid (Senin - Jumat) */
+                <div className="print-table-wrap overflow-x-auto">
+                  <table className="print-table w-full min-w-[920px] border-collapse border border-slate-300 text-left text-xs">
+                    <thead>
+                      <tr className="bg-navy-900 text-white">
+                        <th className="w-20 border border-slate-300 px-2 py-2.5 text-center font-semibold">
+                          Nomor
+                        </th>
+                        <th className="w-28 border border-slate-300 px-2.5 py-2.5 text-center font-semibold">
+                          Waktu
+                        </th>
+                        {(selectedDayFilter === 'ALL' ? SCHEDULE_DAYS : [selectedDayFilter]).map(
+                          (day) => (
+                            <th
+                              key={day}
+                              className="border border-slate-300 px-3 py-2.5 text-center font-semibold"
+                            >
+                              {day}
+                            </th>
+                          )
+                        )}
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {matrixRows.map((row) => {
+                        const visibleDays =
+                          selectedDayFilter === 'ALL' ? SCHEDULE_DAYS : [selectedDayFilter];
+                        if (row.kind === 'break') {
+                          return (
+                            <tr key={row.key} className="bg-amber-50/90">
+                              <td className="border border-slate-300 px-2 py-2.5 text-center text-[11px] font-bold uppercase tracking-wide text-amber-900">
+                                Istirahat
+                              </td>
+                              <td className="border border-slate-300 px-2.5 py-2.5 text-center font-mono text-[11px] font-semibold tabular-nums text-amber-900 whitespace-nowrap">
+                                {row.breakSlot.startTime} – {row.breakSlot.endTime}
+                              </td>
+                              <td
+                                colSpan={visibleDays.length}
+                                className="border border-slate-300 px-3 py-2.5 text-center"
+                              >
+                                <span className="font-bold uppercase tracking-wide text-amber-900">
+                                  {row.breakSlot.label}
+                                </span>
+                                <span className="ml-2 text-[11px] font-medium text-amber-800">
+                                  ({row.breakSlot.startTime} – {row.breakSlot.endTime}) · {row.breakSlot.notes}
+                                </span>
+                              </td>
+                            </tr>
+                          );
+                        }
+
+                        return (
+                          <tr key={row.key} className="align-top odd:bg-white even:bg-slate-50/50">
+                            <td className="border border-slate-300 px-2 py-3 text-center font-mono text-sm font-bold tabular-nums text-navy-900">
+                              {row.periodNumber}
+                            </td>
+                            <td className="border border-slate-300 px-2.5 py-3 text-center font-mono text-[11px] tabular-nums text-slate-700 whitespace-nowrap">
+                              {row.startTime} – {row.endTime}
+                            </td>
+                            {visibleDays.map((day) => {
+                              const cellItems = row.byDay[day] || [];
+                              return (
+                                <td
+                                  key={day}
+                                  className="border border-slate-300 p-2 align-top"
+                                >
+                                  {cellItems.length === 0 ? (
+                                    <button
+                                      type="button"
+                                      onClick={() => openAddModal(day, row.periodNumber)}
+                                      className="no-print flex h-full min-h-[48px] w-full items-center justify-center rounded-md border border-dashed border-transparent text-[11px] text-slate-300 transition-colors hover:border-slate-300 hover:bg-slate-100/70 hover:text-slate-600"
+                                      title={`Tambah jadwal ${day} nomor ${row.periodNumber}`}
+                                    >
+                                      + Isi
+                                    </button>
+                                  ) : (
+                                    <div className="space-y-1.5">
+                                      {cellItems.map((entry) => (
+                                        <div
+                                          key={entry.id}
+                                          className={`group relative rounded-md border px-2.5 py-2 transition-colors ${
+                                            entry.isFixed
+                                              ? 'border-navy-200 bg-navy-50/70'
+                                              : 'border-slate-200 bg-white hover:border-navy-300'
+                                          }`}
+                                        >
+                                          <div className="flex items-start justify-between gap-1.5">
+                                            <p className="font-semibold leading-snug text-slate-900">
+                                              {entry.subject}
+                                            </p>
+                                            {entry.isFixed && (
+                                              <span className="shrink-0 rounded bg-navy-900 px-1.5 py-0.5 text-[10px] font-semibold text-white">
+                                                Baku
+                                              </span>
+                                            )}
+                                          </div>
+                                          {(entry.teacherName || entry.notes) && (
+                                            <p className="mt-1 text-[11px] leading-snug text-slate-600">
+                                              {[entry.teacherName, entry.notes]
+                                                .filter(Boolean)
+                                                .join(' · ')}
+                                            </p>
+                                          )}
+                                          {!entry.isFixed && entry.sourceItem && (
+                                            <div className="no-print mt-1.5 flex items-center justify-end gap-1 opacity-100 sm:opacity-0 sm:group-hover:opacity-100 transition-opacity">
+                                              <button
+                                                type="button"
+                                                onClick={() => openEditModal(entry.sourceItem!)}
+                                                className="inline-flex h-6 items-center gap-1 rounded border border-slate-200 bg-white px-1.5 text-[10px] font-medium text-slate-700 hover:bg-slate-50"
+                                                title="Edit slot"
+                                              >
+                                                <Pencil className="h-3 w-3" />
+                                                <span>Edit</span>
+                                              </button>
+                                              <button
+                                                type="button"
+                                                onClick={() => handleDeleteSlot(entry.sourceItem!)}
+                                                className="inline-flex h-6 items-center gap-1 rounded border border-rose-200 bg-rose-50 px-1.5 text-[10px] font-medium text-rose-700 hover:bg-rose-100"
+                                                title="Hapus slot"
+                                              >
+                                                <Trash2 className="h-3 w-3" />
+                                              </button>
+                                            </div>
+                                          )}
+                                        </div>
+                                      ))}
+                                    </div>
+                                  )}
+                                </td>
+                              );
+                            })}
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              ) : (
+                /* List View Grouped / Tabular Per Hari */
+                <div className="print-table-wrap overflow-x-auto">
+                  <table className="print-table w-full min-w-[760px] border-collapse border border-slate-300 text-left text-xs">
+                    <thead>
+                      <tr className="bg-navy-900 text-white">
+                        <th className="w-24 border border-slate-300 px-3 py-2.5 font-semibold">
+                          Hari
+                        </th>
+                        <th className="w-24 border border-slate-300 px-3 py-2.5 text-center font-semibold">
+                          Nomor
+                        </th>
+                        <th className="w-32 border border-slate-300 px-3 py-2.5 text-center font-semibold">
+                          Waktu
+                        </th>
+                        <th className="border border-slate-300 px-3 py-2.5 font-semibold">
+                          Mata Pelajaran / Kegiatan
+                        </th>
+                        <th className="w-48 border border-slate-300 px-3 py-2.5 font-semibold">
+                          Guru Pengampu
+                        </th>
+                        <th className="w-48 border border-slate-300 px-3 py-2.5 font-semibold">
+                          Keterangan
+                        </th>
+                        <th className="no-print w-32 border border-slate-300 px-3 py-2.5 text-right font-semibold">
+                          Aksi
+                        </th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {dailyListRows.map((row) => (
+                        <tr
+                          key={row.id}
+                          className={
+                            row.kind === 'break'
+                              ? 'bg-amber-50/90 text-amber-950'
+                              : row.isFixed
+                              ? 'bg-navy-50/50'
+                              : 'odd:bg-white even:bg-slate-50/50 hover:bg-slate-50'
+                          }
+                        >
+                          <td className="border border-slate-300 px-3 py-2.5 font-semibold text-navy-900">
+                            {row.day}
+                          </td>
+                          <td className="border border-slate-300 px-3 py-2.5 text-center font-mono font-semibold tabular-nums text-slate-800">
+                            {row.periodLabel}
+                          </td>
+                          <td className="border border-slate-300 px-3 py-2.5 text-center font-mono tabular-nums text-slate-700 whitespace-nowrap">
+                            {row.startTime} – {row.endTime}
+                          </td>
+                          <td className="border border-slate-300 px-3 py-2.5 font-semibold text-slate-900">
+                            <span>{row.subject}</span>
+                            {row.isFixed && row.kind === 'lesson' && (
+                              <span className="ml-2 inline-block rounded bg-navy-900 px-1.5 py-0.5 text-[10px] font-semibold text-white">
+                                Baku
+                              </span>
+                            )}
+                          </td>
+                          <td className="border border-slate-300 px-3 py-2.5 text-slate-700">
+                            {row.teacherName || '-'}
+                          </td>
+                          <td className="border border-slate-300 px-3 py-2.5 text-slate-600">
+                            {row.notes || '-'}
+                          </td>
+                          <td className="no-print border border-slate-300 px-3 py-2.5 text-right">
+                            {row.isFixed || !row.sourceItem ? (
+                              <span className="text-[11px] font-medium text-slate-400">Baku</span>
+                            ) : (
+                              <div className="inline-flex items-center justify-end gap-1.5">
+                                <button
+                                  type="button"
+                                  onClick={() => openEditModal(row.sourceItem!)}
+                                  className="inline-flex h-8 items-center gap-1 rounded-md border border-slate-200 bg-white px-2.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
+                                >
+                                  <Pencil className="h-3.5 w-3.5" />
+                                  <span>Edit</span>
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => handleDeleteSlot(row.sourceItem!)}
+                                  className="inline-flex h-8 items-center gap-1 rounded-md border border-rose-200 bg-rose-50 px-2.5 text-xs font-medium text-rose-700 hover:bg-rose-100"
+                                >
+                                  <Trash2 className="h-3.5 w-3.5" />
+                                </button>
+                              </div>
+                            )}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
             </div>
           )
         ) : (
@@ -1246,7 +1325,7 @@ export const LessonSchedulesView: React.FC<LessonSchedulesViewProps> = ({
           aria-modal="true"
           aria-labelledby="schedule-modal-title"
         >
-          <div className="w-full max-w-lg rounded-xl border border-slate-200 bg-white shadow-xl">
+          <div className="w-full max-w-xl rounded-xl border border-slate-200 bg-white shadow-xl">
             <div className="flex items-center justify-between border-b border-slate-100 px-5 py-4">
               <div className="flex items-center gap-2.5">
                 <Clock className="h-5 w-5 text-navy-900" />
@@ -1265,8 +1344,11 @@ export const LessonSchedulesView: React.FC<LessonSchedulesViewProps> = ({
             </div>
 
             <form onSubmit={handleSaveSlot} className="space-y-4 p-5">
-              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-                <div>
+              <div className="rounded-lg border border-amber-200 bg-amber-50/70 px-3 py-2 text-[11px] leading-relaxed text-amber-950">
+                <strong>Jadwal Baku Semua Kelas:</strong> Senin <strong>07.00 – 07.35</strong> (Upacara Bendera) · <strong>Istirahat I</strong> pukul <strong>08.45 – 09.00</strong> · <strong>Istirahat II</strong> pukul <strong>10.45 – 11.00</strong>.
+              </div>
+              <div className="grid grid-cols-1 gap-4 sm:grid-cols-12">
+                <div className="sm:col-span-6">
                   <label htmlFor="sch-class" className="mb-1.5 block text-xs font-semibold text-slate-700">
                     Rombel / Kelas
                   </label>
@@ -1284,7 +1366,7 @@ export const LessonSchedulesView: React.FC<LessonSchedulesViewProps> = ({
                   </select>
                 </div>
 
-                <div>
+                <div className="sm:col-span-6">
                   <label htmlFor="sch-day" className="mb-1.5 block text-xs font-semibold text-slate-700">
                     Hari
                   </label>
@@ -1302,9 +1384,9 @@ export const LessonSchedulesView: React.FC<LessonSchedulesViewProps> = ({
                   </select>
                 </div>
 
-                <div>
+                <div className="sm:col-span-7">
                   <label htmlFor="sch-period" className="mb-1.5 block text-xs font-semibold text-slate-700">
-                    Jam Ke-
+                    Nomor
                   </label>
                   <div className="flex items-center gap-2">
                     <input
@@ -1315,10 +1397,10 @@ export const LessonSchedulesView: React.FC<LessonSchedulesViewProps> = ({
                       required
                       value={formPeriodInput}
                       onChange={(e) => setFormPeriodInput(e.target.value)}
-                      placeholder="Isi manual"
-                      className="h-10 w-24 shrink-0 rounded-lg border border-slate-200 px-3 font-mono text-sm tabular-nums text-slate-900 focus:border-navy-700 focus:outline-none focus:ring-2 focus:ring-navy-700/15"
+                      placeholder="Isi"
+                      className="h-10 w-16 shrink-0 rounded-lg border border-slate-200 px-2.5 text-center font-mono text-sm tabular-nums text-slate-900 focus:border-navy-700 focus:outline-none focus:ring-2 focus:ring-navy-700/15"
                     />
-                    <div className="flex flex-1 items-center gap-1" role="group" aria-label="Pilihan cepat Jam Ke">
+                    <div className="grid flex-1 grid-cols-6 gap-1" role="group" aria-label="Pilihan cepat Nomor">
                       {QUICK_PERIOD_CHOICES.map((p) => {
                         const isPicked = formPeriodInput.trim() === String(p);
                         return (
@@ -1326,7 +1408,7 @@ export const LessonSchedulesView: React.FC<LessonSchedulesViewProps> = ({
                             key={p}
                             type="button"
                             onClick={() => setFormPeriodInput(String(p))}
-                            className={`flex h-10 flex-1 items-center justify-center rounded-lg border font-mono text-xs font-semibold tabular-nums transition-colors ${
+                            className={`flex h-10 items-center justify-center rounded-lg border font-mono text-xs font-semibold tabular-nums transition-colors ${
                               isPicked
                                 ? 'border-navy-900 bg-navy-900 text-white'
                                 : 'border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100'
@@ -1340,7 +1422,7 @@ export const LessonSchedulesView: React.FC<LessonSchedulesViewProps> = ({
                   </div>
                 </div>
 
-                <div className="grid grid-cols-2 gap-2">
+                <div className="grid grid-cols-2 gap-2 sm:col-span-5">
                   <div>
                     <label htmlFor="sch-start" className="mb-1.5 block text-xs font-semibold text-slate-700">
                       Mulai
