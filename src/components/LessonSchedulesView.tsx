@@ -144,8 +144,7 @@ function buildStandardSdTemplate(
       coreSlot('Jumat', 1, 'Pembiasaan & Senam Pagi', teacher, 'Halaman'),
       coreSlot('Jumat', 2, 'Projek Penguatan Profil Pelajar Pancasila (P5)', teacher),
       coreSlot('Jumat', 3, 'Bimbingan & Literasi', teacher),
-      coreSlot('Sabtu', 1, 'Seni Budaya & Prakarya', teacher),
-      coreSlot('Sabtu', 2, 'Ekstrakurikuler / Pramuka', teacher),
+      coreSlot('Jumat', 4, 'Ekstrakurikuler / Pramuka', teacher),
     ];
   }
 
@@ -173,8 +172,7 @@ function buildStandardSdTemplate(
     coreSlot('Jumat', 1, 'Pembiasaan & Senam Pagi', teacher, 'Halaman'),
     coreSlot('Jumat', 2, 'Projek Penguatan Profil Pelajar Pancasila (P5)', teacher),
     coreSlot('Jumat', 3, 'Bimbingan & Literasi', teacher),
-    coreSlot('Sabtu', 1, 'Seni Budaya & Prakarya', teacher),
-    coreSlot('Sabtu', 2, 'Ekstrakurikuler / Pramuka', teacher),
+    coreSlot('Jumat', 4, 'Ekstrakurikuler / Pramuka', teacher),
   ];
 }
 
@@ -437,7 +435,7 @@ export const LessonSchedulesView: React.FC<LessonSchedulesViewProps> = ({
       title: `Isi Template Jadwal SD — ${activeClass}`,
       message: (
         <>
-          Terapkan susunan jadwal pelajaran SD standar (Senin–Sabtu) untuk{' '}
+          Terapkan susunan jadwal pelajaran SD standar (Hari Efektif Senin–Jumat) untuk{' '}
           <strong>{activeClass}</strong>?
           {hasExisting && (
             <>
@@ -599,7 +597,6 @@ export const LessonSchedulesView: React.FC<LessonSchedulesViewProps> = ({
       { wch: 10 },
       { wch: 10 },
       { wch: 10 },
-      { wch: 10 },
     ];
     XLSX.utils.book_append_sheet(wb, wsSummary, 'Rekap 11 Rombel');
 
@@ -687,7 +684,7 @@ export const LessonSchedulesView: React.FC<LessonSchedulesViewProps> = ({
                 Jadwal Pelajaran
               </h2>
               <p className="mt-0.5 text-xs text-slate-500">
-                {settings.schoolName} · Jadwal pelajaran per rombel (Kelas 1A, 1B, 2A, 2B, 3A, 3B, 4A, 4B, 5, 6A, 6B).
+                {settings.schoolName} · Hari Efektif Belajar Senin–Jumat untuk seluruh rombel (Kelas 1A, 1B, 2A, 2B, 3A, 3B, 4A, 4B, 5, 6A, 6B).
               </p>
             </div>
           </div>
@@ -839,7 +836,7 @@ export const LessonSchedulesView: React.FC<LessonSchedulesViewProps> = ({
               onChange={(e) => setSelectedDayFilter(e.target.value as 'ALL' | ScheduleDay)}
               className="h-10 rounded-lg border border-slate-200 bg-white px-3 text-xs font-semibold text-slate-800 focus:border-navy-700 focus:outline-none"
             >
-              <option value="ALL">Semua Hari (Senin–Sabtu)</option>
+              <option value="ALL">Semua Hari Efektif (Senin–Jumat)</option>
               {SCHEDULE_DAYS.map((day) => (
                 <option key={day} value={day}>
                   {day}

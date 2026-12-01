@@ -50,7 +50,7 @@ export const NETLIFY_PROJECT_URL = 'https://app.netlify.com/projects/bejewelled-
 
 export type AppTab = 'home' | 'announcements' | 'daily' | 'recap' | 'students' | 'settings' | 'homeroom' | 'cases' | 'model8355' | 'schedules' | 'custom';
 
-export const SCHEDULE_DAYS = ['Senin', 'Selasa', 'Rabu', 'Kamis', 'Jumat', 'Sabtu'] as const;
+export const SCHEDULE_DAYS = ['Senin', 'Selasa', 'Rabu', 'Kamis', 'Jumat'] as const;
 
 export type ScheduleDay = (typeof SCHEDULE_DAYS)[number];
 

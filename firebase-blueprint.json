@@ -796,7 +796,7 @@
     },
     "LessonSchedule": {
       "title": "LessonSchedule",
-      "description": "Class lesson timetable slot per Rombel (Kelas 1 A through Kelas 6 B) for Monday to Saturday.",
+      "description": "Class lesson timetable slot per Rombel (Kelas 1 A through Kelas 6 B) for effective school days Monday to Friday.",
       "type": "object",
       "properties": {
         "schoolId": {
@@ -822,7 +822,7 @@
         },
         "day": {
           "type": "string",
-          "enum": ["Senin", "Selasa", "Rabu", "Kamis", "Jumat", "Sabtu"]
+          "enum": ["Senin", "Selasa", "Rabu", "Kamis", "Jumat"]
         },
         "periodNumber": {
           "type": "number"

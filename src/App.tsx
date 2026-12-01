@@ -608,9 +608,8 @@ export default function App() {
         snap.forEach((docSnap) => {
           const d = docSnap.data();
           if (!(CLASS_LIST as readonly string[]).includes(d.className)) return;
-          const day: ScheduleDay = (SCHEDULE_DAYS as readonly string[]).includes(d.day)
-            ? (d.day as ScheduleDay)
-            : 'Senin';
+          if (!(SCHEDULE_DAYS as readonly string[]).includes(d.day)) return;
+          const day = d.day as ScheduleDay;
           const createdAtMs =
             typeof d.createdAt?.toMillis === 'function' ? d.createdAt.toMillis() : 0;
           const updatedAtMs =
@@ -1130,114 +1129,120 @@ export default function App() {
             </button>
           </div>
 
-          {/* Menu Tambahan Dinamis (Dapat Diklik untuk Menampilkan Bilah Menu Tambahan Terbaru) */}
-          <div className="mb-2">
-            <button
-              type="button"
-              onClick={() => setExtraMenusOpen((prev) => !prev)}
-              aria-expanded={extraMenusOpen}
-              className={`flex w-full items-center justify-between rounded-lg px-3 py-2.5 text-left text-sm font-medium transition-colors ${
-                extraMenusOpen || activeTab === 'custom'
-                  ? 'bg-white/10 text-white'
-                  : 'text-blue-100/90 hover:bg-white/10 hover:text-white'
-              }`}
-            >
-              <span className="flex min-w-0 items-center gap-2.5">
-                <Layers className="h-4 w-4 shrink-0" />
-                <span className="truncate">Menu Tambahan</span>
-              </span>
-              <span className="ml-2 flex shrink-0 items-center gap-1.5 text-blue-200/80">
-                <span className="font-mono text-xs tabular-nums">{visibleCustomMenus.length}</span>
-                {extraMenusOpen ? (
-                  <ChevronDown className="h-4 w-4" />
-                ) : (
-                  <ChevronRight className="h-4 w-4" />
-                )}
-              </span>
-            </button>
+          {/* Slot Tersendiri: Menu Tambahan (Terpisah dari Administrasi Sekolah) */}
+          <div className="mt-4 border-t border-white/15 pt-4">
+            <div className="mb-1.5 px-2 text-xs font-medium text-blue-200/70">
+              Fitur Lainnya
+            </div>
 
-            {extraMenusOpen && (
-              <div
-                className="mt-1.5 ml-2 space-y-1.5 border-l border-white/15 pl-2.5"
-                aria-label="Bilah Menu Tambahan Terbaru"
+            <div className="rounded-xl border border-white/15 bg-white/[0.04] p-1.5">
+              <button
+                type="button"
+                onClick={() => setExtraMenusOpen((prev) => !prev)}
+                aria-expanded={extraMenusOpen}
+                className={`flex w-full items-center justify-between rounded-lg px-3 py-2.5 text-left text-sm font-medium transition-colors ${
+                  extraMenusOpen || activeTab === 'custom'
+                    ? 'bg-white/15 text-white'
+                    : 'text-blue-100/90 hover:bg-white/10 hover:text-white'
+                }`}
               >
-                {visibleCustomMenus.length === 0 ? (
-                  <div className="rounded-lg bg-white/5 px-3 py-2.5 text-xs text-blue-100/80">
-                    <p>Belum ada menu tambahan terbaru.</p>
-                    {isAdmin && (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setActiveTab('settings');
-                          setActiveCustomMenuId(null);
-                          setMobileSidebarOpen(false);
-                        }}
-                        className="mt-1.5 font-semibold text-amber-300 underline underline-offset-2 hover:text-amber-200"
-                      >
-                        Tambah di Pengaturan Sekolah
-                      </button>
-                    )}
-                  </div>
-                ) : (
-                  visibleCustomMenus.map((menu) => {
-                    const isNewest = menu.id === newestCustomMenuId;
-                    if (menu.menuType === 'link' && menu.url) {
+                <span className="flex min-w-0 items-center gap-2.5">
+                  <Layers className="h-4 w-4 shrink-0" />
+                  <span className="truncate">Menu Tambahan</span>
+                </span>
+                <span className="ml-2 flex shrink-0 items-center gap-1.5 text-blue-200/80">
+                  <span className="font-mono text-xs tabular-nums">{visibleCustomMenus.length}</span>
+                  {extraMenusOpen ? (
+                    <ChevronDown className="h-4 w-4" />
+                  ) : (
+                    <ChevronRight className="h-4 w-4" />
+                  )}
+                </span>
+              </button>
+
+              {extraMenusOpen && (
+                <div
+                  className="mt-1.5 space-y-1 border-t border-white/10 pt-1.5"
+                  aria-label="Bilah Menu Tambahan Terbaru"
+                >
+                  {visibleCustomMenus.length === 0 ? (
+                    <div className="rounded-lg bg-white/5 px-3 py-2.5 text-xs text-blue-100/80">
+                      <p>Belum ada menu tambahan terbaru.</p>
+                      {isAdmin && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setActiveTab('settings');
+                            setActiveCustomMenuId(null);
+                            setMobileSidebarOpen(false);
+                          }}
+                          className="mt-1.5 font-semibold text-amber-300 underline underline-offset-2 hover:text-amber-200"
+                        >
+                          Tambah di Pengaturan Sekolah
+                        </button>
+                      )}
+                    </div>
+                  ) : (
+                    visibleCustomMenus.map((menu) => {
+                      const isNewest = menu.id === newestCustomMenuId;
+                      if (menu.menuType === 'link' && menu.url) {
+                        return (
+                          <a
+                            key={menu.id}
+                            href={menu.url}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            onClick={() => setMobileSidebarOpen(false)}
+                            className="flex w-full items-center justify-between gap-2 rounded-lg px-3 py-2 text-left text-sm font-medium text-blue-100/90 transition-colors hover:bg-white/10 hover:text-white"
+                          >
+                            <span className="flex min-w-0 items-center gap-2.5">
+                              <ExternalLink className="h-4 w-4 shrink-0" />
+                              <span className="truncate">{menu.title}</span>
+                            </span>
+                            {isNewest && (
+                              <span className="shrink-0 text-[10px] font-semibold uppercase tracking-wide text-amber-300">
+                                Terbaru
+                              </span>
+                            )}
+                          </a>
+                        );
+                      }
+                      const isActiveCustom = activeTab === 'custom' && activeCustomMenuId === menu.id;
                       return (
-                        <a
+                        <button
                           key={menu.id}
-                          href={menu.url}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          onClick={() => setMobileSidebarOpen(false)}
-                          className="flex w-full items-center justify-between gap-2 rounded-lg px-3 py-2 text-left text-sm font-medium text-blue-100/90 transition-colors hover:bg-white/10 hover:text-white"
+                          type="button"
+                          onClick={() => {
+                            setActiveCustomMenuId(menu.id);
+                            setActiveTab('custom');
+                            setMobileSidebarOpen(false);
+                          }}
+                          className={`flex w-full items-center justify-between gap-2 rounded-lg px-3 py-2 text-left text-sm font-medium transition-colors ${
+                            isActiveCustom
+                              ? 'bg-white text-navy-900 shadow-sm'
+                              : 'text-blue-100/90 hover:bg-white/10 hover:text-white'
+                          }`}
                         >
                           <span className="flex min-w-0 items-center gap-2.5">
-                            <ExternalLink className="h-4 w-4 shrink-0" />
+                            <FileText className="h-4 w-4 shrink-0" />
                             <span className="truncate">{menu.title}</span>
                           </span>
                           {isNewest && (
-                            <span className="shrink-0 text-[10px] font-semibold uppercase tracking-wide text-amber-300">
+                            <span
+                              className={`shrink-0 text-[10px] font-semibold uppercase tracking-wide ${
+                                isActiveCustom ? 'text-navy-700' : 'text-amber-300'
+                              }`}
+                            >
                               Terbaru
                             </span>
                           )}
-                        </a>
+                        </button>
                       );
-                    }
-                    const isActiveCustom = activeTab === 'custom' && activeCustomMenuId === menu.id;
-                    return (
-                      <button
-                        key={menu.id}
-                        type="button"
-                        onClick={() => {
-                          setActiveCustomMenuId(menu.id);
-                          setActiveTab('custom');
-                          setMobileSidebarOpen(false);
-                        }}
-                        className={`flex w-full items-center justify-between gap-2 rounded-lg px-3 py-2 text-left text-sm font-medium transition-colors ${
-                          isActiveCustom
-                            ? 'bg-white text-navy-900 shadow-sm'
-                            : 'text-blue-100/90 hover:bg-white/10 hover:text-white'
-                        }`}
-                      >
-                        <span className="flex min-w-0 items-center gap-2.5">
-                          <FileText className="h-4 w-4 shrink-0" />
-                          <span className="truncate">{menu.title}</span>
-                        </span>
-                        {isNewest && (
-                          <span
-                            className={`shrink-0 text-[10px] font-semibold uppercase tracking-wide ${
-                              isActiveCustom ? 'text-navy-700' : 'text-amber-300'
-                            }`}
-                          >
-                            Terbaru
-                          </span>
-                        )}
-                      </button>
-                    );
-                  })
-                )}
-              </div>
-            )}
+                    })
+                  )}
+                </div>
+              )}
+            </div>
           </div>
 
           {/* Pengaturan Sekolah (Terpisah di Bagian Paling Bawah) */}
