@@ -46,8 +46,9 @@ export const ADMIN_EMAIL = 'triswanto641@admin.sd.belajar.id';
 export const SCHOOL_LOGO_URL = '/assets/aistudio/logo_baru_sd_2_e4a73bd9.png';
 export const DEVELOPER_PHOTO_URL = '/assets/aistudio/11111111111111_2b5757cb.png';
 export const SCHOOL_VISION_IMAGE_URL = '/assets/aistudio/WhatsApp_Image_2026-11-06_at_10.44.17_e048538d.jpeg';
+export const NETLIFY_PROJECT_URL = 'https://app.netlify.com/projects/bejewelled-lolly-26dbdc/agent-runs/new';
 
-export type AppTab = 'home' | 'announcements' | 'daily' | 'recap' | 'students' | 'settings' | 'homeroom' | 'custom';
+export type AppTab = 'home' | 'announcements' | 'daily' | 'recap' | 'students' | 'settings' | 'homeroom' | 'cases' | 'model8355' | 'custom';
 
 export interface AppConfig {
   schoolId: string;
@@ -64,14 +65,19 @@ export interface AppConfig {
   announcementText: string;
   configVersion: number;
   forceReloadToken: number;
+  netlifyProjectUrl: string;
+  netlifyBuildHookUrl: string;
+  autoSyncNetlify: boolean;
+  lastNetlifySyncAt: string;
+  lastNetlifySyncEvent: string;
 }
 
 export const DEFAULT_APP_CONFIG: AppConfig = {
   schoolId: SCHOOL_ID,
-  appName: 'ABSENSI SISWA',
+  appName: 'SI-NYIUR (Sistem Informasi Nyiur Melambai)',
   homeLabel: 'Beranda Awal',
   settingsLabel: 'Pengaturan Sekolah',
-  rombelLabel: 'Rombongan Belajar',
+  rombelLabel: 'Pilih Kelas',
   dailyLabel: 'Absensi Harian',
   recapLabel: 'Rekap Kehadiran',
   studentsLabel: 'Data Siswa',
@@ -81,6 +87,11 @@ export const DEFAULT_APP_CONFIG: AppConfig = {
   announcementText: '',
   configVersion: 1,
   forceReloadToken: 0,
+  netlifyProjectUrl: NETLIFY_PROJECT_URL,
+  netlifyBuildHookUrl: '',
+  autoSyncNetlify: true,
+  lastNetlifySyncAt: '',
+  lastNetlifySyncEvent: '',
 };
 
 export interface CustomMenuItem {
@@ -93,6 +104,8 @@ export interface CustomMenuItem {
   orderIndex: number;
   isVisible: boolean;
   createdBy?: string;
+  createdAtMs?: number;
+  updatedAtMs?: number;
 }
 
 export interface AnnouncementItem {
@@ -106,6 +119,36 @@ export interface AnnouncementItem {
   createdBy: string;
   createdAtMs: number;
   updatedAtMs: number;
+}
+
+export interface StudentCase {
+  id: string;
+  schoolId: string;
+  caseNumber: string;
+  studentName: string;
+  className: ClassName | '';
+  caseNote: string;
+  caseDate: string;
+  dutyTeacher: string;
+  reporterName: string;
+  createdBy?: string;
+  createdAtMs: number;
+  updatedAtMs: number;
+}
+
+export interface Model8355Entry {
+  studentId: string;
+  schoolId: string;
+  gender: '' | 'L' | 'P';
+  birthPlace: string;
+  birthDate: string;
+  nik: string;
+  religion: string;
+  fatherName: string;
+  motherName: string;
+  parentName: string;
+  address: string;
+  statusNote: string;
 }
 
 export interface UserProfile {
@@ -181,6 +224,59 @@ export function formatIndonesianDate(isoDate: string): string {
   if (parts.length !== 3) return isoDate;
   const [year, month, day] = parts;
   return `${day} ${MONTH_NAMES[month - 1] || ''} ${year}`;
+}
+
+export interface AgeDetail {
+  years: number;
+  months: number;
+  days: number;
+  label: string;
+  shortLabel: string;
+}
+
+export function calculateAgeDetail(
+  birthDateIso: string,
+  referenceDateIso: string = getLocalDateISO()
+): AgeDetail | null {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(birthDateIso) || !/^\d{4}-\d{2}-\d{2}$/.test(referenceDateIso)) {
+    return null;
+  }
+  const [by, bm, bd] = birthDateIso.split('-').map(Number);
+  const [ry, rm, rd] = referenceDateIso.split('-').map(Number);
+  const birth = new Date(by, bm - 1, bd);
+  const ref = new Date(ry, rm - 1, rd);
+  if (
+    Number.isNaN(birth.getTime()) ||
+    Number.isNaN(ref.getTime()) ||
+    birth.getFullYear() !== by ||
+    birth.getMonth() !== bm - 1 ||
+    birth.getDate() !== bd ||
+    birth > ref
+  ) {
+    return null;
+  }
+
+  let years = ry - by;
+  let months = rm - bm;
+  let days = rd - bd;
+
+  if (days < 0) {
+    const prevMonthLastDay = new Date(ry, rm - 1, 0).getDate();
+    days += prevMonthLastDay;
+    months -= 1;
+  }
+  if (months < 0) {
+    months += 12;
+    years -= 1;
+  }
+
+  return {
+    years,
+    months,
+    days,
+    label: `${years} Tahun ${months} Bulan ${days} Hari`,
+    shortLabel: `${years} Thn ${months} Bln`,
+  };
 }
 
 export function generateSafeId(prefix: string = 'stu'): string {

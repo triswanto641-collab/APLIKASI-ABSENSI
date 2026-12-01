@@ -187,6 +187,8 @@ service cloud.firestore {
           'dailyLabel', 'recapLabel', 'studentsLabel',
           'showVisiMisi', 'showDeveloperBanner', 'showLiveClock',
           'announcementText', 'configVersion', 'forceReloadToken',
+          'netlifyProjectUrl', 'netlifyBuildHookUrl', 'autoSyncNetlify',
+          'lastNetlifySyncAt', 'lastNetlifySyncEvent',
           'updatedBy', 'updatedAt'
         ])
         && isValidSchoolId(data.schoolId)
@@ -203,6 +205,11 @@ service cloud.firestore {
         && data.announcementText is string && data.announcementText.size() <= 300
         && data.configVersion is number && data.configVersion >= 0 && data.configVersion <= 1000000
         && data.forceReloadToken is number && data.forceReloadToken >= 0 && data.forceReloadToken <= 10000000000000
+        && (!('netlifyProjectUrl' in data) || (data.netlifyProjectUrl is string && data.netlifyProjectUrl.size() <= 300 && (data.netlifyProjectUrl == '' || data.netlifyProjectUrl.matches('^https://[^\\s]{1,292}$'))))
+        && (!('netlifyBuildHookUrl' in data) || (data.netlifyBuildHookUrl is string && data.netlifyBuildHookUrl.size() <= 300 && (data.netlifyBuildHookUrl == '' || data.netlifyBuildHookUrl.matches('^https://api\\.netlify\\.com/build_hooks/[a-zA-Z0-9_\\-]{8,120}$'))))
+        && (!('autoSyncNetlify' in data) || data.autoSyncNetlify is bool)
+        && (!('lastNetlifySyncAt' in data) || (data.lastNetlifySyncAt is string && data.lastNetlifySyncAt.size() <= 40))
+        && (!('lastNetlifySyncEvent' in data) || (data.lastNetlifySyncEvent is string && data.lastNetlifySyncEvent.size() <= 120))
         && isValidId(data.updatedBy)
         && data.updatedAt is timestamp;
     }
@@ -247,6 +254,58 @@ service cloud.firestore {
         && data.authorName is string && data.authorName.size() >= 1 && data.authorName.size() <= 120
         && isValidId(data.createdBy)
         && data.createdAt is timestamp
+        && isValidId(data.updatedBy)
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidStudentCase(data) {
+      return data.keys().hasAll([
+          'schoolId', 'caseNumber', 'studentName', 'className',
+          'caseNote', 'caseDate', 'dutyTeacher', 'reporterName',
+          'createdBy', 'createdAt', 'updatedBy', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'schoolId', 'caseNumber', 'studentName', 'className',
+          'caseNote', 'caseDate', 'dutyTeacher', 'reporterName',
+          'createdBy', 'createdAt', 'updatedBy', 'updatedAt'
+        ])
+        && isValidSchoolId(data.schoolId)
+        && data.caseNumber is string && data.caseNumber.size() >= 1 && data.caseNumber.size() <= 40
+        && data.studentName is string && data.studentName.size() >= 1 && data.studentName.size() <= 120
+        && data.className is string && data.className.size() <= 30 && (data.className == '' || isValidClassName(data.className))
+        && data.caseNote is string && data.caseNote.size() >= 1 && data.caseNote.size() <= 2000
+        && data.caseDate is string && data.caseDate.size() == 10 && data.caseDate.matches('^\\d{4}-\\d{2}-\\d{2}$')
+        && data.dutyTeacher is string && data.dutyTeacher.size() >= 1 && data.dutyTeacher.size() <= 120
+        && data.reporterName is string && data.reporterName.size() >= 1 && data.reporterName.size() <= 120
+        && isValidId(data.createdBy)
+        && data.createdAt is timestamp
+        && isValidId(data.updatedBy)
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidModel8355Entry(data) {
+      return data.keys().hasAll([
+          'schoolId', 'studentId', 'gender', 'birthPlace', 'birthDate',
+          'nik', 'religion', 'fatherName', 'motherName', 'parentName',
+          'address', 'statusNote', 'updatedBy', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'schoolId', 'studentId', 'gender', 'birthPlace', 'birthDate',
+          'nik', 'religion', 'fatherName', 'motherName', 'parentName',
+          'address', 'statusNote', 'updatedBy', 'updatedAt'
+        ])
+        && isValidSchoolId(data.schoolId)
+        && isValidId(data.studentId)
+        && data.gender is string && data.gender.size() <= 1 && data.gender in ['', 'L', 'P']
+        && data.birthPlace is string && data.birthPlace.size() <= 100
+        && data.birthDate is string && data.birthDate.size() <= 10 && (data.birthDate == '' || data.birthDate.matches('^\\d{4}-\\d{2}-\\d{2}$'))
+        && data.nik is string && data.nik.size() <= 25
+        && data.religion is string && data.religion.size() <= 30
+        && data.fatherName is string && data.fatherName.size() <= 120
+        && data.motherName is string && data.motherName.size() <= 120
+        && data.parentName is string && data.parentName.size() <= 120
+        && data.address is string && data.address.size() <= 250
+        && data.statusNote is string && data.statusNote.size() <= 120
         && isValidId(data.updatedBy)
         && data.updatedAt is timestamp;
     }
@@ -384,7 +443,7 @@ service cloud.firestore {
           ])
         );
 
-      allow delete: if isValidId(studentId) && isVerified() && isValidSchoolId(existing().schoolId);
+      allow delete: if isValidId(studentId) && isVerified() && (resource == null || isValidSchoolId(existing().schoolId));
     }
 
     // 6. Shared Daily Attendance Records
@@ -415,7 +474,7 @@ service cloud.firestore {
         )
         && exists(/databases/$(database)/documents/students/$(incoming().studentId));
 
-      allow delete: if isValidId(attendanceId) && isVerified() && isValidSchoolId(existing().schoolId);
+      allow delete: if isValidId(attendanceId) && isVerified() && (resource == null || isValidSchoolId(existing().schoolId));
     }
 
     // 7. Shared Custom Holidays & Cuti Bersama
@@ -518,6 +577,71 @@ service cloud.firestore {
         && incoming().updatedAt == request.time;
 
       allow delete: if isValidId(announcementId) && isAdmin() && isValidSchoolId(existing().schoolId);
+    }
+
+    // 11. Student Case Book / Buku Kasus Siswa (Shared School Administration)
+    match /student_cases/{caseId} {
+      allow get: if isValidId(caseId) && isSignedIn() && (resource == null || isValidSchoolId(existing().schoolId));
+      allow list: if isSignedIn() && isValidSchoolId(existing().schoolId);
+
+      allow create: if isValidId(caseId)
+        && isVerified()
+        && isValidStudentCase(incoming())
+        && incoming().createdBy == request.auth.uid
+        && incoming().updatedBy == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isValidId(caseId)
+        && isValidStudentCase(incoming())
+        && isVerified()
+        && incoming().schoolId == existing().schoolId
+        && incoming().createdBy == existing().createdBy
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedBy == request.auth.uid
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin()
+          || incoming().diff(existing()).affectedKeys().hasOnly([
+            'caseNumber', 'studentName', 'className', 'caseNote',
+            'caseDate', 'dutyTeacher', 'reporterName', 'updatedBy', 'updatedAt'
+          ])
+        );
+
+      allow delete: if isValidId(caseId) && isVerified() && isValidSchoolId(existing().schoolId);
+    }
+
+    // 12. Model 8355 Extended Student Register (1:1 with students/{studentId})
+    match /model_8355/{entryId} {
+      allow get: if isValidId(entryId) && isSignedIn() && (resource == null || isValidSchoolId(existing().schoolId));
+      allow list: if isSignedIn() && isValidSchoolId(existing().schoolId);
+
+      allow create: if isValidId(entryId)
+        && isVerified()
+        && isValidModel8355Entry(incoming())
+        && incoming().studentId == entryId
+        && incoming().updatedBy == request.auth.uid
+        && incoming().updatedAt == request.time
+        && exists(/databases/$(database)/documents/students/$(incoming().studentId));
+
+      allow update: if isValidId(entryId)
+        && isValidModel8355Entry(incoming())
+        && isVerified()
+        && incoming().schoolId == existing().schoolId
+        && incoming().studentId == existing().studentId
+        && incoming().updatedBy == request.auth.uid
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin()
+          || incoming().diff(existing()).affectedKeys().hasOnly([
+            'gender', 'birthPlace', 'birthDate', 'nik', 'religion',
+            'fatherName', 'motherName', 'parentName', 'address', 'statusNote',
+            'updatedBy', 'updatedAt'
+          ])
+        )
+        && exists(/databases/$(database)/documents/students/$(incoming().studentId));
+
+      allow delete: if isValidId(entryId) && isVerified() && (resource == null || isValidSchoolId(existing().schoolId));
     }
   }
 }

@@ -63,6 +63,67 @@ body {
   display: none;
 }
 
+/* Preview modal & standalone print helper rules */
+.print-fallback-preview .print-card {
+  border: none !important;
+  box-shadow: none !important;
+  padding: 0 !important;
+}
+
+.print-fallback-preview .print-table-wrap {
+  overflow-x: auto;
+  border: 1px solid #334155 !important;
+  border-radius: 0 !important;
+}
+
+.print-fallback-preview table.print-table {
+  width: 100% !important;
+  min-width: 0 !important;
+  max-width: 100% !important;
+  border-collapse: collapse !important;
+  font-size: 10px !important;
+}
+
+.print-fallback-preview table.print-table th,
+.print-fallback-preview table.print-table td {
+  border: 1px solid #64748b !important;
+  padding: 3px 5px !important;
+  color: #000000 !important;
+  background: #ffffff !important;
+}
+
+.print-fallback-preview table.print-table thead th {
+  background: #f1f5f9 !important;
+  font-weight: 700 !important;
+}
+
+.print-fallback-preview table.print-table.matrix-table th,
+.print-fallback-preview table.print-table.matrix-table td {
+  padding: 2px 1.5px !important;
+  font-size: 8px !important;
+  white-space: normal !important;
+}
+
+.print-fallback-preview table.print-table.model8355-table th,
+.print-fallback-preview table.print-table.model8355-table td {
+  padding: 3px 3.5px !important;
+  font-size: 9px !important;
+  white-space: normal !important;
+  word-break: break-word !important;
+}
+
+.print-fallback-preview .signature-grid {
+  display: grid !important;
+  grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+  gap: 24px !important;
+}
+
+.print-fallback-preview .print-summary-strip {
+  display: grid !important;
+  grid-template-columns: repeat(5, minmax(0, 1fr)) !important;
+  gap: 8px !important;
+}
+
 @media print {
   @page {
     size: A4 landscape;
@@ -73,11 +134,13 @@ body {
   body {
     background: #ffffff !important;
     color: #000000 !important;
-    font-size: 10pt !important;
+    font-size: 9.5pt !important;
     margin: 0 !important;
     padding: 0 !important;
     height: auto !important;
+    max-height: none !important;
     overflow: visible !important;
+    width: 100% !important;
   }
 
   .no-print {
@@ -88,16 +151,35 @@ body {
     display: block !important;
   }
 
-  #app-shell {
+  #app-shell,
+  #app-main-col,
+  #main-scroll,
+  #print-workspace,
+  .print-container {
     display: block !important;
+    position: static !important;
     height: auto !important;
+    max-height: none !important;
+    min-height: 0 !important;
+    width: 100% !important;
+    max-width: none !important;
+    margin: 0 !important;
+    padding: 0 !important;
     overflow: visible !important;
   }
 
-  #main-scroll {
-    overflow: visible !important;
-    height: auto !important;
-    padding: 0 !important;
+  .print-summary-strip {
+    display: grid !important;
+    grid-template-columns: repeat(5, minmax(0, 1fr)) !important;
+    gap: 6px !important;
+    margin-bottom: 10px !important;
+  }
+
+  .print-summary-strip > div {
+    padding: 6px 8px !important;
+    border-radius: 4px !important;
+    border-color: #94a3b8 !important;
+    grid-column: span 1 / span 1 !important;
   }
 
   .print-card {
@@ -106,6 +188,7 @@ body {
     border-radius: 0 !important;
     padding: 0 !important;
     background: #ffffff !important;
+    overflow: visible !important;
   }
 
   .print-table-wrap {
@@ -116,8 +199,23 @@ body {
 
   table.print-table {
     width: 100% !important;
+    min-width: 0 !important;
+    max-width: 100% !important;
     border-collapse: collapse !important;
-    font-size: 8.5pt !important;
+    font-size: 8pt !important;
+  }
+
+  table.print-table thead {
+    display: table-header-group;
+  }
+
+  table.print-table tfoot {
+    display: table-row-group;
+  }
+
+  table.print-table tr {
+    break-inside: avoid;
+    page-break-inside: avoid;
   }
 
   table.print-table th,
@@ -128,10 +226,28 @@ body {
     background: #ffffff !important;
   }
 
+  table.print-table.matrix-table {
+    font-size: 6.5pt !important;
+  }
+
   table.print-table.matrix-table th,
   table.print-table.matrix-table td {
-    padding: 2px 2px !important;
-    font-size: 7.5pt !important;
+    padding: 1.5px 1px !important;
+    font-size: 6.5pt !important;
+    white-space: normal !important;
+  }
+
+  table.print-table.model8355-table {
+    font-size: 7.2pt !important;
+  }
+
+  table.print-table.model8355-table th,
+  table.print-table.model8355-table td {
+    padding: 2.5px 3px !important;
+    font-size: 7.2pt !important;
+    min-width: 0 !important;
+    white-space: normal !important;
+    word-break: break-word !important;
   }
 
   table.print-table thead th {
@@ -144,7 +260,16 @@ body {
   .signature-block {
     break-inside: avoid;
     page-break-inside: avoid;
-    margin-top: 18px !important;
+    margin-top: 16px !important;
+    border: none !important;
+    padding-left: 0 !important;
+    padding-right: 0 !important;
+  }
+
+  .signature-grid {
+    display: grid !important;
+    grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+    gap: 24px !important;
   }
 }
 

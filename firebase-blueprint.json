@@ -445,6 +445,25 @@
         "forceReloadToken": {
           "type": "number"
         },
+        "netlifyProjectUrl": {
+          "type": "string",
+          "maxLength": 300
+        },
+        "netlifyBuildHookUrl": {
+          "type": "string",
+          "maxLength": 300
+        },
+        "autoSyncNetlify": {
+          "type": "boolean"
+        },
+        "lastNetlifySyncAt": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "lastNetlifySyncEvent": {
+          "type": "string",
+          "maxLength": 120
+        },
         "updatedBy": {
           "type": "string",
           "minLength": 1,
@@ -608,6 +627,172 @@
         "updatedBy",
         "updatedAt"
       ]
+    },
+    "StudentCase": {
+      "title": "StudentCase",
+      "description": "Student case log entry (Buku Kasus Siswa) with case number, date, student name, optional class, case notes, and duty teacher / person in charge.",
+      "type": "object",
+      "properties": {
+        "schoolId": {
+          "type": "string",
+          "pattern": "^sd_utama$",
+          "maxLength": 32
+        },
+        "caseNumber": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 40
+        },
+        "studentName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "className": {
+          "type": "string",
+          "maxLength": 30
+        },
+        "caseNote": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 2000
+        },
+        "caseDate": {
+          "type": "string",
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+          "maxLength": 10
+        },
+        "dutyTeacher": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "reporterName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "createdBy": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedBy": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "schoolId",
+        "caseNumber",
+        "studentName",
+        "className",
+        "caseNote",
+        "caseDate",
+        "dutyTeacher",
+        "reporterName",
+        "createdBy",
+        "createdAt",
+        "updatedBy",
+        "updatedAt"
+      ]
+    },
+    "Model8355Entry": {
+      "title": "Model8355Entry",
+      "description": "Extended student identity details for Model 8355 school administration format, linked 1:1 to a Student document.",
+      "type": "object",
+      "properties": {
+        "schoolId": {
+          "type": "string",
+          "pattern": "^sd_utama$",
+          "maxLength": 32
+        },
+        "studentId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "gender": {
+          "type": "string",
+          "enum": ["", "L", "P"],
+          "maxLength": 1
+        },
+        "birthPlace": {
+          "type": "string",
+          "maxLength": 100
+        },
+        "birthDate": {
+          "type": "string",
+          "pattern": "^(\\d{4}-\\d{2}-\\d{2})?$",
+          "maxLength": 10
+        },
+        "nik": {
+          "type": "string",
+          "maxLength": 25
+        },
+        "religion": {
+          "type": "string",
+          "maxLength": 30
+        },
+        "fatherName": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "motherName": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "parentName": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "address": {
+          "type": "string",
+          "maxLength": 250
+        },
+        "statusNote": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "updatedBy": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "schoolId",
+        "studentId",
+        "gender",
+        "birthPlace",
+        "birthDate",
+        "nik",
+        "religion",
+        "fatherName",
+        "motherName",
+        "parentName",
+        "address",
+        "statusNote",
+        "updatedBy",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -650,6 +835,14 @@
     "/announcements/{announcementId}": {
       "schema": { "$ref": "#/entities/Announcement" },
       "description": "Shared school announcements writable only by Admin."
+    },
+    "/student_cases/{caseId}": {
+      "schema": { "$ref": "#/entities/StudentCase" },
+      "description": "Shared student case records (Buku Kasus Siswa) under School Administration."
+    },
+    "/model_8355/{studentId}": {
+      "schema": { "$ref": "#/entities/Model8355Entry" },
+      "description": "Extended student identity details for Model 8355 administration roster."
     }
   }
 }

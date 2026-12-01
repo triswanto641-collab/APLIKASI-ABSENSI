@@ -3,13 +3,16 @@ import { onAuthStateChanged, signInWithPopup, signOut, type User } from 'firebas
 import { collection, doc, onSnapshot, query, where } from 'firebase/firestore';
 import {
   BarChart3,
+  BookOpen,
   ChevronDown,
   ChevronRight,
   ClipboardCheck,
   ExternalLink,
+  FileSpreadsheet,
   FileText,
   GraduationCap,
   Home,
+  Layers,
   LogOut,
   Maximize2,
   Megaphone,
@@ -27,19 +30,24 @@ import { HomeView } from './components/HomeView';
 import { HomeroomSettingsView } from './components/HomeroomSettingsView';
 import { LiveClock } from './components/LiveClock';
 import { LoginScreen } from './components/LoginScreen';
+import { Model8355View } from './components/Model8355View';
 import { OfflineIndicator } from './components/OfflineIndicator';
+import { PrintProvider } from './components/PrintProvider';
 import { PWAInstallButton } from './components/PWAInstallButton';
 import { RecapView } from './components/RecapView';
 import { SettingsView } from './components/SettingsView';
+import { StudentCasesView } from './components/StudentCasesView';
 import { StudentsView } from './components/StudentsView';
 import { useToast } from './components/Toast';
 import { auth, db, googleProvider, handleFirestoreError, OperationType } from './firebase';
 import { ensureUserProfile } from './services/firestoreService';
 import {
+  ADMIN_EMAIL,
   CLASS_LIST,
   DEFAULT_APP_CONFIG,
   DEFAULT_SCHOOL_SETTINGS,
   getLocalDateISO,
+  NETLIFY_PROJECT_URL,
   SCHOOL_ID,
   SCHOOL_LOGO_URL,
   type AnnouncementItem,
@@ -51,8 +59,10 @@ import {
   type CustomMenuItem,
   type HolidayItem,
   type HomeroomTeacher,
+  type Model8355Entry,
   type SchoolSettings,
   type Student,
+  type StudentCase,
   type UserProfile,
 } from './types';
 
@@ -69,7 +79,9 @@ export default function App() {
   const [activeClass, setActiveClass] = useState<ClassName>(CLASS_LIST[0]);
   const [activeTab, setActiveTab] = useState<AppTab>('home');
   const [activeCustomMenuId, setActiveCustomMenuId] = useState<string | null>(null);
+  const [absensiMenuOpen, setAbsensiMenuOpen] = useState(false);
   const [rombelOpen, setRombelOpen] = useState(false);
+  const [extraMenusOpen, setExtraMenusOpen] = useState(false);
   const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
   const [isFullscreen, setIsFullscreen] = useState(false);
 
@@ -91,10 +103,14 @@ export default function App() {
   const [allAttendanceRecords, setAllAttendanceRecords] = useState<AttendanceRecord[]>([]);
   const [customHolidays, setCustomHolidays] = useState<HolidayItem[]>([]);
   const [announcements, setAnnouncements] = useState<AnnouncementItem[]>([]);
+  const [studentCases, setStudentCases] = useState<StudentCase[]>([]);
+  const [model8355ByStudent, setModel8355ByStudent] = useState<Record<string, Model8355Entry>>({});
 
   const initialAppConfigLoadedRef = useRef(false);
   const lastConfigVersionRef = useRef<number>(DEFAULT_APP_CONFIG.configVersion);
   const lastReloadTokenRef = useRef<number>(DEFAULT_APP_CONFIG.forceReloadToken);
+  const initialCustomMenusLoadedRef = useRef(false);
+  const knownCustomMenuIdsRef = useRef<Set<string>>(new Set());
 
   // Error State to propagate async onSnapshot errors to ErrorBoundary
   const [fatalError, setFatalError] = useState<Error | null>(null);
@@ -104,17 +120,27 @@ export default function App() {
 
   // Listen to Firebase Auth State
   useEffect(() => {
-    const unsubscribe = onAuthStateChanged(auth, async (user) => {
+    const unsubscribe = onAuthStateChanged(auth, (user) => {
       setFirebaseUser(user);
       if (user) {
-        try {
-          const profile = await ensureUserProfile(user);
-          setUserProfile(profile);
-          setAuthError(null);
-        } catch (err) {
-          console.error('Failed to sync user profile:', err);
-          setFatalError(err instanceof Error ? err : new Error(String(err)));
-        }
+        const isBootAdmin =
+          (user.email || '').trim().toLowerCase() === ADMIN_EMAIL && user.emailVerified;
+        setUserProfile({
+          uid: user.uid,
+          email: user.email || '',
+          displayName: user.displayName || user.email?.split('@')[0] || 'Pengguna',
+          role: isBootAdmin ? 'admin' : 'user',
+        });
+        setAuthError(null);
+        setAuthReady(true);
+
+        void ensureUserProfile(user)
+          .then((profile) => {
+            setUserProfile(profile);
+          })
+          .catch((err) => {
+            console.warn('Background user profile sync skipped:', err);
+          });
       } else {
         setUserProfile(null);
         setSettings(DEFAULT_SCHOOL_SETTINGS);
@@ -123,14 +149,18 @@ export default function App() {
         setHasExistingAppConfig(false);
         setCustomMenus([]);
         setAnnouncements([]);
+        setStudentCases([]);
+        setModel8355ByStudent({});
         initialAppConfigLoadedRef.current = false;
+        initialCustomMenusLoadedRef.current = false;
+        knownCustomMenuIdsRef.current = new Set();
         setTeachersByClass({});
         setExistingTeacherClasses(new Set());
         setAllStudents([]);
         setAllAttendanceRecords([]);
         setCustomHolidays([]);
+        setAuthReady(true);
       }
-      setAuthReady(true);
     });
     return () => unsubscribe();
   }, []);
@@ -298,19 +328,31 @@ export default function App() {
       (snap) => {
         if (snap.exists()) {
           const d = snap.data();
+          const rawAppName =
+            typeof d.appName === 'string' && d.appName.trim()
+              ? d.appName.trim()
+              : DEFAULT_APP_CONFIG.appName;
           const rawSettingsLabel =
             typeof d.settingsLabel === 'string' && d.settingsLabel.trim()
               ? d.settingsLabel.trim()
               : DEFAULT_APP_CONFIG.settingsLabel;
+          const rawRombelLabel =
+            typeof d.rombelLabel === 'string' && d.rombelLabel.trim()
+              ? d.rombelLabel.trim()
+              : DEFAULT_APP_CONFIG.rombelLabel;
           const nextConfig: AppConfig = {
             schoolId: d.schoolId || SCHOOL_ID,
-            appName: d.appName || DEFAULT_APP_CONFIG.appName,
+            appName:
+              rawAppName === 'ABSENSI SISWA'
+                ? DEFAULT_APP_CONFIG.appName
+                : rawAppName,
             homeLabel: d.homeLabel || DEFAULT_APP_CONFIG.homeLabel,
             settingsLabel:
               rawSettingsLabel === 'Pengaturan Pejabat & Sekolah'
                 ? 'Pengaturan Sekolah'
                 : rawSettingsLabel,
-            rombelLabel: d.rombelLabel || DEFAULT_APP_CONFIG.rombelLabel,
+            rombelLabel:
+              rawRombelLabel === 'Rombongan Belajar' ? 'Pilih Kelas' : rawRombelLabel,
             dailyLabel: d.dailyLabel || DEFAULT_APP_CONFIG.dailyLabel,
             recapLabel: d.recapLabel || DEFAULT_APP_CONFIG.recapLabel,
             studentsLabel: d.studentsLabel || DEFAULT_APP_CONFIG.studentsLabel,
@@ -321,6 +363,17 @@ export default function App() {
             announcementText: typeof d.announcementText === 'string' ? d.announcementText : '',
             configVersion: typeof d.configVersion === 'number' ? d.configVersion : 1,
             forceReloadToken: typeof d.forceReloadToken === 'number' ? d.forceReloadToken : 0,
+            netlifyProjectUrl:
+              typeof d.netlifyProjectUrl === 'string' && d.netlifyProjectUrl.trim()
+                ? d.netlifyProjectUrl.trim()
+                : NETLIFY_PROJECT_URL,
+            netlifyBuildHookUrl:
+              typeof d.netlifyBuildHookUrl === 'string' ? d.netlifyBuildHookUrl : '',
+            autoSyncNetlify: typeof d.autoSyncNetlify === 'boolean' ? d.autoSyncNetlify : true,
+            lastNetlifySyncAt:
+              typeof d.lastNetlifySyncAt === 'string' ? d.lastNetlifySyncAt : '',
+            lastNetlifySyncEvent:
+              typeof d.lastNetlifySyncEvent === 'string' ? d.lastNetlifySyncEvent : '',
           };
           setHasExistingAppConfig(true);
           setAppConfig(nextConfig);
@@ -331,9 +384,18 @@ export default function App() {
               nextConfig.forceReloadToken > 0
             ) {
               const tokenStr = String(nextConfig.forceReloadToken);
-              const seenToken = localStorage.getItem('absensi_last_force_reload_token');
+              let seenToken: string | null = null;
+              try {
+                seenToken = localStorage.getItem('absensi_last_force_reload_token');
+              } catch {
+                seenToken = null;
+              }
               if (seenToken !== tokenStr) {
-                localStorage.setItem('absensi_last_force_reload_token', tokenStr);
+                try {
+                  localStorage.setItem('absensi_last_force_reload_token', tokenStr);
+                } catch {
+                  // Ignore storage errors in restricted iframes
+                }
                 if ('serviceWorker' in navigator) {
                   navigator.serviceWorker
                     .getRegistration()
@@ -361,7 +423,7 @@ export default function App() {
         try {
           handleFirestoreError(error, OperationType.GET, 'app_config/main');
         } catch (wrapped) {
-          setFatalError(wrapped as Error);
+          console.warn('Fallback app_config dipakai:', wrapped);
         }
       }
     );
@@ -372,6 +434,10 @@ export default function App() {
         const list: CustomMenuItem[] = [];
         snap.forEach((docSnap) => {
           const d = docSnap.data();
+          const createdAtMs =
+            typeof d.createdAt?.toMillis === 'function' ? d.createdAt.toMillis() : 0;
+          const updatedAtMs =
+            typeof d.updatedAt?.toMillis === 'function' ? d.updatedAt.toMillis() : createdAtMs;
           list.push({
             id: docSnap.id,
             schoolId: d.schoolId || SCHOOL_ID,
@@ -382,16 +448,33 @@ export default function App() {
             orderIndex: typeof d.orderIndex === 'number' ? d.orderIndex : 0,
             isVisible: Boolean(d.isVisible),
             createdBy: d.createdBy,
+            createdAtMs,
+            updatedAtMs,
           });
         });
-        list.sort((a, b) => a.orderIndex - b.orderIndex || a.title.localeCompare(b.title, 'id'));
+        list.sort(
+          (a, b) =>
+            (b.updatedAtMs || b.createdAtMs || 0) - (a.updatedAtMs || a.createdAtMs || 0) ||
+            a.orderIndex - b.orderIndex ||
+            a.title.localeCompare(b.title, 'id')
+        );
+        const visibleIds = list.filter((m) => m.isVisible).map((m) => m.id);
+        if (initialCustomMenusLoadedRef.current) {
+          const hasNewVisibleMenu = visibleIds.some((id) => !knownCustomMenuIdsRef.current.has(id));
+          if (hasNewVisibleMenu) {
+            setExtraMenusOpen(true);
+            showToast('Menu tambahan terbaru tersedia di bilah Menu Tambahan.', 'info');
+          }
+        }
+        knownCustomMenuIdsRef.current = new Set(visibleIds);
+        initialCustomMenusLoadedRef.current = true;
         setCustomMenus(list);
       },
       (error) => {
         try {
           handleFirestoreError(error, OperationType.LIST, 'custom_menus');
         } catch (wrapped) {
-          setFatalError(wrapped as Error);
+          console.warn('Gagal memuat menu tambahan:', wrapped);
         }
       }
     );
@@ -430,7 +513,83 @@ export default function App() {
         try {
           handleFirestoreError(error, OperationType.LIST, 'announcements');
         } catch (wrapped) {
-          setFatalError(wrapped as Error);
+          console.warn('Gagal memuat pengumuman:', wrapped);
+        }
+      }
+    );
+
+    const unsubStudentCases = onSnapshot(
+      query(collection(db, 'student_cases'), where('schoolId', '==', SCHOOL_ID)),
+      (snap) => {
+        const list: StudentCase[] = [];
+        snap.forEach((docSnap) => {
+          const d = docSnap.data();
+          const createdAtMs =
+            typeof d.createdAt?.toMillis === 'function' ? d.createdAt.toMillis() : 0;
+          const updatedAtMs =
+            typeof d.updatedAt?.toMillis === 'function' ? d.updatedAt.toMillis() : createdAtMs;
+          list.push({
+            id: docSnap.id,
+            schoolId: d.schoolId || SCHOOL_ID,
+            caseNumber: String(d.caseNumber || ''),
+            studentName: String(d.studentName || ''),
+            className: (CLASS_LIST as readonly string[]).includes(d.className)
+              ? (d.className as ClassName)
+              : '',
+            caseNote: String(d.caseNote || ''),
+            caseDate: String(d.caseDate || ''),
+            dutyTeacher: String(d.dutyTeacher || d.reporterName || ''),
+            reporterName: String(d.reporterName || 'Guru / Admin'),
+            createdBy: d.createdBy,
+            createdAtMs,
+            updatedAtMs,
+          });
+        });
+        list.sort(
+          (a, b) =>
+            b.caseDate.localeCompare(a.caseDate) ||
+            (b.updatedAtMs || b.createdAtMs) - (a.updatedAtMs || a.createdAtMs) ||
+            b.caseNumber.localeCompare(a.caseNumber, 'id')
+        );
+        setStudentCases(list);
+      },
+      (error) => {
+        try {
+          handleFirestoreError(error, OperationType.LIST, 'student_cases');
+        } catch (wrapped) {
+          console.warn('Gagal memuat buku kasus siswa:', wrapped);
+        }
+      }
+    );
+
+    const unsubModel8355 = onSnapshot(
+      query(collection(db, 'model_8355'), where('schoolId', '==', SCHOOL_ID)),
+      (snap) => {
+        const nextMap: Record<string, Model8355Entry> = {};
+        snap.forEach((docSnap) => {
+          const d = docSnap.data();
+          nextMap[docSnap.id] = {
+            schoolId: d.schoolId || SCHOOL_ID,
+            studentId: String(d.studentId || docSnap.id),
+            gender: d.gender === 'L' || d.gender === 'P' ? d.gender : '',
+            birthPlace: String(d.birthPlace || ''),
+            birthDate: String(d.birthDate || ''),
+            nik: String(d.nik || ''),
+            religion: String(d.religion || ''),
+            fatherName: String(d.fatherName || ''),
+            motherName: String(d.motherName || ''),
+            parentName: String(d.parentName || ''),
+            address: String(d.address || ''),
+            statusNote: String(d.statusNote || ''),
+          };
+        });
+        setModel8355ByStudent(nextMap);
+      },
+      (error) => {
+        try {
+          handleFirestoreError(error, OperationType.LIST, 'model_8355');
+        } catch (wrapped) {
+          console.warn('Gagal memuat data Model 8355:', wrapped);
         }
       }
     );
@@ -441,6 +600,8 @@ export default function App() {
       unsubAppConfig();
       unsubCustomMenus();
       unsubAnnouncements();
+      unsubStudentCases();
+      unsubModel8355();
     };
   }, [authReady, firebaseUser, showToast]);
 
@@ -484,6 +645,7 @@ export default function App() {
     try {
       await signInWithPopup(auth, googleProvider);
       setActiveTab('home');
+      setAbsensiMenuOpen(false);
       setRombelOpen(false);
       showToast('Berhasil masuk dan menyinkronkan data dari Cloud Firestore.', 'success');
     } catch (err: unknown) {
@@ -515,6 +677,7 @@ export default function App() {
   const handleLogout = async () => {
     await signOut(auth);
     setActiveTab('home');
+    setAbsensiMenuOpen(false);
     setRombelOpen(false);
     showToast('Anda telah keluar dari sesi aplikasi.', 'info');
   };
@@ -543,6 +706,20 @@ export default function App() {
     () => customMenus.filter((m) => m.isVisible),
     [customMenus]
   );
+
+  const newestCustomMenuId = useMemo(() => {
+    if (visibleCustomMenus.length === 0) return null;
+    let latest = visibleCustomMenus[0];
+    let latestTs = latest.updatedAtMs || latest.createdAtMs || 0;
+    visibleCustomMenus.forEach((m) => {
+      const ts = m.updatedAtMs || m.createdAtMs || 0;
+      if (ts > latestTs) {
+        latest = m;
+        latestTs = ts;
+      }
+    });
+    return latestTs > 0 ? latest.id : visibleCustomMenus[0].id;
+  }, [visibleCustomMenus]);
 
   const activeCustomMenu = useMemo(
     () => visibleCustomMenus.find((m) => m.id === activeCustomMenuId) || null,
@@ -580,7 +757,8 @@ export default function App() {
   const userRoleLabel = isAdmin ? 'Admin' : 'Guru / User';
 
   return (
-    <div id="app-shell" className="min-h-screen lg:flex lg:h-screen lg:overflow-hidden">
+    <PrintProvider>
+      <div id="app-shell" className="min-h-screen lg:flex lg:h-screen lg:overflow-hidden">
       {/* Mobile Sidebar Backdrop */}
       {mobileSidebarOpen && (
         <div
@@ -607,7 +785,7 @@ export default function App() {
                 />
               </div>
               <div className="min-w-0">
-                <p className="truncate text-sm font-bold tracking-tight text-white">{appConfig.appName}</p>
+                <p className="text-sm font-bold leading-snug tracking-tight text-white">{appConfig.appName}</p>
                 <p className="mt-0.5 truncate text-[11px] text-blue-200/80">{settings.schoolName}</p>
               </div>
             </div>
@@ -679,10 +857,305 @@ export default function App() {
             </button>
           </div>
 
-          <div className="mb-3 space-y-1">
+          <div className="mb-3 space-y-1.5">
             <div className="mb-1.5 px-2 text-xs font-medium text-blue-200/70">
               Administrasi Sekolah
             </div>
+
+            <div>
+            <button
+              type="button"
+              onClick={() => setAbsensiMenuOpen((prev) => !prev)}
+              aria-expanded={absensiMenuOpen}
+              className={`flex w-full items-center justify-between rounded-lg px-3 py-2.5 text-left text-sm font-medium transition-colors ${
+                absensiMenuOpen ||
+                activeTab === 'homeroom' ||
+                activeTab === 'daily' ||
+                activeTab === 'recap' ||
+                activeTab === 'students'
+                  ? 'bg-white/10 text-white'
+                  : 'text-blue-100/90 hover:bg-white/10 hover:text-white'
+              }`}
+            >
+              <span className="flex items-center gap-2.5 truncate">
+                <ClipboardCheck className="h-4 w-4 shrink-0" />
+                <span className="truncate">Absensi</span>
+              </span>
+              <span className="ml-2 flex shrink-0 items-center text-blue-200/80">
+                {absensiMenuOpen ? (
+                  <ChevronDown className="h-4 w-4" />
+                ) : (
+                  <ChevronRight className="h-4 w-4" />
+                )}
+              </span>
+            </button>
+
+            {absensiMenuOpen && (
+              <div className="mt-1.5 ml-2 space-y-1.5 border-l border-white/15 pl-2.5">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setActiveTab('homeroom');
+                    setActiveCustomMenuId(null);
+                    setMobileSidebarOpen(false);
+                  }}
+                  className={`flex w-full items-center gap-2.5 rounded-lg px-3 py-2 text-left text-sm font-medium transition-colors ${
+                    activeTab === 'homeroom'
+                      ? 'bg-white text-navy-900 shadow-sm'
+                      : 'text-blue-100/90 hover:bg-white/10 hover:text-white'
+                  }`}
+                >
+                  <UserCheck className="h-4 w-4 shrink-0" />
+                  <span className="truncate">Pengaturan Wali Kelas</span>
+                </button>
+
+                <div>
+                  <button
+                    type="button"
+                    onClick={() => setRombelOpen((prev) => !prev)}
+                    aria-expanded={rombelOpen}
+                    className={`flex w-full items-center justify-between rounded-lg px-3 py-2 text-left text-sm font-medium transition-colors ${
+                      rombelOpen ||
+                      activeTab === 'daily' ||
+                      activeTab === 'recap' ||
+                      activeTab === 'students'
+                        ? 'bg-white/10 text-white'
+                        : 'text-blue-100/90 hover:bg-white/10 hover:text-white'
+                    }`}
+                  >
+                    <span className="flex items-center gap-2.5 truncate">
+                      <GraduationCap className="h-4 w-4 shrink-0" />
+                      <span className="truncate">{appConfig.rombelLabel}</span>
+                    </span>
+                    <span className="ml-2 flex shrink-0 items-center gap-1.5 text-blue-200/80">
+                      <span className="font-mono text-xs tabular-nums">{CLASS_LIST.length}</span>
+                      {rombelOpen ? (
+                        <ChevronDown className="h-4 w-4" />
+                      ) : (
+                        <ChevronRight className="h-4 w-4" />
+                      )}
+                    </span>
+                  </button>
+
+                  {rombelOpen && (
+                    <nav
+                      className="mt-1.5 ml-2 space-y-1 border-l border-white/15 pl-2.5"
+                      aria-label="Daftar Kelas 1 A sampai 6 B"
+                    >
+                      {CLASS_LIST.map((cls) => {
+                        const isSelectedClass = cls === activeClass;
+                        const isHighlighted =
+                          isSelectedClass &&
+                          activeTab !== 'settings' &&
+                          activeTab !== 'cases' &&
+                          activeTab !== 'model8355' &&
+                          activeTab !== 'homeroom' &&
+                          activeTab !== 'home' &&
+                          activeTab !== 'announcements' &&
+                          activeTab !== 'custom';
+                        const count = studentCountsByClass[cls] || 0;
+                        return (
+                          <button
+                            key={cls}
+                            type="button"
+                            onClick={() => {
+                              setActiveClass(cls);
+                              setActiveCustomMenuId(null);
+                              if (
+                                activeTab === 'settings' ||
+                                activeTab === 'cases' ||
+                                activeTab === 'model8355' ||
+                                activeTab === 'homeroom' ||
+                                activeTab === 'home' ||
+                                activeTab === 'announcements' ||
+                                activeTab === 'custom'
+                              ) {
+                                setActiveTab('daily');
+                              }
+                              setMobileSidebarOpen(false);
+                            }}
+                            className={`flex w-full items-center justify-between rounded-lg px-3 py-2 text-left text-sm font-medium transition-colors ${
+                              isHighlighted
+                                ? 'bg-white text-navy-900 shadow-sm'
+                                : 'text-blue-100/85 hover:bg-white/10 hover:text-white'
+                            }`}
+                          >
+                            <span className="truncate">{cls}</span>
+                            <span
+                              className={`ml-2 shrink-0 font-mono text-xs tabular-nums ${
+                                isHighlighted ? 'font-semibold text-navy-700' : 'text-blue-200/70'
+                              }`}
+                            >
+                              {count}
+                            </span>
+                          </button>
+                        );
+                      })}
+                    </nav>
+                  )}
+                </div>
+              </div>
+            )}
+          </div>
+
+            <button
+              type="button"
+              onClick={() => {
+                setActiveTab('cases');
+                setActiveCustomMenuId(null);
+                setMobileSidebarOpen(false);
+              }}
+              className={`flex w-full items-center justify-between rounded-lg px-3 py-2.5 text-left text-sm font-medium transition-colors ${
+                activeTab === 'cases'
+                  ? 'bg-white text-navy-900 shadow-sm'
+                  : 'text-blue-100/90 hover:bg-white/10 hover:text-white'
+              }`}
+            >
+              <span className="flex min-w-0 items-center gap-2.5">
+                <BookOpen className="h-4 w-4 shrink-0" />
+                <span className="truncate">Buku Kasus Siswa</span>
+              </span>
+              {studentCases.length > 0 && (
+                <span
+                  className={`ml-2 shrink-0 font-mono text-xs tabular-nums ${
+                    activeTab === 'cases' ? 'font-semibold text-navy-700' : 'text-blue-200/80'
+                  }`}
+                >
+                  {studentCases.length}
+                </span>
+              )}
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                setActiveTab('model8355');
+                setActiveCustomMenuId(null);
+                setMobileSidebarOpen(false);
+              }}
+              className={`flex w-full items-center gap-2.5 rounded-lg px-3 py-2.5 text-left text-sm font-medium transition-colors ${
+                activeTab === 'model8355'
+                  ? 'bg-white text-navy-900 shadow-sm'
+                  : 'text-blue-100/90 hover:bg-white/10 hover:text-white'
+              }`}
+            >
+              <FileSpreadsheet className="h-4 w-4 shrink-0" />
+              <span className="truncate">Model 8355</span>
+            </button>
+          </div>
+
+          {/* Menu Tambahan Dinamis (Dapat Diklik untuk Menampilkan Bilah Menu Tambahan Terbaru) */}
+          <div className="mb-2">
+            <button
+              type="button"
+              onClick={() => setExtraMenusOpen((prev) => !prev)}
+              aria-expanded={extraMenusOpen}
+              className={`flex w-full items-center justify-between rounded-lg px-3 py-2.5 text-left text-sm font-medium transition-colors ${
+                extraMenusOpen || activeTab === 'custom'
+                  ? 'bg-white/10 text-white'
+                  : 'text-blue-100/90 hover:bg-white/10 hover:text-white'
+              }`}
+            >
+              <span className="flex min-w-0 items-center gap-2.5">
+                <Layers className="h-4 w-4 shrink-0" />
+                <span className="truncate">Menu Tambahan</span>
+              </span>
+              <span className="ml-2 flex shrink-0 items-center gap-1.5 text-blue-200/80">
+                <span className="font-mono text-xs tabular-nums">{visibleCustomMenus.length}</span>
+                {extraMenusOpen ? (
+                  <ChevronDown className="h-4 w-4" />
+                ) : (
+                  <ChevronRight className="h-4 w-4" />
+                )}
+              </span>
+            </button>
+
+            {extraMenusOpen && (
+              <div
+                className="mt-1.5 ml-2 space-y-1.5 border-l border-white/15 pl-2.5"
+                aria-label="Bilah Menu Tambahan Terbaru"
+              >
+                {visibleCustomMenus.length === 0 ? (
+                  <div className="rounded-lg bg-white/5 px-3 py-2.5 text-xs text-blue-100/80">
+                    <p>Belum ada menu tambahan terbaru.</p>
+                    {isAdmin && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setActiveTab('settings');
+                          setActiveCustomMenuId(null);
+                          setMobileSidebarOpen(false);
+                        }}
+                        className="mt-1.5 font-semibold text-amber-300 underline underline-offset-2 hover:text-amber-200"
+                      >
+                        Tambah di Pengaturan Sekolah
+                      </button>
+                    )}
+                  </div>
+                ) : (
+                  visibleCustomMenus.map((menu) => {
+                    const isNewest = menu.id === newestCustomMenuId;
+                    if (menu.menuType === 'link' && menu.url) {
+                      return (
+                        <a
+                          key={menu.id}
+                          href={menu.url}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          onClick={() => setMobileSidebarOpen(false)}
+                          className="flex w-full items-center justify-between gap-2 rounded-lg px-3 py-2 text-left text-sm font-medium text-blue-100/90 transition-colors hover:bg-white/10 hover:text-white"
+                        >
+                          <span className="flex min-w-0 items-center gap-2.5">
+                            <ExternalLink className="h-4 w-4 shrink-0" />
+                            <span className="truncate">{menu.title}</span>
+                          </span>
+                          {isNewest && (
+                            <span className="shrink-0 text-[10px] font-semibold uppercase tracking-wide text-amber-300">
+                              Terbaru
+                            </span>
+                          )}
+                        </a>
+                      );
+                    }
+                    const isActiveCustom = activeTab === 'custom' && activeCustomMenuId === menu.id;
+                    return (
+                      <button
+                        key={menu.id}
+                        type="button"
+                        onClick={() => {
+                          setActiveCustomMenuId(menu.id);
+                          setActiveTab('custom');
+                          setMobileSidebarOpen(false);
+                        }}
+                        className={`flex w-full items-center justify-between gap-2 rounded-lg px-3 py-2 text-left text-sm font-medium transition-colors ${
+                          isActiveCustom
+                            ? 'bg-white text-navy-900 shadow-sm'
+                            : 'text-blue-100/90 hover:bg-white/10 hover:text-white'
+                        }`}
+                      >
+                        <span className="flex min-w-0 items-center gap-2.5">
+                          <FileText className="h-4 w-4 shrink-0" />
+                          <span className="truncate">{menu.title}</span>
+                        </span>
+                        {isNewest && (
+                          <span
+                            className={`shrink-0 text-[10px] font-semibold uppercase tracking-wide ${
+                              isActiveCustom ? 'text-navy-700' : 'text-amber-300'
+                            }`}
+                          >
+                            Terbaru
+                          </span>
+                        )}
+                      </button>
+                    );
+                  })
+                )}
+              </div>
+            )}
+          </div>
+
+          {/* Pengaturan Sekolah (Terpisah di Bagian Paling Bawah) */}
+          <div className="mt-3 border-t border-white/10 pt-3">
             <button
               type="button"
               onClick={() => {
@@ -699,157 +1172,7 @@ export default function App() {
               <Settings className="h-4 w-4 shrink-0" />
               <span className="truncate">{appConfig.settingsLabel}</span>
             </button>
-            <button
-              type="button"
-              onClick={() => {
-                setActiveTab('homeroom');
-                setActiveCustomMenuId(null);
-                setMobileSidebarOpen(false);
-              }}
-              className={`flex w-full items-center gap-2.5 rounded-lg px-3 py-2.5 text-left text-sm font-medium transition-colors ${
-                activeTab === 'homeroom'
-                  ? 'bg-white text-navy-900 shadow-sm'
-                  : 'text-blue-100/90 hover:bg-white/10 hover:text-white'
-              }`}
-            >
-              <UserCheck className="h-4 w-4 shrink-0" />
-              <span className="truncate">Pengaturan Wali Kelas</span>
-            </button>
           </div>
-
-          <div className="mb-3">
-            <button
-              type="button"
-              onClick={() => setRombelOpen((prev) => !prev)}
-              aria-expanded={rombelOpen}
-              className={`flex w-full items-center justify-between rounded-lg px-3 py-2.5 text-left text-sm font-medium transition-colors ${
-                rombelOpen ||
-                (activeTab !== 'home' &&
-                  activeTab !== 'announcements' &&
-                  activeTab !== 'settings' &&
-                  activeTab !== 'homeroom' &&
-                  activeTab !== 'custom')
-                  ? 'bg-white/10 text-white'
-                  : 'text-blue-100/90 hover:bg-white/10 hover:text-white'
-              }`}
-            >
-              <span className="flex items-center gap-2.5 truncate">
-                <GraduationCap className="h-4 w-4 shrink-0" />
-                <span className="truncate">{appConfig.rombelLabel}</span>
-              </span>
-              <span className="ml-2 flex shrink-0 items-center gap-1.5 text-blue-200/80">
-                <span className="font-mono text-xs tabular-nums">{CLASS_LIST.length}</span>
-                {rombelOpen ? (
-                  <ChevronDown className="h-4 w-4" />
-                ) : (
-                  <ChevronRight className="h-4 w-4" />
-                )}
-              </span>
-            </button>
-
-            {rombelOpen && (
-              <nav
-                className="mt-1.5 ml-2 space-y-1 border-l border-white/15 pl-2.5"
-                aria-label="Daftar Kelas 1 A sampai 6 B"
-              >
-                {CLASS_LIST.map((cls) => {
-                  const isSelectedClass = cls === activeClass;
-                  const isHighlighted =
-                    isSelectedClass &&
-                    activeTab !== 'settings' &&
-                    activeTab !== 'homeroom' &&
-                    activeTab !== 'home' &&
-                    activeTab !== 'announcements' &&
-                    activeTab !== 'custom';
-                  const count = studentCountsByClass[cls] || 0;
-                  return (
-                    <button
-                      key={cls}
-                      type="button"
-                      onClick={() => {
-                        setActiveClass(cls);
-                        setActiveCustomMenuId(null);
-                        if (
-                          activeTab === 'settings' ||
-                          activeTab === 'homeroom' ||
-                          activeTab === 'home' ||
-                          activeTab === 'announcements' ||
-                          activeTab === 'custom'
-                        ) {
-                          setActiveTab('daily');
-                        }
-                        setMobileSidebarOpen(false);
-                      }}
-                      className={`flex w-full items-center justify-between rounded-lg px-3 py-2 text-left text-sm font-medium transition-colors ${
-                        isHighlighted
-                          ? 'bg-white text-navy-900 shadow-sm'
-                          : 'text-blue-100/85 hover:bg-white/10 hover:text-white'
-                      }`}
-                    >
-                      <span className="truncate">{cls}</span>
-                      <span
-                        className={`ml-2 shrink-0 font-mono text-xs tabular-nums ${
-                          isHighlighted ? 'font-semibold text-navy-700' : 'text-blue-200/70'
-                        }`}
-                      >
-                        {count}
-                      </span>
-                    </button>
-                  );
-                })}
-              </nav>
-            )}
-          </div>
-
-          {/* Menu Tambahan Dinamis dari Admin */}
-          {visibleCustomMenus.length > 0 && (
-            <div className="mb-2">
-              <div className="mb-1.5 px-2 text-xs font-medium text-blue-200/70">
-                Menu Tambahan
-              </div>
-              <div className="space-y-1">
-                {visibleCustomMenus.map((menu) => {
-                  if (menu.menuType === 'link' && menu.url) {
-                    return (
-                      <a
-                        key={menu.id}
-                        href={menu.url}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        onClick={() => setMobileSidebarOpen(false)}
-                        className="flex w-full items-center justify-between gap-2 rounded-lg px-3 py-2.5 text-left text-sm font-medium text-blue-100/90 transition-colors hover:bg-white/10 hover:text-white"
-                      >
-                        <span className="flex min-w-0 items-center gap-2.5">
-                          <ExternalLink className="h-4 w-4 shrink-0" />
-                          <span className="truncate">{menu.title}</span>
-                        </span>
-                      </a>
-                    );
-                  }
-                  const isActiveCustom = activeTab === 'custom' && activeCustomMenuId === menu.id;
-                  return (
-                    <button
-                      key={menu.id}
-                      type="button"
-                      onClick={() => {
-                        setActiveCustomMenuId(menu.id);
-                        setActiveTab('custom');
-                        setMobileSidebarOpen(false);
-                      }}
-                      className={`flex w-full items-center gap-2.5 rounded-lg px-3 py-2.5 text-left text-sm font-medium transition-colors ${
-                        isActiveCustom
-                          ? 'bg-white text-navy-900 shadow-sm'
-                          : 'text-blue-100/90 hover:bg-white/10 hover:text-white'
-                      }`}
-                    >
-                      <FileText className="h-4 w-4 shrink-0" />
-                      <span className="truncate">{menu.title}</span>
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
-          )}
         </div>
 
         {/* Signed-in User Account Card */}
@@ -879,7 +1202,7 @@ export default function App() {
       </aside>
 
       {/* Main Workspace */}
-      <div className="flex min-w-0 flex-1 flex-col lg:overflow-hidden">
+      <div id="app-main-col" className="flex min-w-0 flex-1 flex-col lg:overflow-hidden">
         {/* Top Bar (3-Zone Contract) */}
         <header className="no-print sticky top-0 z-30 flex flex-wrap items-center justify-between gap-4 border-b border-slate-200 bg-white px-4 py-3 sm:px-6 lg:flex-nowrap lg:gap-8">
           {/* Zone 1: Active Class Context */}
@@ -900,6 +1223,10 @@ export default function App() {
                   ? 'Pengumuman'
                   : activeTab === 'settings'
                   ? appConfig.settingsLabel
+                  : activeTab === 'cases'
+                  ? 'Buku Kasus Siswa'
+                  : activeTab === 'model8355'
+                  ? 'Model 8355'
                   : activeTab === 'homeroom'
                   ? 'Pengaturan Wali Kelas'
                   : activeTab === 'custom'
@@ -910,6 +1237,8 @@ export default function App() {
                 {activeTab === 'home' ||
                 activeTab === 'announcements' ||
                 activeTab === 'settings' ||
+                activeTab === 'cases' ||
+                activeTab === 'model8355' ||
                 activeTab === 'homeroom' ||
                 activeTab === 'custom'
                   ? settings.schoolName
@@ -924,6 +1253,8 @@ export default function App() {
           {activeTab !== 'home' &&
             activeTab !== 'announcements' &&
             activeTab !== 'settings' &&
+            activeTab !== 'cases' &&
+            activeTab !== 'model8355' &&
             activeTab !== 'homeroom' &&
             activeTab !== 'custom' && (
             <nav
@@ -976,7 +1307,7 @@ export default function App() {
 
         {/* Scrollable Content */}
         <main id="main-scroll" className="flex-1 overflow-y-auto px-4 py-6 sm:px-6 lg:px-8">
-          <div className={`mx-auto ${isFullscreen ? 'max-w-full' : 'max-w-[1280px]'}`}>
+          <div id="print-workspace" className={`print-container mx-auto ${isFullscreen ? 'max-w-full' : 'max-w-[1280px]'}`}>
             {activeTab === 'home' && (
               <HomeView
                 settings={settings}
@@ -1018,12 +1349,17 @@ export default function App() {
                 selectedDate={selectedDailyDate}
                 onDateChange={setSelectedDailyDate}
                 students={activeClassStudents}
+                model8355ByStudent={model8355ByStudent}
                 attendanceRecords={dailyRecords}
                 customHolidays={customHolidays}
                 settings={settings}
                 teacher={activeTeacher}
                 uid={uid}
                 onGoToStudents={() => setActiveTab('students')}
+                onGoToModel8355={() => {
+                  setActiveTab('model8355');
+                  setActiveCustomMenuId(null);
+                }}
               />
             )}
 
@@ -1036,6 +1372,7 @@ export default function App() {
                 onMonthChange={setRecapMonth}
                 onYearChange={setRecapYear}
                 students={activeClassStudents}
+                model8355ByStudent={model8355ByStudent}
                 monthlyRecords={monthlyRecords}
                 customHolidays={customHolidays}
                 settings={settings}
@@ -1047,6 +1384,9 @@ export default function App() {
               <StudentsView
                 activeClass={activeClass}
                 students={activeClassStudents}
+                model8355ByStudent={model8355ByStudent}
+                settings={settings}
+                teacher={activeTeacher}
                 uid={uid}
               />
             )}
@@ -1074,9 +1414,34 @@ export default function App() {
                 uid={uid}
               />
             )}
+
+            {activeTab === 'cases' && (
+              <StudentCasesView
+                cases={studentCases}
+                allStudents={allStudents}
+                model8355ByStudent={model8355ByStudent}
+                settings={settings}
+                teachersByClass={teachersByClass}
+                reporterName={userProfile?.displayName || firebaseUser.displayName || 'Guru / Admin'}
+                uid={uid}
+              />
+            )}
+
+            {activeTab === 'model8355' && (
+              <Model8355View
+                allStudents={allStudents}
+                model8355ByStudent={model8355ByStudent}
+                settings={settings}
+                teachersByClass={teachersByClass}
+                activeClass={activeClass}
+                onClassChange={setActiveClass}
+                uid={uid}
+              />
+            )}
           </div>
         </main>
       </div>
     </div>
+    </PrintProvider>
   );
 }

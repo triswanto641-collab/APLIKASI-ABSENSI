@@ -10,10 +10,12 @@ import {
   type ClassName,
   type HolidayItem,
   type HomeroomTeacher,
+  type Model8355Entry,
   type SchoolSettings,
   type Student,
 } from '../types';
 import { getEffectiveSchoolDaysInMonth } from '../utils/holidays';
+import { usePrint } from './PrintProvider';
 import { SignatureBlock } from './SignatureBlock';
 import { useToast } from './Toast';
 
@@ -25,6 +27,7 @@ interface RecapViewProps {
   onMonthChange: (month: number) => void;
   onYearChange: (year: number) => void;
   students: Student[];
+  model8355ByStudent?: Record<string, Model8355Entry>;
   monthlyRecords: AttendanceRecord[];
   customHolidays: HolidayItem[];
   settings: SchoolSettings;
@@ -39,12 +42,14 @@ export const RecapView: React.FC<RecapViewProps> = ({
   onMonthChange,
   onYearChange,
   students,
+  model8355ByStudent = {},
   monthlyRecords,
   customHolidays,
   settings,
   teacher,
 }) => {
   const { showToast } = useToast();
+  const { printDocument } = usePrint();
   const [mode, setMode] = useState<'matrix' | 'summary'>('matrix');
 
   const currentYear = new Date().getFullYear();
@@ -115,6 +120,7 @@ export const RecapView: React.FC<RecapViewProps> = ({
         nis: stu.nis,
         nisn: stu.nisn,
         name: stu.name,
+        gender: model8355ByStudent[stu.id]?.gender || '',
         days,
         h,
         s,
@@ -124,7 +130,17 @@ export const RecapView: React.FC<RecapViewProps> = ({
         pct,
       };
     });
-  }, [students, monthlyRecords, activeClass, daysInMonth, selectedYear, monthStr, monthStats, monthName]);
+  }, [
+    students,
+    model8355ByStudent,
+    monthlyRecords,
+    activeClass,
+    daysInMonth,
+    selectedYear,
+    monthStr,
+    monthStats,
+    monthName,
+  ]);
 
   const totals = useMemo(() => {
     let h = 0,
@@ -162,14 +178,36 @@ export const RecapView: React.FC<RecapViewProps> = ({
         `Periode: ${monthName} ${selectedYear} | Tahun Pelajaran: ${settings.academicYear} | Semester: ${settings.semester} | ${effectiveSummary}`,
       ],
       [],
-      ['No', 'NIS', 'NISN', 'Nama', 'H', 'S', 'I', 'A', '%'],
+      ['No', 'NIS', 'NISN', 'Nama', 'L/P', 'H', 'S', 'I', 'A', '%'],
     ];
 
     recapRows.forEach((r) => {
-      summaryAoa.push([r.no, r.nis, r.nisn, r.name, r.h, r.s, r.i, r.a, `${r.pct.toFixed(1)}%`]);
+      summaryAoa.push([
+        r.no,
+        r.nis,
+        r.nisn,
+        r.name,
+        r.gender || '-',
+        r.h,
+        r.s,
+        r.i,
+        r.a,
+        `${r.pct.toFixed(1)}%`,
+      ]);
     });
 
-    summaryAoa.push(['', '', '', 'TOTAL AKUMULASI', totals.h, totals.s, totals.i, totals.a, `${totals.pct}%`]);
+    summaryAoa.push([
+      '',
+      '',
+      '',
+      'TOTAL AKUMULASI',
+      '',
+      totals.h,
+      totals.s,
+      totals.i,
+      totals.a,
+      `${totals.pct}%`,
+    ]);
 
     if (monthStats.holidayListForMonth.length > 0) {
       summaryAoa.push([]);
@@ -185,14 +223,15 @@ export const RecapView: React.FC<RecapViewProps> = ({
 
     summaryAoa.push([]);
     summaryAoa.push([]);
-    summaryAoa.push(['', 'Mengetahui,', '', '', '', '', `${city}, ${lastDayLabel}`]);
-    summaryAoa.push(['', 'Kepala Sekolah', '', '', '', '', `Wali ${activeClass}`]);
+    summaryAoa.push(['', 'Mengetahui,', '', '', '', '', '', `${city}, ${lastDayLabel}`]);
+    summaryAoa.push(['', 'Kepala Sekolah', '', '', '', '', '', `Wali ${activeClass}`]);
     summaryAoa.push([]);
     summaryAoa.push([]);
     summaryAoa.push([]);
     summaryAoa.push([
       '',
       settings.principalName || '....................................',
+      '',
       '',
       '',
       '',
@@ -206,20 +245,22 @@ export const RecapView: React.FC<RecapViewProps> = ({
       '',
       '',
       '',
+      '',
       teacher?.nip ? `NIP. ${teacher.nip}` : 'NIP. -',
     ]);
 
     const wsSummary = XLSX.utils.aoa_to_sheet(summaryAoa);
     wsSummary['!merges'] = [
-      { s: { r: 0, c: 0 }, e: { r: 0, c: 8 } },
-      { s: { r: 1, c: 0 }, e: { r: 1, c: 8 } },
-      { s: { r: 2, c: 0 }, e: { r: 2, c: 8 } },
+      { s: { r: 0, c: 0 }, e: { r: 0, c: 9 } },
+      { s: { r: 1, c: 0 }, e: { r: 1, c: 9 } },
+      { s: { r: 2, c: 0 }, e: { r: 2, c: 9 } },
     ];
     wsSummary['!cols'] = [
       { wch: 5 },
       { wch: 16 },
       { wch: 24 },
       { wch: 32 },
+      { wch: 6 },
       { wch: 7 },
       { wch: 7 },
       { wch: 7 },
@@ -230,7 +271,7 @@ export const RecapView: React.FC<RecapViewProps> = ({
 
     // Sheet 2: Matriks Harian (Tgl 1-31)
     const dayCols = Array.from({ length: daysInMonth }, (_, idx) => idx + 1);
-    const matrixHeader = ['No', 'NIS', 'NISN', 'Nama', ...dayCols, 'H', 'S', 'I', 'A', '%'];
+    const matrixHeader = ['No', 'NIS', 'NISN', 'Nama', 'L/P', ...dayCols, 'H', 'S', 'I', 'A', '%'];
     const lastColIdx = matrixHeader.length - 1;
 
     const matrixAoa: Array<Array<string | number>> = [
@@ -249,6 +290,7 @@ export const RecapView: React.FC<RecapViewProps> = ({
         r.nis,
         r.nisn,
         r.name,
+        r.gender || '-',
         ...r.days.map((d) => (d.status ? d.status : d.isHoliday ? 'L' : '-')),
         r.h,
         r.s,
@@ -302,6 +344,7 @@ export const RecapView: React.FC<RecapViewProps> = ({
       { wch: 13 },
       { wch: 15 },
       { wch: 28 },
+      { wch: 5 },
       ...Array.from({ length: daysInMonth }, () => ({ wch: 3.5 })),
       { wch: 5 },
       { wch: 5 },
@@ -420,7 +463,12 @@ export const RecapView: React.FC<RecapViewProps> = ({
           </button>
           <button
             type="button"
-            onClick={() => window.print()}
+            onClick={() =>
+              printDocument({
+                title: `Rekap_Absensi_${activeClass}_${monthName}_${selectedYear}`,
+                orientation: 'landscape',
+              })
+            }
             className="inline-flex h-10 shrink-0 items-center gap-2 whitespace-nowrap rounded-lg bg-navy-900 px-4 text-sm font-semibold text-white transition-colors hover:bg-navy-800"
           >
             <Printer className="h-4 w-4" />
@@ -495,6 +543,7 @@ export const RecapView: React.FC<RecapViewProps> = ({
                     <th className="px-2.5 py-2.5">NIS</th>
                     <th className="px-2.5 py-2.5">NISN</th>
                     <th className="min-w-[160px] px-3 py-2.5">Nama Siswa</th>
+                    <th className="w-10 px-2 py-2.5 text-center">L/P</th>
                     {Array.from({ length: daysInMonth }, (_, idx) => {
                       const info = monthStats.dayInfos[idx];
                       const isNat = Boolean(info?.isNational || info?.isCustom);
@@ -536,7 +585,10 @@ export const RecapView: React.FC<RecapViewProps> = ({
                       <td className="whitespace-nowrap px-2.5 py-2 font-mono tabular-nums text-slate-700">
                         {r.nisn}
                       </td>
-                      <td className="whitespace-nowrap px-3 py-2 font-medium text-slate-900">{r.name}</td>
+                      <td className="whitespace-nowrap px-3 py-2 font-medium text-slate-900 print:min-w-[90px] print:whitespace-normal">{r.name}</td>
+                      <td className="px-2 py-2 text-center font-mono text-[11px] font-semibold text-slate-600">
+                        {r.gender || '-'}
+                      </td>
                       {r.days.map((cell, idx) => {
                         let cellTone = 'text-slate-300';
                         let displayChar: string = '·';
@@ -582,7 +634,7 @@ export const RecapView: React.FC<RecapViewProps> = ({
                 </tbody>
                 <tfoot className="bg-slate-50 font-semibold text-slate-800">
                   <tr>
-                    <td colSpan={4 + daysInMonth} className="px-3 py-2.5 text-right text-xs">
+                    <td colSpan={5 + daysInMonth} className="px-3 py-2.5 text-right text-xs">
                       Total Akumulasi Kelas
                     </td>
                     <td className="border-l border-slate-200 px-2 py-2.5 text-center font-mono tabular-nums text-emerald-700">
@@ -596,13 +648,14 @@ export const RecapView: React.FC<RecapViewProps> = ({
                 </tfoot>
               </table>
             ) : (
-              <table className="print-table w-full min-w-[680px] border-collapse text-left text-sm">
+              <table className="print-table w-full min-w-[720px] border-collapse text-left text-sm">
                 <thead className="border-b border-slate-200 bg-slate-50 text-xs font-semibold text-slate-700">
                   <tr>
                     <th className="w-12 px-4 py-3 text-center">No</th>
                     <th className="w-28 px-4 py-3">NIS</th>
                     <th className="w-32 px-4 py-3">NISN</th>
                     <th className="px-4 py-3">Nama Siswa</th>
+                    <th className="w-14 px-2.5 py-3 text-center">L/P</th>
                     <th className="w-20 px-3 py-3 text-center text-emerald-700">Hadir (H)</th>
                     <th className="w-20 px-3 py-3 text-center text-amber-700">Sakit (S)</th>
                     <th className="w-20 px-3 py-3 text-center text-sky-700">Izin (I)</th>
@@ -619,6 +672,9 @@ export const RecapView: React.FC<RecapViewProps> = ({
                       <td className="px-4 py-2.5 font-mono text-xs tabular-nums text-slate-700">{r.nis}</td>
                       <td className="px-4 py-2.5 font-mono text-xs tabular-nums text-slate-700">{r.nisn}</td>
                       <td className="px-4 py-2.5 font-medium text-slate-900">{r.name}</td>
+                      <td className="px-2.5 py-2.5 text-center font-mono text-xs font-semibold text-slate-600">
+                        {r.gender || '-'}
+                      </td>
                       <td className="px-3 py-2.5 text-center font-mono font-semibold tabular-nums text-emerald-700">
                         {r.h}
                       </td>
@@ -639,7 +695,7 @@ export const RecapView: React.FC<RecapViewProps> = ({
                 </tbody>
                 <tfoot className="bg-slate-50 font-semibold text-slate-800">
                   <tr>
-                    <td colSpan={4} className="px-4 py-3 text-right text-xs">
+                    <td colSpan={5} className="px-4 py-3 text-right text-xs">
                       Total Akumulasi Kelas
                     </td>
                     <td className="px-3 py-3 text-center font-mono tabular-nums text-emerald-700">{totals.h}</td>

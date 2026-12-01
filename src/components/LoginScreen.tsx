@@ -31,7 +31,7 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onGoogleLogin, errorMe
             alt="Logo Resmi Sekolah"
             className="h-10 w-10 shrink-0 rounded-lg bg-white p-0.5 object-contain shadow-sm ring-1 ring-slate-200"
           />
-          <span className="text-sm font-bold tracking-tight">ABSENSI SISWA</span>
+          <span className="text-sm font-bold tracking-tight">SI-NYIUR (Sistem Informasi Nyiur Melambai)</span>
         </div>
         <div className="flex items-center gap-2">
           <LiveClock variant="header" />
@@ -56,7 +56,7 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onGoogleLogin, errorMe
                   Portal Resmi Sekolah
                 </p>
                 <h1 className="mt-0.5 text-xl font-bold tracking-tight text-navy-900 [text-wrap:balance]">
-                  Masuk ke Portal Absensi Sekolah
+                  Masuk ke Portal SI-NYIUR
                 </h1>
               </div>
             </div>

@@ -150,7 +150,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
         <div className="rounded-xl border border-slate-200 bg-white p-4">
           <div className="flex items-center justify-between">
-            <p className="text-xs font-medium text-slate-500">{appConfig.rombelLabel}</p>
+            <p className="text-xs font-medium text-slate-500">Rombongan Belajar</p>
             <GraduationCap className="h-4 w-4 text-navy-700" />
           </div>
           <p className="mt-1.5 font-mono text-2xl font-bold tabular-nums text-navy-900">

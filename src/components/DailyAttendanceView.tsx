@@ -4,6 +4,7 @@ import {
   CheckCheck,
   ChevronLeft,
   ChevronRight,
+  FileSpreadsheet,
   Lock,
   Printer,
   Save,
@@ -28,10 +29,12 @@ import {
   type ClassName,
   type HolidayItem,
   type HomeroomTeacher,
+  type Model8355Entry,
   type SchoolSettings,
   type Student,
 } from '../types';
 import { formatIndonesianDateWithDay, getDayHolidayInfo } from '../utils/holidays';
+import { usePrint } from './PrintProvider';
 import { SignatureBlock } from './SignatureBlock';
 import { useToast } from './Toast';
 
@@ -40,12 +43,14 @@ interface DailyAttendanceViewProps {
   selectedDate: string;
   onDateChange: (date: string) => void;
   students: Student[];
+  model8355ByStudent?: Record<string, Model8355Entry>;
   attendanceRecords: AttendanceRecord[];
   customHolidays: HolidayItem[];
   settings: SchoolSettings;
   teacher?: HomeroomTeacher;
   uid: string;
   onGoToStudents: () => void;
+  onGoToModel8355?: () => void;
 }
 
 export const DailyAttendanceView: React.FC<DailyAttendanceViewProps> = ({
@@ -53,14 +58,17 @@ export const DailyAttendanceView: React.FC<DailyAttendanceViewProps> = ({
   selectedDate,
   onDateChange,
   students,
+  model8355ByStudent = {},
   attendanceRecords,
   customHolidays,
   settings,
   teacher,
   uid,
   onGoToStudents,
+  onGoToModel8355,
 }) => {
   const { showToast } = useToast();
+  const { printDocument } = usePrint();
   const [searchQuery, setSearchQuery] = useState('');
   const [noteDrafts, setNoteDrafts] = useState<Record<string, string>>({});
   const [savingBatch, setSavingBatch] = useState(false);
@@ -111,8 +119,14 @@ export const DailyAttendanceView: React.FC<DailyAttendanceViewProps> = ({
       s = 0,
       i = 0,
       a = 0,
-      recorded = 0;
+      recorded = 0,
+      male = 0,
+      female = 0;
     students.forEach((stu) => {
+      const g = model8355ByStudent[stu.id]?.gender;
+      if (g === 'L') male++;
+      else if (g === 'P') female++;
+
       const st = recordByStudent[stu.id]?.status;
       if (st === 'H') {
         h++;
@@ -128,8 +142,8 @@ export const DailyAttendanceView: React.FC<DailyAttendanceViewProps> = ({
         recorded++;
       }
     });
-    return { total: students.length, h, s, i, a, recorded };
-  }, [students, recordByStudent]);
+    return { total: students.length, h, s, i, a, recorded, male, female };
+  }, [students, recordByStudent, model8355ByStudent]);
 
   const pct = (n: number) => (counts.total > 0 ? `${((n / counts.total) * 100).toFixed(1)}%` : '0%');
 
@@ -390,7 +404,12 @@ export const DailyAttendanceView: React.FC<DailyAttendanceViewProps> = ({
           </button>
           <button
             type="button"
-            onClick={() => window.print()}
+            onClick={() =>
+              printDocument({
+                title: `Absensi_Harian_${activeClass}_${selectedDate}`,
+                orientation: 'landscape',
+              })
+            }
             className="inline-flex h-10 shrink-0 items-center gap-2 whitespace-nowrap rounded-lg border border-slate-200 bg-white px-3.5 text-sm font-medium text-slate-700 transition-colors hover:bg-slate-50"
           >
             <Printer className="h-4 w-4" />
@@ -402,7 +421,7 @@ export const DailyAttendanceView: React.FC<DailyAttendanceViewProps> = ({
       {/* Holiday Notice Banner */}
       {holidayInfo.isHoliday && (
         <div
-          className={`flex flex-col gap-3 rounded-xl border p-4 sm:flex-row sm:items-center sm:justify-between ${
+          className={`no-print flex flex-col gap-3 rounded-xl border p-4 sm:flex-row sm:items-center sm:justify-between ${
             isInputLocked
               ? 'border-rose-200 bg-rose-50/75 text-rose-950'
               : 'border-amber-200 bg-amber-50/80 text-amber-950'
@@ -449,7 +468,7 @@ export const DailyAttendanceView: React.FC<DailyAttendanceViewProps> = ({
       )}
 
       {/* Real-Time Summary Cards */}
-      <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5">
+      <div className="print-summary-strip grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5">
         <div className="rounded-xl border border-slate-200 bg-white p-4">
           <p className="text-xs font-medium text-slate-500">Total Siswa</p>
           <p className="mt-1.5 font-mono text-2xl font-bold tabular-nums text-navy-900">{counts.total}</p>
@@ -493,26 +512,28 @@ export const DailyAttendanceView: React.FC<DailyAttendanceViewProps> = ({
             {holidayInfo.isHoliday && counts.recorded === 0
               ? `Hari Libur (${holidayInfo.reasons[0]})`
               : `Tercatat ${counts.recorded} dari ${counts.total} siswa`}
+            {(counts.male > 0 || counts.female > 0) && ` · L: ${counts.male} · P: ${counts.female}`}
           </p>
         </div>
 
         {students.length > 0 ? (
           <div className="print-table-wrap overflow-x-auto">
-            <table className="print-table w-full min-w-[780px] border-collapse text-left text-sm">
+            <table className="print-table w-full min-w-[820px] border-collapse text-left text-sm">
               <thead className="border-b border-slate-200 bg-slate-50/80 text-xs font-semibold text-slate-600">
                 <tr>
                   <th className="w-12 px-4 py-3 text-center">No</th>
                   <th className="w-28 px-4 py-3">NIS</th>
                   <th className="w-32 px-4 py-3">NISN</th>
                   <th className="px-4 py-3">Nama Siswa</th>
-                  <th className="w-[330px] px-4 py-3">Status Kehadiran</th>
+                  <th className="w-14 px-2.5 py-3 text-center">L/P</th>
+                  <th className="w-[330px] print:w-20 px-4 py-3">Status Kehadiran</th>
                   <th className="w-56 px-4 py-3">Keterangan</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
                 {filteredStudents.length === 0 ? (
                   <tr>
-                    <td colSpan={6} className="px-4 py-8 text-center text-sm text-slate-500">
+                    <td colSpan={7} className="px-4 py-8 text-center text-sm text-slate-500">
                       Tidak ada siswa yang cocok dengan pencarian &ldquo;<strong>{searchQuery}</strong>&rdquo;.
                     </td>
                   </tr>
@@ -520,6 +541,7 @@ export const DailyAttendanceView: React.FC<DailyAttendanceViewProps> = ({
                   filteredStudents.map((stu, idx) => {
                     const rec = recordByStudent[stu.id];
                     const currentStatus = rec?.status;
+                    const gender = model8355ByStudent[stu.id]?.gender || '';
                     return (
                       <tr key={stu.id} className={isInputLocked ? 'bg-slate-50/40' : 'hover:bg-slate-50/70'}>
                         <td className="px-4 py-2.5 text-center font-mono text-xs tabular-nums text-slate-500">
@@ -532,6 +554,9 @@ export const DailyAttendanceView: React.FC<DailyAttendanceViewProps> = ({
                           {stu.nisn}
                         </td>
                         <td className="px-4 py-2.5 font-medium text-slate-900">{stu.name}</td>
+                        <td className="px-2.5 py-2.5 text-center font-mono text-xs font-semibold text-slate-600">
+                          {gender || '-'}
+                        </td>
                         <td className="px-4 py-2.5">
                           <div className="no-print flex items-center gap-1.5">
                             {(['H', 'S', 'I', 'A'] as AttendanceStatus[]).map((code) => {
@@ -596,9 +621,19 @@ export const DailyAttendanceView: React.FC<DailyAttendanceViewProps> = ({
               Belum ada data siswa di {activeClass}
             </h3>
             <p className="mx-auto mt-1 max-w-md text-sm text-slate-500">
-              Tambahkan siswa secara manual atau impor daftar siswa dari file Excel pada tab Data Siswa untuk mulai mencatat absensi harian.
+              Impor daftar siswa dari file Excel melalui Model 8355 atau kelola melalui Data Siswa untuk mulai mencatat absensi harian.
             </p>
             <div className="mt-5 flex flex-wrap items-center justify-center gap-3">
+              {onGoToModel8355 && (
+                <button
+                  type="button"
+                  onClick={onGoToModel8355}
+                  className="inline-flex h-10 shrink-0 items-center gap-2 whitespace-nowrap rounded-lg bg-emerald-600 px-4 text-sm font-semibold text-white hover:bg-emerald-700"
+                >
+                  <FileSpreadsheet className="h-4 w-4" />
+                  <span>Import dari Model 8355</span>
+                </button>
+              )}
               <button
                 type="button"
                 onClick={onGoToStudents}

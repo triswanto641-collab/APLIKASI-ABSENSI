@@ -1,10 +1,12 @@
 import React from 'react';
-import { firebaseConfig } from '../firebase';
+import { signOut } from 'firebase/auth';
+import { auth, firebaseConfig } from '../firebase';
 
 interface ErrorBoundaryState {
   hasError: boolean;
   message: string;
   isQuotaError: boolean;
+  resetting: boolean;
 }
 
 export class ErrorBoundary extends React.Component<
@@ -17,6 +19,7 @@ export class ErrorBoundary extends React.Component<
       hasError: false,
       message: '',
       isQuotaError: false,
+      resetting: false,
     };
   }
 
@@ -36,12 +39,30 @@ export class ErrorBoundary extends React.Component<
       hasError: true,
       message: readable,
       isQuotaError,
+      resetting: false,
     };
   }
 
   componentDidCatch(error: Error, info: React.ErrorInfo): void {
     console.error('Application ErrorBoundary:', error, info);
   }
+
+  handleResetAndRecover = async () => {
+    this.setState({ resetting: true });
+    try {
+      await signOut(auth).catch(() => {});
+      if ('serviceWorker' in navigator) {
+        const regs = await navigator.serviceWorker.getRegistrations().catch(() => []);
+        await Promise.all(regs.map((r) => r.unregister().catch(() => false)));
+      }
+      if ('caches' in window) {
+        const keys = await window.caches.keys().catch(() => []);
+        await Promise.all(keys.map((k) => window.caches.delete(k).catch(() => false)));
+      }
+    } finally {
+      window.location.reload();
+    }
+  };
 
   render(): React.ReactNode {
     if (!this.state.hasError) {
@@ -69,13 +90,21 @@ export class ErrorBoundary extends React.Component<
               .
             </p>
           )}
-          <div className="mt-5 flex items-center gap-3">
+          <div className="mt-5 flex flex-wrap items-center gap-3">
             <button
               type="button"
               onClick={() => window.location.reload()}
               className="h-10 rounded-lg bg-navy-900 px-4 text-sm font-semibold text-white hover:bg-navy-800"
             >
               Muat Ulang Aplikasi
+            </button>
+            <button
+              type="button"
+              disabled={this.state.resetting}
+              onClick={this.handleResetAndRecover}
+              className="h-10 rounded-lg border border-slate-200 bg-white px-4 text-sm font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-60"
+            >
+              {this.state.resetting ? 'Membersihkan...' : 'Reset Cache & Keluar Sesi'}
             </button>
           </div>
         </div>

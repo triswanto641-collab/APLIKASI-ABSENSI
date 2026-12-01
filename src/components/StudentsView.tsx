@@ -4,6 +4,7 @@ import {
   FolderOpen,
   Info,
   Pencil,
+  Printer,
   Search,
   Sparkles,
   Trash2,
@@ -16,21 +17,47 @@ import {
   clearClassStudentsAndAttendance,
   createStudentInFirestore,
   deleteStudentAndAttendance,
+  importModel8355Batch,
   importStudentsBatch,
   updateStudentInFirestore,
 } from '../services/firestoreService';
-import type { ClassName, Student } from '../types';
+import {
+  calculateAgeDetail,
+  DEFAULT_SCHOOL_SETTINGS,
+  formatIndonesianDate,
+  getLocalDateISO,
+  SCHOOL_LOGO_URL,
+  type ClassName,
+  type HomeroomTeacher,
+  type Model8355Entry,
+  type SchoolSettings,
+  type Student,
+} from '../types';
+import { parseStudentExcelBuffer } from '../utils/excelStudentParser';
 import { ConfirmModal, type ConfirmModalButton } from './ConfirmModal';
+import { usePrint } from './PrintProvider';
+import { SignatureBlock } from './SignatureBlock';
 import { useToast } from './Toast';
 
 interface StudentsViewProps {
   activeClass: ClassName;
   students: Student[];
+  model8355ByStudent?: Record<string, Model8355Entry>;
+  settings?: SchoolSettings;
+  teacher?: HomeroomTeacher;
   uid: string;
 }
 
-export const StudentsView: React.FC<StudentsViewProps> = ({ activeClass, students, uid }) => {
+export const StudentsView: React.FC<StudentsViewProps> = ({
+  activeClass,
+  students,
+  model8355ByStudent = {},
+  settings = DEFAULT_SCHOOL_SETTINGS,
+  teacher,
+  uid,
+}) => {
   const { showToast } = useToast();
+  const { printDocument } = usePrint();
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const [searchQuery, setSearchQuery] = useState('');
   const [busy, setBusy] = useState(false);
@@ -225,74 +252,53 @@ export const StudentsView: React.FC<StudentsViewProps> = ({ activeClass, student
     if (!file) return;
 
     const reader = new FileReader();
+    reader.onerror = () => {
+      showToast('Gagal membaca file Excel dari perangkat.', 'error');
+    };
     reader.onload = async (ev) => {
       try {
-        const data = new Uint8Array(ev.target?.result as ArrayBuffer);
-        const workbook = XLSX.read(data, { type: 'array' });
-        const firstSheet = workbook.SheetNames[0];
-        if (!firstSheet) {
-          showToast('File Excel tidak memiliki lembar kerja (sheet).', 'error');
+        const buffer = ev.target?.result;
+        if (!(buffer instanceof ArrayBuffer)) {
+          showToast('File Excel tidak dapat dibaca.', 'error');
           return;
         }
-        const sheet = workbook.Sheets[firstSheet];
-        const rows = XLSX.utils.sheet_to_json<unknown[]>(sheet, { header: 1, defval: '' });
+        const { rows: parsedRows } = parseStudentExcelBuffer(buffer, file.name);
+        const existingModel8355Ids = new Set(Object.keys(model8355ByStudent));
 
-        const headerIdx = rows.findIndex((row) =>
-          row.some((cell) => String(cell ?? '').trim() !== '')
-        );
-        if (headerIdx === -1) {
-          showToast('File Excel kosong.', 'error');
-          return;
-        }
-
-        const headers = rows[headerIdx].map((h) => String(h ?? '').trim().toLowerCase());
-        const validHeader =
-          headers[0] === 'no' &&
-          headers[1] === 'nis' &&
-          headers[2] === 'nisn' &&
-          headers[3] === 'nama';
-
-        if (!validHeader) {
-          showToast(
-            'Header Excel tidak sesuai! Urutan kolom wajib persis: No, NIS, NISN, Nama.',
-            'error'
-          );
-          return;
-        }
-
-        const parsedRows: Array<{ nis: string; nisn: string; name: string }> = [];
-        for (let r = headerIdx + 1; r < rows.length; r++) {
-          const row = rows[r];
-          const rowNis = String(row[1] ?? '').trim();
-          const rowNisn = String(row[2] ?? '').trim();
-          const rowName = String(row[3] ?? '').trim();
-          if (!rowName) continue;
-          parsedRows.push({
-            nis: rowNis || '-',
-            nisn: rowNisn || '-',
-            name: rowName,
-          });
-        }
-
-        if (parsedRows.length === 0) {
-          showToast('Tidak ada baris data siswa yang valid di dalam file Excel.', 'error');
-          return;
-        }
-
-        if (students.length === 0) {
+        const executeImport = async (mode: 'append' | 'replace') => {
           setBusy(true);
           try {
-            await importStudentsBatch({
+            const res = await importModel8355Batch({
               className: activeClass,
               rows: parsedRows,
-              mode: 'append',
+              mode,
               existingClassStudents: students,
+              existingModel8355Ids,
               uid,
             });
-            showToast(`${parsedRows.length} siswa berhasil diimpor ke ${activeClass}.`, 'success');
+            if (mode === 'replace') {
+              showToast(
+                `Daftar siswa ${activeClass} diperbarui (${res.createdCount} siswa diimpor dan tersinkron ke Model 8355).`,
+                'success'
+              );
+            } else {
+              showToast(
+                `Impor selesai di ${activeClass}: ${res.createdCount} siswa baru, ${res.updatedCount} siswa diperbarui.`,
+                'success'
+              );
+            }
+          } catch (err) {
+            showToast(
+              err instanceof Error ? err.message : 'Gagal mengimpor data siswa ke Cloud.',
+              'error'
+            );
           } finally {
             setBusy(false);
           }
+        };
+
+        if (students.length === 0) {
+          await executeImport('append');
         } else {
           setConfirmState({
             open: true,
@@ -307,52 +313,26 @@ export const StudentsView: React.FC<StudentsViewProps> = ({ activeClass, student
             buttons: [
               { label: 'Batal', variant: 'secondary' },
               {
-                label: 'Tambahkan ke Daftar',
+                label: 'Tambahkan / Perbarui Daftar',
                 variant: 'soft',
-                onClick: async () => {
-                  setBusy(true);
-                  try {
-                    await importStudentsBatch({
-                      className: activeClass,
-                      rows: parsedRows,
-                      mode: 'append',
-                      existingClassStudents: students,
-                      uid,
-                    });
-                    showToast(`${parsedRows.length} siswa ditambahkan ke ${activeClass}.`, 'success');
-                  } finally {
-                    setBusy(false);
-                  }
-                },
+                onClick: () => executeImport('append'),
               },
               {
                 label: 'Ganti Daftar Lama',
                 variant: 'primary',
-                onClick: async () => {
-                  setBusy(true);
-                  try {
-                    await importStudentsBatch({
-                      className: activeClass,
-                      rows: parsedRows,
-                      mode: 'replace',
-                      existingClassStudents: students,
-                      uid,
-                    });
-                    showToast(
-                      `Daftar siswa ${activeClass} diperbarui (${parsedRows.length} siswa).`,
-                      'success'
-                    );
-                  } finally {
-                    setBusy(false);
-                  }
-                },
+                onClick: () => executeImport('replace'),
               },
             ],
           });
         }
       } catch (err) {
         console.error(err);
-        showToast('Gagal membaca file Excel. Pastikan format file valid (.xlsx, .xls, .csv).', 'error');
+        showToast(
+          err instanceof Error
+            ? err.message
+            : 'Gagal membaca file Excel. Pastikan format file valid (.xlsx, .xls, .csv).',
+          'error'
+        );
       }
     };
     reader.readAsArrayBuffer(file);
@@ -360,8 +340,32 @@ export const StudentsView: React.FC<StudentsViewProps> = ({ activeClass, student
 
   return (
     <section className="space-y-6">
+      {/* Print-Only Official School Header */}
+      <div className="print-only mb-4 border-b-2 border-slate-900 pb-3">
+        <div className="flex items-center justify-center gap-4 text-center">
+          <img
+            src={SCHOOL_LOGO_URL}
+            alt="Logo Resmi Sekolah"
+            className="h-14 w-14 shrink-0 object-contain"
+          />
+          <div>
+            <h2 className="text-base font-bold uppercase tracking-wide text-slate-900">
+              {settings.schoolName || 'SEKOLAH DASAR'}
+            </h2>
+            <p className="text-xs text-slate-700">{settings.schoolAddress}</p>
+            <p className="mt-1.5 text-sm font-bold uppercase text-slate-900">
+              DAFTAR DATA SISWA — {activeClass}
+            </p>
+            <p className="text-xs text-slate-700">
+              Tahun Pelajaran {settings.academicYear} · Semester {settings.semester}
+              {teacher?.name ? ` · Wali Kelas: ${teacher.name}` : ''}
+            </p>
+          </div>
+        </div>
+      </div>
+
       {/* Toolbar */}
-      <div className="flex flex-col gap-4 rounded-xl border border-slate-200 bg-white p-4 sm:p-5 lg:flex-row lg:items-center lg:justify-between">
+      <div className="no-print flex flex-col gap-4 rounded-xl border border-slate-200 bg-white p-4 sm:p-5 lg:flex-row lg:items-center lg:justify-between">
         <div className="flex flex-wrap items-center gap-3">
           <div className="relative flex-1 sm:flex-initial">
             <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
@@ -407,6 +411,19 @@ export const StudentsView: React.FC<StudentsViewProps> = ({ activeClass, student
           </button>
           <button
             type="button"
+            onClick={() =>
+              printDocument({
+                title: `Data_Siswa_${activeClass}`,
+                orientation: 'landscape',
+              })
+            }
+            className="inline-flex h-10 shrink-0 items-center gap-2 whitespace-nowrap rounded-lg border border-slate-200 bg-white px-3.5 text-sm font-medium text-slate-700 transition-colors hover:bg-slate-50"
+          >
+            <Printer className="h-4 w-4" />
+            <span>Cetak</span>
+          </button>
+          <button
+            type="button"
             disabled={busy}
             onClick={handleClearClass}
             className="inline-flex h-10 shrink-0 items-center gap-2 whitespace-nowrap rounded-lg border border-rose-200 bg-rose-50 px-3.5 text-sm font-medium text-rose-700 transition-colors hover:bg-rose-100 disabled:opacity-60"
@@ -426,73 +443,97 @@ export const StudentsView: React.FC<StudentsViewProps> = ({ activeClass, student
       />
 
       {/* Excel Format Notice */}
-      <div className="rounded-xl border border-slate-200 bg-navy-50/60 px-5 py-3.5 text-xs text-slate-700">
+      <div className="no-print rounded-xl border border-slate-200 bg-navy-50/60 px-5 py-3.5 text-xs text-slate-700">
         <div className="flex flex-wrap items-center gap-2">
           <Info className="h-4 w-4 shrink-0 text-navy-700" />
           <span>
-            Format header file Excel (<code className="font-mono font-semibold text-navy-900">.xlsx</code>,{' '}
+            Impor Excel (<code className="font-mono font-semibold text-navy-900">.xlsx</code>,{' '}
             <code className="font-mono font-semibold text-navy-900">.xls</code>,{' '}
-            <code className="font-mono font-semibold text-navy-900">.csv</code>) wajib berurutan persis:{' '}
-            <strong className="font-mono text-navy-900">No</strong>,{' '}
-            <strong className="font-mono text-navy-900">NIS</strong>,{' '}
-            <strong className="font-mono text-navy-900">NISN</strong>,{' '}
-            <strong className="font-mono text-navy-900">Nama</strong>.
+            <code className="font-mono font-semibold text-navy-900">.csv</code>) mendukung template{' '}
+            <strong className="font-mono text-navy-900">No, NIS, NISN, Nama</strong> maupun file{' '}
+            <strong className="font-mono text-navy-900">Model 8355</strong> dan tersinkron otomatis ke Absensi &amp; Buku Kasus Siswa.
           </span>
         </div>
       </div>
 
       {/* Students Table */}
-      <div className="overflow-hidden rounded-xl border border-slate-200 bg-white">
+      <div className="print-card overflow-hidden rounded-xl border border-slate-200 bg-white">
         {students.length > 0 ? (
-          <div className="overflow-x-auto">
-            <table className="w-full min-w-[680px] border-collapse text-left text-sm">
+          <div className="print-table-wrap overflow-x-auto">
+            <table className="print-table w-full min-w-[780px] border-collapse text-left text-sm">
               <thead className="border-b border-slate-200 bg-slate-50/80 text-xs font-semibold text-slate-600">
                 <tr>
                   <th className="w-14 px-4 py-3 text-center">No</th>
-                  <th className="w-32 px-4 py-3">NIS</th>
-                  <th className="w-36 px-4 py-3">NISN</th>
+                  <th className="w-28 px-4 py-3">NIS</th>
+                  <th className="w-32 px-4 py-3">NISN</th>
                   <th className="px-4 py-3">Nama Lengkap Siswa</th>
-                  <th className="w-40 px-4 py-3 text-right">Aksi</th>
+                  <th className="w-16 px-3 py-3 text-center">L/P</th>
+                  <th className="w-48 px-4 py-3">TTL / Umur (Model 8355)</th>
+                  <th className="no-print w-40 px-4 py-3 text-right">Aksi</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
                 {filteredStudents.length === 0 ? (
                   <tr>
-                    <td colSpan={5} className="px-4 py-8 text-center text-sm text-slate-500">
+                    <td colSpan={7} className="px-4 py-8 text-center text-sm text-slate-500">
                       Tidak ditemukan siswa dengan kata kunci &ldquo;<strong>{searchQuery}</strong>&rdquo;.
                     </td>
                   </tr>
                 ) : (
-                  filteredStudents.map((stu, idx) => (
-                    <tr key={stu.id} className="hover:bg-slate-50/70">
-                      <td className="px-4 py-3 text-center font-mono text-xs tabular-nums text-slate-500">
-                        {idx + 1}
-                      </td>
-                      <td className="px-4 py-3 font-mono text-xs tabular-nums text-slate-700">{stu.nis}</td>
-                      <td className="px-4 py-3 font-mono text-xs tabular-nums text-slate-700">{stu.nisn}</td>
-                      <td className="px-4 py-3 font-medium text-slate-900">{stu.name}</td>
-                      <td className="px-4 py-3 text-right">
-                        <div className="inline-flex items-center justify-end gap-1.5">
-                          <button
-                            type="button"
-                            onClick={() => openEditModal(stu)}
-                            className="inline-flex h-8 items-center gap-1 rounded-md border border-slate-200 bg-white px-2.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
-                          >
-                            <Pencil className="h-3.5 w-3.5" />
-                            <span>Edit</span>
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => handleDeleteStudent(stu)}
-                            className="inline-flex h-8 items-center gap-1 rounded-md border border-rose-200 bg-rose-50 px-2.5 text-xs font-medium text-rose-700 hover:bg-rose-100"
-                          >
-                            <Trash2 className="h-3.5 w-3.5" />
-                            <span>Hapus</span>
-                          </button>
-                        </div>
-                      </td>
-                    </tr>
-                  ))
+                  filteredStudents.map((stu, idx) => {
+                    const ext = model8355ByStudent[stu.id];
+                    const age = ext?.birthDate
+                      ? calculateAgeDetail(ext.birthDate, getLocalDateISO())
+                      : null;
+                    const ttlText = [ext?.birthPlace, ext?.birthDate].filter(Boolean).join(', ');
+                    return (
+                      <tr key={stu.id} className="hover:bg-slate-50/70">
+                        <td className="px-4 py-3 text-center font-mono text-xs tabular-nums text-slate-500">
+                          {idx + 1}
+                        </td>
+                        <td className="px-4 py-3 font-mono text-xs tabular-nums text-slate-700">{stu.nis}</td>
+                        <td className="px-4 py-3 font-mono text-xs tabular-nums text-slate-700">{stu.nisn}</td>
+                        <td className="px-4 py-3 font-medium text-slate-900">{stu.name}</td>
+                        <td className="px-3 py-3 text-center font-mono text-xs font-semibold text-slate-700">
+                          {ext?.gender || '-'}
+                        </td>
+                        <td className="px-4 py-3 text-xs text-slate-600">
+                          {ttlText || age ? (
+                            <div>
+                              <span className="font-mono tabular-nums">{ttlText || '-'}</span>
+                              {age && (
+                                <span className="block font-mono text-[11px] tabular-nums text-navy-800">
+                                  {age.shortLabel}
+                                </span>
+                              )}
+                            </div>
+                          ) : (
+                            <span className="text-slate-400">-</span>
+                          )}
+                        </td>
+                        <td className="no-print px-4 py-3 text-right">
+                          <div className="inline-flex items-center justify-end gap-1.5">
+                            <button
+                              type="button"
+                              onClick={() => openEditModal(stu)}
+                              className="inline-flex h-8 items-center gap-1 rounded-md border border-slate-200 bg-white px-2.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
+                            >
+                              <Pencil className="h-3.5 w-3.5" />
+                              <span>Edit</span>
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => handleDeleteStudent(stu)}
+                              className="inline-flex h-8 items-center gap-1 rounded-md border border-rose-200 bg-rose-50 px-2.5 text-xs font-medium text-rose-700 hover:bg-rose-100"
+                            >
+                              <Trash2 className="h-3.5 w-3.5" />
+                              <span>Hapus</span>
+                            </button>
+                          </div>
+                        </td>
+                      </tr>
+                    );
+                  })
                 )}
               </tbody>
             </table>
@@ -537,6 +578,16 @@ export const StudentsView: React.FC<StudentsViewProps> = ({ activeClass, student
             </div>
           </div>
         )}
+      </div>
+
+      <div className="print-only">
+        <SignatureBlock
+          settings={settings}
+          activeClass={activeClass}
+          teacher={teacher}
+          dateDisplayText={formatIndonesianDate(getLocalDateISO())}
+          compactBorder
+        />
       </div>
 
       {/* Add / Edit Student Modal */}

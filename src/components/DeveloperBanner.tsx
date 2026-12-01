@@ -38,8 +38,8 @@ export const DeveloperBanner: React.FC<DeveloperBannerProps> = ({ className = ''
 
           <p className="mt-2.5 text-sm leading-relaxed text-slate-700">
             Alhamdulillahirabbil&apos;alamin, segala puji bagi Tuhan Yang Maha Esa atas rahmat dan
-            karunia-Nya sehingga pengembangan Aplikasi Absensi Siswa Online oleh{' '}
-            <strong className="font-semibold text-navy-900">TRISWANTO, S.I.P.</strong> dapat
+            karunia-Nya sehingga pengembangan Aplikasi SI-NYIUR (Sistem Informasi Nyiur Melambai)
+            oleh <strong className="font-semibold text-navy-900">TRISWANTO, S.I.P.</strong> dapat
             terwujud. Inovasi ini menjadi langkah nyata dalam mendorong transformasi digital
             administrasi sekolah agar lebih tertib, akurat, cepat, dan terintegrasi. Semoga karya
             ini membawa manfaat luas bagi kemajuan tata kelola pendidikan serta memudahkan seluruh

@@ -3,9 +3,11 @@ import {
   CalendarOff,
   CloudUpload,
   Download,
+  ExternalLink,
   Eye,
   EyeOff,
   Layers,
+  Link2,
   Pencil,
   Plus,
   RefreshCw,
@@ -15,18 +17,21 @@ import {
   X,
 } from 'lucide-react';
 import {
-  broadcastGlobalReloadInFirestore,
   createCustomMenuInFirestore,
   createHolidayInFirestore,
   deleteCustomMenuInFirestore,
   deleteHolidayInFirestore,
   migrateLegacyLocalStorageToFirestore,
-  saveAppConfigInFirestore,
   saveSchoolSettingsOnly,
   updateCustomMenuInFirestore,
 } from '../services/firestoreService';
 import {
+  isValidNetlifyBuildHookUrl,
+  syncMenuChangeToNetlify,
+} from '../services/netlifySyncService';
+import {
   getLocalDateISO,
+  NETLIFY_PROJECT_URL,
   SCHOOL_LOGO_URL,
   type AppConfig,
   type AttendanceRecord,
@@ -75,6 +80,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   const [menuConfigForm, setMenuConfigForm] = useState<AppConfig>(appConfig);
   const [savingAppConfig, setSavingAppConfig] = useState(false);
   const [broadcastingReload, setBroadcastingReload] = useState(false);
+  const [syncingNetlify, setSyncingNetlify] = useState(false);
 
   const [editingMenuId, setEditingMenuId] = useState<string | null>(null);
   const [customMenuTitle, setCustomMenuTitle] = useState('');
@@ -232,15 +238,28 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   const handleSaveAppConfig = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!isAdmin) return;
+    if (
+      menuConfigForm.netlifyBuildHookUrl.trim() &&
+      !isValidNetlifyBuildHookUrl(menuConfigForm.netlifyBuildHookUrl)
+    ) {
+      showToast(
+        'Format Netlify Build Hook URL tidak valid. Gunakan format https://api.netlify.com/build_hooks/...',
+        'error'
+      );
+      return;
+    }
     setSavingAppConfig(true);
     try {
-      await saveAppConfigInFirestore({
+      const res = await syncMenuChangeToNetlify({
         config: menuConfigForm,
         hasExistingAppConfig,
+        eventSummary: 'Perubahan konfigurasi & label menu',
         uid,
       });
       showToast(
-        'Pembaruan menu & konfigurasi tersimpan dan langsung disinkronkan ke seluruh aplikasi tertaut.',
+        res.webhookTriggered
+          ? 'Perubahan menu tersimpan, tersinkron real-time, dan memicu build Netlify (bejewelled-lolly-26dbdc).'
+          : 'Pembaruan menu & konfigurasi tersimpan dan langsung disinkronkan ke aplikasi Netlify tertaut.',
         'success'
       );
     } finally {
@@ -252,17 +271,52 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     if (!isAdmin) return;
     setBroadcastingReload(true);
     try {
-      await broadcastGlobalReloadInFirestore({
+      const res = await syncMenuChangeToNetlify({
         config: menuConfigForm,
         hasExistingAppConfig,
+        eventSummary: 'Siaran pembaruan & muat ulang versi aplikasi',
         uid,
+        bumpReloadToken: true,
       });
       showToast(
-        'Sinyal muat ulang versi terbaru dikirim ke seluruh aplikasi Netlify, Firebase, dan PWA yang aktif.',
+        res.webhookTriggered
+          ? 'Sinyal muat ulang dikirim ke semua perangkat & build Netlify (bejewelled-lolly-26dbdc) dipicu.'
+          : 'Sinyal muat ulang versi terbaru dikirim ke seluruh aplikasi Netlify, Firebase, dan PWA yang aktif.',
         'success'
       );
     } finally {
       setBroadcastingReload(false);
+    }
+  };
+
+  const handleManualSyncNetlify = async () => {
+    if (!isAdmin) return;
+    if (
+      menuConfigForm.netlifyBuildHookUrl.trim() &&
+      !isValidNetlifyBuildHookUrl(menuConfigForm.netlifyBuildHookUrl)
+    ) {
+      showToast(
+        'Format Netlify Build Hook URL tidak valid. Gunakan format https://api.netlify.com/build_hooks/...',
+        'error'
+      );
+      return;
+    }
+    setSyncingNetlify(true);
+    try {
+      const res = await syncMenuChangeToNetlify({
+        config: menuConfigForm,
+        hasExistingAppConfig,
+        eventSummary: 'Sinkronisasi manual ke Netlify project bejewelled-lolly-26dbdc',
+        uid,
+      });
+      showToast(
+        res.webhookTriggered
+          ? 'Koneksi & build hook Netlify (bejewelled-lolly-26dbdc) berhasil dipicu!'
+          : 'Konfigurasi koneksi Netlify tersimpan & tersinkron real-time via Cloud Firestore.',
+        'success'
+      );
+    } finally {
+      setSyncingNetlify(false);
     }
   };
 
@@ -279,10 +333,11 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     }
     setSavingCustomMenu(true);
     try {
+      const cleanTitle = customMenuTitle.trim();
       if (editingMenuId) {
         await updateCustomMenuInFirestore({
           menuId: editingMenuId,
-          title: customMenuTitle.trim(),
+          title: cleanTitle,
           menuType: customMenuType,
           content: customMenuContent,
           url: customMenuUrl.trim(),
@@ -290,10 +345,21 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           isVisible: customMenuVisible,
           uid,
         });
-        showToast('Menu tambahan diperbarui ke seluruh aplikasi tertaut.', 'success');
+        const res = await syncMenuChangeToNetlify({
+          config: menuConfigForm,
+          hasExistingAppConfig,
+          eventSummary: `Pembaruan menu tambahan: ${cleanTitle}`,
+          uid,
+        });
+        showToast(
+          res.webhookTriggered
+            ? `Menu "${cleanTitle}" diperbarui & disinkronkan ke Netlify.`
+            : `Menu "${cleanTitle}" diperbarui ke seluruh aplikasi tertaut.`,
+          'success'
+        );
       } else {
         await createCustomMenuInFirestore({
-          title: customMenuTitle.trim(),
+          title: cleanTitle,
           menuType: customMenuType,
           content: customMenuContent,
           url: customMenuUrl.trim(),
@@ -301,7 +367,18 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           isVisible: customMenuVisible,
           uid,
         });
-        showToast('Menu tambahan baru ditambahkan ke seluruh aplikasi tertaut.', 'success');
+        const res = await syncMenuChangeToNetlify({
+          config: menuConfigForm,
+          hasExistingAppConfig,
+          eventSummary: `Penambahan menu baru: ${cleanTitle}`,
+          uid,
+        });
+        showToast(
+          res.webhookTriggered
+            ? `Menu baru "${cleanTitle}" ditambahkan & disinkronkan ke Netlify.`
+            : `Menu tambahan baru "${cleanTitle}" ditambahkan ke bilah Menu Tambahan & aplikasi tertaut.`,
+          'success'
+        );
       }
       resetCustomMenuForm();
     } catch (err) {
@@ -333,6 +410,12 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       isVisible: !item.isVisible,
       uid,
     });
+    await syncMenuChangeToNetlify({
+      config: menuConfigForm,
+      hasExistingAppConfig,
+      eventSummary: `${!item.isVisible ? 'Tampilkan' : 'Sembunyikan'} menu: ${item.title}`,
+      uid,
+    });
     showToast(
       `Menu "${item.title}" ${!item.isVisible ? 'ditampilkan' : 'disembunyikan'} di semua aplikasi tertaut.`,
       'info'
@@ -343,7 +426,14 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     if (!isAdmin) return;
     setDeletingMenuId(menuId);
     try {
+      const target = customMenus.find((m) => m.id === menuId);
       await deleteCustomMenuInFirestore(menuId);
+      await syncMenuChangeToNetlify({
+        config: menuConfigForm,
+        hasExistingAppConfig,
+        eventSummary: `Hapus menu tambahan: ${target?.title || menuId}`,
+        uid,
+      });
       if (editingMenuId === menuId) resetCustomMenuForm();
       showToast('Menu tambahan berhasil dihapus dari semua aplikasi tertaut.', 'info');
     } finally {
@@ -684,7 +774,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 </div>
                 <div>
                   <label htmlFor="cfg-rombel-label" className="mb-1.5 block text-xs font-semibold text-slate-700">
-                    Label Menu Rombongan Belajar
+                    Label Menu Pilih Kelas
                   </label>
                   <input
                     id="cfg-rombel-label"
@@ -836,6 +926,103 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 </button>
               </div>
             </form>
+
+            {/* Koneksi Otomatis Netlify Project (bejewelled-lolly-26dbdc) */}
+            <div className="rounded-lg border border-slate-200 bg-slate-50/70 p-4 sm:p-5">
+              <div className="flex flex-col gap-3 border-b border-slate-200/80 pb-3 sm:flex-row sm:items-center sm:justify-between">
+                <div className="flex items-start gap-2.5">
+                  <Link2 className="mt-0.5 h-4 w-4 shrink-0 text-navy-800" />
+                  <div>
+                    <h3 className="text-sm font-bold text-navy-900">
+                      Koneksi Proyek Netlify (bejewelled-lolly-26dbdc)
+                    </h3>
+                    <p className="mt-0.5 text-xs text-slate-600">
+                      Aplikasi AI Studio dan Netlify berbagi database Cloud Firestore yang sama dan otomatis menyinkronkan setiap perubahan atau penambahan menu.
+                    </p>
+                  </div>
+                </div>
+                <a
+                  href={menuConfigForm.netlifyProjectUrl || NETLIFY_PROJECT_URL}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex h-9 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg border border-navy-200 bg-white px-3 text-xs font-semibold text-navy-900 transition-colors hover:bg-navy-50"
+                >
+                  <ExternalLink className="h-3.5 w-3.5" />
+                  <span>Buka Proyek Netlify</span>
+                </a>
+              </div>
+
+              <div className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-12">
+                <div className="sm:col-span-6">
+                  <label htmlFor="cfg-netlify-project" className="mb-1 block text-xs font-semibold text-slate-700">
+                    URL Proyek Netlify Tertaut
+                  </label>
+                  <input
+                    id="cfg-netlify-project"
+                    type="url"
+                    maxLength={300}
+                    value={menuConfigForm.netlifyProjectUrl}
+                    onChange={(e) =>
+                      setMenuConfigForm((p) => ({ ...p, netlifyProjectUrl: e.target.value }))
+                    }
+                    placeholder={NETLIFY_PROJECT_URL}
+                    className="h-9 w-full rounded-md border border-slate-200 bg-white px-3 font-mono text-xs text-slate-900 focus:border-navy-700 focus:outline-none focus:ring-1 focus:ring-navy-700"
+                  />
+                </div>
+                <div className="sm:col-span-6">
+                  <label htmlFor="cfg-netlify-hook" className="mb-1 block text-xs font-semibold text-slate-700">
+                    Netlify Build Hook URL (Opsional untuk Picu Build Otomatis)
+                  </label>
+                  <input
+                    id="cfg-netlify-hook"
+                    type="url"
+                    maxLength={300}
+                    value={menuConfigForm.netlifyBuildHookUrl}
+                    onChange={(e) =>
+                      setMenuConfigForm((p) => ({ ...p, netlifyBuildHookUrl: e.target.value }))
+                    }
+                    placeholder="https://api.netlify.com/build_hooks/..."
+                    className="h-9 w-full rounded-md border border-slate-200 bg-white px-3 font-mono text-xs text-slate-900 placeholder:text-slate-400 focus:border-navy-700 focus:outline-none focus:ring-1 focus:ring-navy-700"
+                  />
+                </div>
+              </div>
+
+              <div className="mt-3 flex flex-wrap items-center justify-between gap-3">
+                <label className="flex cursor-pointer items-center gap-2 text-xs font-medium text-slate-700">
+                  <input
+                    type="checkbox"
+                    checked={menuConfigForm.autoSyncNetlify}
+                    onChange={(e) =>
+                      setMenuConfigForm((p) => ({ ...p, autoSyncNetlify: e.target.checked }))
+                    }
+                    className="h-4 w-4 rounded border-slate-300 text-navy-900 focus:ring-navy-700"
+                  />
+                  <span>Otomatis sinkronkan ke Netlify setiap kali menu berubah atau bertambah</span>
+                </label>
+
+                <button
+                  type="button"
+                  disabled={syncingNetlify}
+                  onClick={handleManualSyncNetlify}
+                  className="inline-flex h-9 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg bg-emerald-600 px-3.5 text-xs font-semibold text-white transition-colors hover:bg-emerald-700 disabled:opacity-60"
+                >
+                  <RefreshCw className={`h-3.5 w-3.5 ${syncingNetlify ? 'animate-spin' : ''}`} />
+                  <span>{syncingNetlify ? 'Menyinkronkan...' : 'Sinkronkan ke Netlify Sekarang'}</span>
+                </button>
+              </div>
+
+              {(appConfig.lastNetlifySyncAt || appConfig.lastNetlifySyncEvent) && (
+                <p className="mt-2.5 border-t border-slate-200/80 pt-2 font-mono text-[11px] text-slate-600">
+                  Sinkronisasi terakhir:{' '}
+                  <span className="font-semibold text-slate-800">
+                    {appConfig.lastNetlifySyncEvent || 'Perubahan konfigurasi'}
+                  </span>
+                  {appConfig.lastNetlifySyncAt
+                    ? ` (${new Date(appConfig.lastNetlifySyncAt).toLocaleString('id-ID')})`
+                    : ''}
+                </p>
+              )}
+            </div>
 
             {/* Penambahan & Pengelolaan Menu Tambahan Dinamis */}
             <div className="border-t border-slate-200 pt-5">

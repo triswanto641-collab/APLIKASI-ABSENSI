@@ -26,7 +26,7 @@ export const SignatureBlock: React.FC<SignatureBlockProps> = ({
           : 'rounded-xl border border-slate-200 bg-white px-6 py-6 sm:px-10'
       }`}
     >
-      <div className="grid grid-cols-1 gap-8 sm:grid-cols-2">
+      <div className="signature-grid grid grid-cols-1 gap-8 sm:grid-cols-2">
         <div className="text-sm text-slate-800">
           <p>Mengetahui,</p>
           <p className="font-medium">Kepala Sekolah</p>

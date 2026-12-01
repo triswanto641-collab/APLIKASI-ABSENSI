@@ -19,6 +19,7 @@ import {
   classToSlug,
   DEFAULT_APP_CONFIG,
   generateSafeId,
+  getLocalDateISO,
   SCHOOL_ID,
   type AppConfig,
   type AttendanceRecord,
@@ -88,16 +89,13 @@ export async function ensureUserProfile(user: User): Promise<UserProfile> {
       role: resolvedRole,
     };
   } catch (error) {
-    const errText = error instanceof Error ? error.message.toLowerCase() : '';
-    if (errText.includes('offline') || errText.includes('unavailable') || !navigator.onLine) {
-      return {
-        uid: user.uid,
-        email,
-        displayName,
-        role: isBootAdmin ? 'admin' : 'user',
-      };
-    }
-    handleFirestoreError(error, OperationType.WRITE, userPath);
+    console.warn('Sync profil pengguna ditunda (menggunakan profil lokal sementara):', error);
+    return {
+      uid: user.uid,
+      email,
+      displayName,
+      role: isBootAdmin ? 'admin' : 'user',
+    };
   }
 }
 
@@ -305,12 +303,18 @@ async function commitBatchedOperations(
 
 export async function deleteStudentAndAttendance(studentId: string): Promise<void> {
   try {
-    const attSnap = await getDocs(
-      query(collection(db, 'attendance'), where('schoolId', '==', SCHOOL_ID))
-    );
+    const [attSnap, m8355Snap] = await Promise.all([
+      getDocs(query(collection(db, 'attendance'), where('schoolId', '==', SCHOOL_ID))),
+      getDocs(query(collection(db, 'model_8355'), where('schoolId', '==', SCHOOL_ID))),
+    ]);
     const ops: Array<(batch: ReturnType<typeof writeBatch>) => void> = [];
     attSnap.forEach((d) => {
       if (d.data().studentId === studentId) {
+        ops.push((b) => b.delete(d.ref));
+      }
+    });
+    m8355Snap.forEach((d) => {
+      if (d.id === studentId || d.data().studentId === studentId) {
         ops.push((b) => b.delete(d.ref));
       }
     });
@@ -326,12 +330,19 @@ export async function clearClassStudentsAndAttendance(
   classStudents: Student[]
 ): Promise<void> {
   try {
-    const attSnap = await getDocs(
-      query(collection(db, 'attendance'), where('schoolId', '==', SCHOOL_ID))
-    );
+    const studentIdSet = new Set(classStudents.map((s) => s.id));
+    const [attSnap, m8355Snap] = await Promise.all([
+      getDocs(query(collection(db, 'attendance'), where('schoolId', '==', SCHOOL_ID))),
+      getDocs(query(collection(db, 'model_8355'), where('schoolId', '==', SCHOOL_ID))),
+    ]);
     const ops: Array<(batch: ReturnType<typeof writeBatch>) => void> = [];
     attSnap.forEach((d) => {
-      if (d.data().className === className) {
+      if (d.data().className === className || studentIdSet.has(String(d.data().studentId || ''))) {
+        ops.push((b) => b.delete(d.ref));
+      }
+    });
+    m8355Snap.forEach((d) => {
+      if (studentIdSet.has(d.id) || studentIdSet.has(String(d.data().studentId || ''))) {
         ops.push((b) => b.delete(d.ref));
       }
     });
@@ -605,7 +616,12 @@ export async function deleteHolidayInFirestore(holidayId: string): Promise<void>
 function buildSafeAppConfigPayload(
   config: AppConfig,
   uid: string,
-  overrides?: Partial<{ configVersion: number; forceReloadToken: number }>
+  overrides?: Partial<{
+    configVersion: number;
+    forceReloadToken: number;
+    lastNetlifySyncAt: string;
+    lastNetlifySyncEvent: string;
+  }>
 ) {
   const safeVersion = Math.max(
     0,
@@ -615,6 +631,14 @@ function buildSafeAppConfigPayload(
     0,
     Math.min(10000000000000, Math.floor(overrides?.forceReloadToken ?? config.forceReloadToken ?? 0))
   );
+  const rawProjectUrl = clampStr(config.netlifyProjectUrl, 300);
+  const safeProjectUrl = /^https:\/\/[^\s]{1,292}$/.test(rawProjectUrl)
+    ? rawProjectUrl
+    : DEFAULT_APP_CONFIG.netlifyProjectUrl;
+  const rawHookUrl = clampStr(config.netlifyBuildHookUrl, 300);
+  const safeHookUrl = /^https:\/\/api\.netlify\.com\/build_hooks\/[a-zA-Z0-9_-]{8,120}$/.test(rawHookUrl)
+    ? rawHookUrl
+    : '';
 
   return {
     schoolId: SCHOOL_ID,
@@ -631,6 +655,11 @@ function buildSafeAppConfigPayload(
     announcementText: clampStr(config.announcementText, 300),
     configVersion: safeVersion,
     forceReloadToken: safeReloadToken,
+    netlifyProjectUrl: safeProjectUrl,
+    netlifyBuildHookUrl: safeHookUrl,
+    autoSyncNetlify: typeof config.autoSyncNetlify === 'boolean' ? config.autoSyncNetlify : true,
+    lastNetlifySyncAt: clampStr(overrides?.lastNetlifySyncAt ?? config.lastNetlifySyncAt, 40),
+    lastNetlifySyncEvent: clampStr(overrides?.lastNetlifySyncEvent ?? config.lastNetlifySyncEvent, 120),
     updatedBy: uid,
     updatedAt: serverTimestamp(),
   };
@@ -827,6 +856,319 @@ export async function deleteAnnouncementInFirestore(announcementId: string): Pro
   } catch (error) {
     handleFirestoreError(error, OperationType.DELETE, path);
   }
+}
+
+function normalizeOptionalClassName(raw: string | undefined | null): ClassName | '' {
+  const trimmed = String(raw ?? '').trim();
+  if (!trimmed) return '';
+  return (CLASS_LIST as readonly string[]).includes(trimmed) ? (trimmed as ClassName) : '';
+}
+
+function clampDateIso(raw: string | undefined | null): string {
+  const trimmed = clampStr(raw, 10);
+  return /^\d{4}-\d{2}-\d{2}$/.test(trimmed) ? trimmed : getLocalDateISO();
+}
+
+export async function createStudentCaseInFirestore(params: {
+  caseNumber: string;
+  studentName: string;
+  className: ClassName | '';
+  caseNote: string;
+  caseDate: string;
+  dutyTeacher: string;
+  reporterName: string;
+  uid: string;
+}): Promise<string> {
+  const id = generateSafeId('case');
+  const path = `student_cases/${id}`;
+  const safeReporter = clampStr(params.reporterName, 120) || 'Guru / Admin';
+  const safeDutyTeacher = clampStr(params.dutyTeacher, 120) || safeReporter;
+  try {
+    await setDoc(doc(db, 'student_cases', id), {
+      schoolId: SCHOOL_ID,
+      caseNumber: clampStr(params.caseNumber, 40) || '001',
+      studentName: clampStr(params.studentName, 120) || 'Siswa',
+      className: normalizeOptionalClassName(params.className),
+      caseNote: clampStr(params.caseNote, 2000) || '-',
+      caseDate: clampDateIso(params.caseDate),
+      dutyTeacher: safeDutyTeacher,
+      reporterName: safeReporter,
+      createdBy: params.uid,
+      createdAt: serverTimestamp(),
+      updatedBy: params.uid,
+      updatedAt: serverTimestamp(),
+    });
+    return id;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, path);
+  }
+}
+
+export async function updateStudentCaseInFirestore(params: {
+  caseId: string;
+  caseNumber: string;
+  studentName: string;
+  className: ClassName | '';
+  caseNote: string;
+  caseDate: string;
+  dutyTeacher: string;
+  reporterName: string;
+  uid: string;
+}): Promise<void> {
+  const path = `student_cases/${params.caseId}`;
+  const safeReporter = clampStr(params.reporterName, 120) || 'Guru / Admin';
+  const safeDutyTeacher = clampStr(params.dutyTeacher, 120) || safeReporter;
+  try {
+    await updateDoc(doc(db, 'student_cases', params.caseId), {
+      caseNumber: clampStr(params.caseNumber, 40) || '001',
+      studentName: clampStr(params.studentName, 120) || 'Siswa',
+      className: normalizeOptionalClassName(params.className),
+      caseNote: clampStr(params.caseNote, 2000) || '-',
+      caseDate: clampDateIso(params.caseDate),
+      dutyTeacher: safeDutyTeacher,
+      reporterName: safeReporter,
+      updatedBy: params.uid,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function deleteStudentCaseInFirestore(caseId: string): Promise<void> {
+  const path = `student_cases/${caseId}`;
+  try {
+    await deleteDoc(doc(db, 'student_cases', caseId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
+export async function upsertModel8355EntryInFirestore(params: {
+  studentId: string;
+  gender: '' | 'L' | 'P';
+  birthPlace: string;
+  birthDate: string;
+  nik: string;
+  religion: string;
+  fatherName: string;
+  motherName: string;
+  parentName?: string;
+  address: string;
+  statusNote: string;
+  uid: string;
+  hasExisting?: boolean;
+}): Promise<void> {
+  const path = `model_8355/${params.studentId}`;
+  const ref = doc(db, 'model_8355', params.studentId);
+  const safeGender: '' | 'L' | 'P' =
+    params.gender === 'L' || params.gender === 'P' ? params.gender : '';
+  const rawDate = clampStr(params.birthDate, 10);
+  const safeBirthDate = /^\d{4}-\d{2}-\d{2}$/.test(rawDate) ? rawDate : '';
+  const safeFatherName = clampStr(params.fatherName, 120);
+  const safeMotherName = clampStr(params.motherName, 120);
+  const combinedParent =
+    clampStr(params.parentName, 120) ||
+    [safeFatherName, safeMotherName].filter(Boolean).join(' / ').slice(0, 120);
+
+  const payload = {
+    schoolId: SCHOOL_ID,
+    studentId: params.studentId,
+    gender: safeGender,
+    birthPlace: clampStr(params.birthPlace, 100),
+    birthDate: safeBirthDate,
+    nik: clampStr(params.nik, 25),
+    religion: clampStr(params.religion, 30),
+    fatherName: safeFatherName,
+    motherName: safeMotherName,
+    parentName: combinedParent,
+    address: clampStr(params.address, 250),
+    statusNote: clampStr(params.statusNote, 120),
+    updatedBy: params.uid,
+    updatedAt: serverTimestamp(),
+  };
+
+  try {
+    if (params.hasExisting) {
+      await updateDoc(ref, payload);
+    } else {
+      await setDoc(ref, payload);
+    }
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+export interface Model8355ImportRow {
+  name: string;
+  nis: string;
+  gender: '' | 'L' | 'P';
+  nisn: string;
+  birthPlace: string;
+  birthDate: string;
+  nik: string;
+  religion: string;
+  address: string;
+  fatherName: string;
+  motherName: string;
+}
+
+export async function importModel8355Batch(params: {
+  className: ClassName;
+  rows: Model8355ImportRow[];
+  mode: 'append' | 'replace';
+  existingClassStudents: Student[];
+  existingModel8355Ids: Set<string>;
+  uid: string;
+}): Promise<{ createdCount: number; updatedCount: number }> {
+  const { className, rows, mode, existingClassStudents, existingModel8355Ids, uid } = params;
+
+  if (mode === 'replace' && existingClassStudents.length > 0) {
+    await clearClassStudentsAndAttendance(className, existingClassStudents);
+  }
+
+  const activeExisting = mode === 'replace' ? [] : existingClassStudents;
+  let nextOrderIndex = activeExisting.reduce((max, s) => Math.max(max, s.orderIndex + 1), 0);
+
+  // Build quick lookup maps for upsert matching in append mode
+  const byNisn = new Map<string, Student>();
+  const byNis = new Map<string, Student>();
+  const byName = new Map<string, Student>();
+  activeExisting.forEach((stu) => {
+    const cleanNisn = stu.nisn.trim();
+    const cleanNis = stu.nis.trim();
+    const cleanName = stu.name.trim().toLowerCase();
+    if (cleanNisn && cleanNisn !== '-') byNisn.set(cleanNisn, stu);
+    if (cleanNis && cleanNis !== '-') byNis.set(cleanNis, stu);
+    if (cleanName) byName.set(cleanName, stu);
+  });
+
+  const studentOps: Array<(batch: ReturnType<typeof writeBatch>) => void> = [];
+  const modelEntries: Array<{ studentId: string; row: Model8355ImportRow; isUpdate: boolean }> = [];
+  const consumedMatchedIds = new Set<string>();
+  let createdCount = 0;
+  let updatedCount = 0;
+
+  rows.forEach((row) => {
+    const cleanName = clampStr(row.name, 120);
+    if (!cleanName) return;
+
+    const cleanNis = clampStr(row.nis, 30) || '-';
+    const cleanNisn = clampStr(row.nisn, 30) || '-';
+
+    let matched: Student | undefined;
+    if (mode === 'append') {
+      const candidate =
+        (cleanNisn !== '-' ? byNisn.get(cleanNisn) : undefined) ||
+        (cleanNis !== '-' ? byNis.get(cleanNis) : undefined) ||
+        byName.get(cleanName.toLowerCase());
+      if (candidate && !consumedMatchedIds.has(candidate.id)) {
+        matched = candidate;
+        consumedMatchedIds.add(candidate.id);
+      }
+    }
+
+    if (matched) {
+      updatedCount++;
+      const stuRef = doc(db, 'students', matched.id);
+      const safeOrderIdx = Math.max(0, Math.min(100000, Math.floor(matched.orderIndex || 0)));
+      studentOps.push((batch) => {
+        batch.update(stuRef, {
+          className,
+          nis: cleanNis !== '-' ? cleanNis : clampStr(matched.nis, 30) || '-',
+          nisn: cleanNisn !== '-' ? cleanNisn : clampStr(matched.nisn, 30) || '-',
+          name: cleanName,
+          orderIndex: safeOrderIdx,
+          updatedBy: uid,
+          updatedAt: serverTimestamp(),
+        });
+      });
+      modelEntries.push({
+        studentId: matched.id,
+        row,
+        isUpdate: existingModel8355Ids.has(matched.id),
+      });
+    } else {
+      createdCount++;
+      const newId = generateSafeId('stu');
+      const orderIdx = Math.min(100000, nextOrderIndex++);
+      const stuRef = doc(db, 'students', newId);
+      studentOps.push((batch) => {
+        batch.set(stuRef, {
+          schoolId: SCHOOL_ID,
+          className,
+          nis: cleanNis,
+          nisn: cleanNisn,
+          name: cleanName,
+          orderIndex: orderIdx,
+          createdBy: uid,
+          createdAt: serverTimestamp(),
+          updatedBy: uid,
+          updatedAt: serverTimestamp(),
+        });
+      });
+      modelEntries.push({
+        studentId: newId,
+        row,
+        isUpdate: false,
+      });
+    }
+  });
+
+  // Step 1: Commit all student documents first so exists(/students/{studentId}) passes in Step 2.
+  // Use chunkSize=10 when updating existing students because allow update checks isAdmin() (1 exists() per doc).
+  if (studentOps.length > 0) {
+    await commitBatchedOperations(studentOps, 'students', updatedCount > 0 ? 10 : 400);
+  }
+
+  // Step 2: Commit Model 8355 entries in chunks <= 5 to stay well under Firestore's 20-call exists() rule limit
+  // (update checks both isAdmin() and exists(/students/{id}) = 2 exists() calls per doc).
+  const modelOps: Array<(batch: ReturnType<typeof writeBatch>) => void> = modelEntries.map(
+    ({ studentId, row, isUpdate }) => {
+      const ref = doc(db, 'model_8355', studentId);
+      const safeGender: '' | 'L' | 'P' =
+        row.gender === 'L' || row.gender === 'P' ? row.gender : '';
+      const rawDate = clampStr(row.birthDate, 10);
+      const safeBirthDate = /^\d{4}-\d{2}-\d{2}$/.test(rawDate) ? rawDate : '';
+      const safeFatherName = clampStr(row.fatherName, 120);
+      const safeMotherName = clampStr(row.motherName, 120);
+      const combinedParent = [safeFatherName, safeMotherName]
+        .filter(Boolean)
+        .join(' / ')
+        .slice(0, 120);
+
+      const payload = {
+        schoolId: SCHOOL_ID,
+        studentId,
+        gender: safeGender,
+        birthPlace: clampStr(row.birthPlace, 100),
+        birthDate: safeBirthDate,
+        nik: clampStr(row.nik, 25),
+        religion: clampStr(row.religion, 30),
+        fatherName: safeFatherName,
+        motherName: safeMotherName,
+        parentName: combinedParent,
+        address: clampStr(row.address, 250),
+        statusNote: 'Aktif',
+        updatedBy: uid,
+        updatedAt: serverTimestamp(),
+      };
+
+      return (batch) => {
+        if (isUpdate) {
+          batch.update(ref, payload);
+        } else {
+          batch.set(ref, payload);
+        }
+      };
+    }
+  );
+
+  if (modelOps.length > 0) {
+    await commitBatchedOperations(modelOps, 'model_8355', 5);
+  }
+
+  return { createdCount, updatedCount };
 }
 
 export type { HomeroomTeacher };

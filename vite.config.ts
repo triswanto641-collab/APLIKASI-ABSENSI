@@ -29,8 +29,8 @@ export default defineConfig(() => {
         ],
         manifest: {
           id: '/',
-          name: 'ABSENSI SISWA',
-          short_name: 'ABSENSI SISWA',
+          name: 'SI-NYIUR (Sistem Informasi Nyiur Melambai)',
+          short_name: 'SI-NYIUR',
           description: 'Aplikasi administrasi absensi harian, manajemen data siswa Excel, dan rekapitulasi kehadiran siswa Sekolah Dasar dengan sinkronisasi cloud & offline.',
           theme_color: '#0F294A',
           background_color: '#F8FAFC',
@@ -63,7 +63,14 @@ export default defineConfig(() => {
           clientsClaim: true,
           skipWaiting: true,
           cleanupOutdatedCaches: true,
-          navigateFallbackDenylist: [/^\/version\.json$/, /^\/api\//],
+          navigateFallbackDenylist: [
+            /^\/version\.json$/,
+            /^\/api\//,
+            /^\/__\//,
+            /^\/sw\.js$/,
+            /^\/registerSW\.js$/,
+            /^\/dev-sw\.js/,
+          ],
           globPatterns: ['**/*.{js,css,html,ico,png,svg,woff,woff2}'],
           maximumFileSizeToCacheInBytes: 5 * 1024 * 1024,
           runtimeCaching: [
@@ -102,8 +109,8 @@ export default defineConfig(() => {
           ],
         },
         devOptions: {
-          enabled: true,
-          type: 'module',
+          enabled: false,
+          type: 'classic',
         },
       }),
       {
