@@ -793,6 +793,99 @@
         "updatedBy",
         "updatedAt"
       ]
+    },
+    "LessonSchedule": {
+      "title": "LessonSchedule",
+      "description": "Class lesson timetable slot per Rombel (Kelas 1 A through Kelas 6 B) for Monday to Saturday.",
+      "type": "object",
+      "properties": {
+        "schoolId": {
+          "type": "string",
+          "pattern": "^sd_utama$",
+          "maxLength": 32
+        },
+        "className": {
+          "type": "string",
+          "enum": [
+            "Kelas 1 A",
+            "Kelas 1 B",
+            "Kelas 2 A",
+            "Kelas 2 B",
+            "Kelas 3 A",
+            "Kelas 3 B",
+            "Kelas 4 A",
+            "Kelas 4 B",
+            "Kelas 5",
+            "Kelas 6 A",
+            "Kelas 6 B"
+          ]
+        },
+        "day": {
+          "type": "string",
+          "enum": ["Senin", "Selasa", "Rabu", "Kamis", "Jumat", "Sabtu"]
+        },
+        "periodNumber": {
+          "type": "number"
+        },
+        "startTime": {
+          "type": "string",
+          "pattern": "^([01]\\d|2[0-3]):[0-5]\\d$",
+          "maxLength": 5
+        },
+        "endTime": {
+          "type": "string",
+          "pattern": "^([01]\\d|2[0-3]):[0-5]\\d$",
+          "maxLength": 5
+        },
+        "subject": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "teacherName": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "notes": {
+          "type": "string",
+          "maxLength": 150
+        },
+        "createdBy": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedBy": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "schoolId",
+        "className",
+        "day",
+        "periodNumber",
+        "startTime",
+        "endTime",
+        "subject",
+        "teacherName",
+        "notes",
+        "createdBy",
+        "createdAt",
+        "updatedBy",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -843,6 +936,10 @@
     "/model_8355/{studentId}": {
       "schema": { "$ref": "#/entities/Model8355Entry" },
       "description": "Extended student identity details for Model 8355 administration roster."
+    },
+    "/lesson_schedules/{scheduleId}": {
+      "schema": { "$ref": "#/entities/LessonSchedule" },
+      "description": "Class lesson schedules (Jadwal Pelajaran) per Rombel from Kelas 1 A to Kelas 6 B."
     }
   }
 }

@@ -48,7 +48,27 @@ export const DEVELOPER_PHOTO_URL = '/assets/aistudio/11111111111111_2b5757cb.png
 export const SCHOOL_VISION_IMAGE_URL = '/assets/aistudio/WhatsApp_Image_2026-11-06_at_10.44.17_e048538d.jpeg';
 export const NETLIFY_PROJECT_URL = 'https://app.netlify.com/projects/bejewelled-lolly-26dbdc/agent-runs/new';
 
-export type AppTab = 'home' | 'announcements' | 'daily' | 'recap' | 'students' | 'settings' | 'homeroom' | 'cases' | 'model8355' | 'custom';
+export type AppTab = 'home' | 'announcements' | 'daily' | 'recap' | 'students' | 'settings' | 'homeroom' | 'cases' | 'model8355' | 'schedules' | 'custom';
+
+export const SCHEDULE_DAYS = ['Senin', 'Selasa', 'Rabu', 'Kamis', 'Jumat', 'Sabtu'] as const;
+
+export type ScheduleDay = (typeof SCHEDULE_DAYS)[number];
+
+export interface LessonScheduleItem {
+  id: string;
+  schoolId: string;
+  className: ClassName;
+  day: ScheduleDay;
+  periodNumber: number;
+  startTime: string;
+  endTime: string;
+  subject: string;
+  teacherName: string;
+  notes: string;
+  createdBy?: string;
+  createdAtMs?: number;
+  updatedAtMs?: number;
+}
 
 export interface AppConfig {
   schoolId: string;

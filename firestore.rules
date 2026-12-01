@@ -310,6 +310,30 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
+    function isValidLessonSchedule(data) {
+      return data.keys().hasAll([
+          'schoolId', 'className', 'day', 'periodNumber', 'startTime', 'endTime',
+          'subject', 'teacherName', 'notes', 'createdBy', 'createdAt', 'updatedBy', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'schoolId', 'className', 'day', 'periodNumber', 'startTime', 'endTime',
+          'subject', 'teacherName', 'notes', 'createdBy', 'createdAt', 'updatedBy', 'updatedAt'
+        ])
+        && isValidSchoolId(data.schoolId)
+        && isValidClassName(data.className)
+        && data.day is string && data.day in ['Senin', 'Selasa', 'Rabu', 'Kamis', 'Jumat', 'Sabtu']
+        && data.periodNumber is number && data.periodNumber >= 1 && data.periodNumber <= 20
+        && data.startTime is string && data.startTime.size() == 5 && data.startTime.matches('^([01]\\d|2[0-3]):[0-5]\\d$')
+        && data.endTime is string && data.endTime.size() == 5 && data.endTime.matches('^([01]\\d|2[0-3]):[0-5]\\d$')
+        && data.subject is string && data.subject.size() >= 1 && data.subject.size() <= 100
+        && data.teacherName is string && data.teacherName.size() <= 120
+        && data.notes is string && data.notes.size() <= 150
+        && isValidId(data.createdBy)
+        && data.createdAt is timestamp
+        && isValidId(data.updatedBy)
+        && data.updatedAt is timestamp;
+    }
+
     // ==================== COLLECTION RULES ====================
 
     // 1. User Profiles (PII Isolated)
@@ -642,6 +666,38 @@ service cloud.firestore {
         && exists(/databases/$(database)/documents/students/$(incoming().studentId));
 
       allow delete: if isValidId(entryId) && isVerified() && (resource == null || isValidSchoolId(existing().schoolId));
+    }
+
+    // 13. Lesson Schedules / Jadwal Pelajaran per Rombel (Shared School Administration)
+    match /lesson_schedules/{scheduleId} {
+      allow get: if isValidId(scheduleId) && isSignedIn() && (resource == null || isValidSchoolId(existing().schoolId));
+      allow list: if isSignedIn() && isValidSchoolId(existing().schoolId);
+
+      allow create: if isValidId(scheduleId)
+        && isVerified()
+        && isValidLessonSchedule(incoming())
+        && incoming().createdBy == request.auth.uid
+        && incoming().updatedBy == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isValidId(scheduleId)
+        && isValidLessonSchedule(incoming())
+        && isVerified()
+        && incoming().schoolId == existing().schoolId
+        && incoming().createdBy == existing().createdBy
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedBy == request.auth.uid
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin()
+          || incoming().diff(existing()).affectedKeys().hasOnly([
+            'className', 'day', 'periodNumber', 'startTime', 'endTime',
+            'subject', 'teacherName', 'notes', 'updatedBy', 'updatedAt'
+          ])
+        );
+
+      allow delete: if isValidId(scheduleId) && isVerified() && (resource == null || isValidSchoolId(existing().schoolId));
     }
   }
 }

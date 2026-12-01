@@ -20,12 +20,15 @@ import {
   DEFAULT_APP_CONFIG,
   generateSafeId,
   getLocalDateISO,
+  SCHEDULE_DAYS,
   SCHOOL_ID,
   type AppConfig,
   type AttendanceRecord,
   type AttendanceStatus,
   type ClassName,
   type HomeroomTeacher,
+  type LessonScheduleItem,
+  type ScheduleDay,
   type SchoolSettings,
   type Student,
   type UserProfile,
@@ -1169,6 +1172,165 @@ export async function importModel8355Batch(params: {
   }
 
   return { createdCount, updatedCount };
+}
+
+function normalizeScheduleTime(raw: string | undefined | null, fallback: string): string {
+  const trimmed = clampStr(raw, 5);
+  return /^([01]\d|2[0-3]):[0-5]\d$/.test(trimmed) ? trimmed : fallback;
+}
+
+function normalizeScheduleDay(raw: string | undefined | null): ScheduleDay {
+  return (SCHEDULE_DAYS as readonly string[]).includes(String(raw ?? '').trim())
+    ? (String(raw).trim() as ScheduleDay)
+    : 'Senin';
+}
+
+function normalizeClassNameStrict(raw: string | undefined | null): ClassName {
+  return (CLASS_LIST as readonly string[]).includes(String(raw ?? '').trim())
+    ? (String(raw).trim() as ClassName)
+    : CLASS_LIST[0];
+}
+
+function clampPeriodNumber(raw: number | undefined | null): number {
+  const num = Number(raw);
+  if (!Number.isFinite(num)) return 1;
+  return Math.max(1, Math.min(20, Math.round(num)));
+}
+
+export async function createLessonScheduleInFirestore(params: {
+  className: ClassName;
+  day: ScheduleDay;
+  periodNumber: number;
+  startTime: string;
+  endTime: string;
+  subject: string;
+  teacherName: string;
+  notes: string;
+  uid: string;
+}): Promise<string> {
+  const id = generateSafeId('sch');
+  const path = `lesson_schedules/${id}`;
+  try {
+    await setDoc(doc(db, 'lesson_schedules', id), {
+      schoolId: SCHOOL_ID,
+      className: normalizeClassNameStrict(params.className),
+      day: normalizeScheduleDay(params.day),
+      periodNumber: clampPeriodNumber(params.periodNumber),
+      startTime: normalizeScheduleTime(params.startTime, '07:00'),
+      endTime: normalizeScheduleTime(params.endTime, '07:35'),
+      subject: clampStr(params.subject, 100) || 'Mata Pelajaran',
+      teacherName: clampStr(params.teacherName, 120),
+      notes: clampStr(params.notes, 150),
+      createdBy: params.uid,
+      createdAt: serverTimestamp(),
+      updatedBy: params.uid,
+      updatedAt: serverTimestamp(),
+    });
+    return id;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, path);
+  }
+}
+
+export async function updateLessonScheduleInFirestore(params: {
+  scheduleId: string;
+  className: ClassName;
+  day: ScheduleDay;
+  periodNumber: number;
+  startTime: string;
+  endTime: string;
+  subject: string;
+  teacherName: string;
+  notes: string;
+  uid: string;
+}): Promise<void> {
+  const path = `lesson_schedules/${params.scheduleId}`;
+  try {
+    await updateDoc(doc(db, 'lesson_schedules', params.scheduleId), {
+      className: normalizeClassNameStrict(params.className),
+      day: normalizeScheduleDay(params.day),
+      periodNumber: clampPeriodNumber(params.periodNumber),
+      startTime: normalizeScheduleTime(params.startTime, '07:00'),
+      endTime: normalizeScheduleTime(params.endTime, '07:35'),
+      subject: clampStr(params.subject, 100) || 'Mata Pelajaran',
+      teacherName: clampStr(params.teacherName, 120),
+      notes: clampStr(params.notes, 150),
+      updatedBy: params.uid,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function deleteLessonScheduleInFirestore(scheduleId: string): Promise<void> {
+  const path = `lesson_schedules/${scheduleId}`;
+  try {
+    await deleteDoc(doc(db, 'lesson_schedules', scheduleId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
+export interface LessonScheduleSeedRow {
+  day: ScheduleDay;
+  periodNumber: number;
+  startTime: string;
+  endTime: string;
+  subject: string;
+  teacherName: string;
+  notes: string;
+}
+
+export async function replaceOrAppendClassSchedulesInFirestore(params: {
+  targetClass: ClassName;
+  rows: LessonScheduleSeedRow[];
+  existingTargetItems: LessonScheduleItem[];
+  replaceExisting: boolean;
+  uid: string;
+}): Promise<number> {
+  const { targetClass, rows, existingTargetItems, replaceExisting, uid } = params;
+  const ops: Array<(batch: ReturnType<typeof writeBatch>) => void> = [];
+
+  if (replaceExisting && existingTargetItems.length > 0) {
+    existingTargetItems.forEach((item) => {
+      const ref = doc(db, 'lesson_schedules', item.id);
+      ops.push((batch) => {
+        batch.delete(ref);
+      });
+    });
+  }
+
+  let created = 0;
+  rows.forEach((row) => {
+    const cleanSubject = clampStr(row.subject, 100);
+    if (!cleanSubject) return;
+    created++;
+    const id = generateSafeId('sch');
+    const ref = doc(db, 'lesson_schedules', id);
+    ops.push((batch) => {
+      batch.set(ref, {
+        schoolId: SCHOOL_ID,
+        className: normalizeClassNameStrict(targetClass),
+        day: normalizeScheduleDay(row.day),
+        periodNumber: clampPeriodNumber(row.periodNumber),
+        startTime: normalizeScheduleTime(row.startTime, '07:00'),
+        endTime: normalizeScheduleTime(row.endTime, '07:35'),
+        subject: cleanSubject,
+        teacherName: clampStr(row.teacherName, 120),
+        notes: clampStr(row.notes, 150),
+        createdBy: uid,
+        createdAt: serverTimestamp(),
+        updatedBy: uid,
+        updatedAt: serverTimestamp(),
+      });
+    });
+  });
+
+  if (ops.length > 0) {
+    await commitBatchedOperations(ops, 'lesson_schedules', 300);
+  }
+  return created;
 }
 
 export type { HomeroomTeacher };

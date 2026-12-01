@@ -4,6 +4,7 @@ import { collection, doc, onSnapshot, query, where } from 'firebase/firestore';
 import {
   BarChart3,
   BookOpen,
+  CalendarDays,
   ChevronDown,
   ChevronRight,
   ClipboardCheck,
@@ -28,6 +29,7 @@ import { CustomMenuView } from './components/CustomMenuView';
 import { DailyAttendanceView } from './components/DailyAttendanceView';
 import { HomeView } from './components/HomeView';
 import { HomeroomSettingsView } from './components/HomeroomSettingsView';
+import { LessonSchedulesView } from './components/LessonSchedulesView';
 import { LiveClock } from './components/LiveClock';
 import { LoginScreen } from './components/LoginScreen';
 import { Model8355View } from './components/Model8355View';
@@ -48,6 +50,7 @@ import {
   DEFAULT_SCHOOL_SETTINGS,
   getLocalDateISO,
   NETLIFY_PROJECT_URL,
+  SCHEDULE_DAYS,
   SCHOOL_ID,
   SCHOOL_LOGO_URL,
   type AnnouncementItem,
@@ -59,7 +62,9 @@ import {
   type CustomMenuItem,
   type HolidayItem,
   type HomeroomTeacher,
+  type LessonScheduleItem,
   type Model8355Entry,
+  type ScheduleDay,
   type SchoolSettings,
   type Student,
   type StudentCase,
@@ -105,6 +110,7 @@ export default function App() {
   const [announcements, setAnnouncements] = useState<AnnouncementItem[]>([]);
   const [studentCases, setStudentCases] = useState<StudentCase[]>([]);
   const [model8355ByStudent, setModel8355ByStudent] = useState<Record<string, Model8355Entry>>({});
+  const [lessonSchedules, setLessonSchedules] = useState<LessonScheduleItem[]>([]);
 
   const initialAppConfigLoadedRef = useRef(false);
   const lastConfigVersionRef = useRef<number>(DEFAULT_APP_CONFIG.configVersion);
@@ -151,6 +157,7 @@ export default function App() {
         setAnnouncements([]);
         setStudentCases([]);
         setModel8355ByStudent({});
+        setLessonSchedules([]);
         initialAppConfigLoadedRef.current = false;
         initialCustomMenusLoadedRef.current = false;
         knownCustomMenuIdsRef.current = new Set();
@@ -594,6 +601,54 @@ export default function App() {
       }
     );
 
+    const unsubLessonSchedules = onSnapshot(
+      query(collection(db, 'lesson_schedules'), where('schoolId', '==', SCHOOL_ID)),
+      (snap) => {
+        const list: LessonScheduleItem[] = [];
+        snap.forEach((docSnap) => {
+          const d = docSnap.data();
+          if (!(CLASS_LIST as readonly string[]).includes(d.className)) return;
+          const day: ScheduleDay = (SCHEDULE_DAYS as readonly string[]).includes(d.day)
+            ? (d.day as ScheduleDay)
+            : 'Senin';
+          const createdAtMs =
+            typeof d.createdAt?.toMillis === 'function' ? d.createdAt.toMillis() : 0;
+          const updatedAtMs =
+            typeof d.updatedAt?.toMillis === 'function' ? d.updatedAt.toMillis() : createdAtMs;
+          list.push({
+            id: docSnap.id,
+            schoolId: d.schoolId || SCHOOL_ID,
+            className: d.className as ClassName,
+            day,
+            periodNumber: typeof d.periodNumber === 'number' ? d.periodNumber : 1,
+            startTime: String(d.startTime || '07:00'),
+            endTime: String(d.endTime || '07:35'),
+            subject: String(d.subject || ''),
+            teacherName: String(d.teacherName || ''),
+            notes: String(d.notes || ''),
+            createdBy: d.createdBy,
+            createdAtMs,
+            updatedAtMs,
+          });
+        });
+        list.sort(
+          (a, b) =>
+            CLASS_LIST.indexOf(a.className) - CLASS_LIST.indexOf(b.className) ||
+            SCHEDULE_DAYS.indexOf(a.day) - SCHEDULE_DAYS.indexOf(b.day) ||
+            a.periodNumber - b.periodNumber ||
+            a.startTime.localeCompare(b.startTime)
+        );
+        setLessonSchedules(list);
+      },
+      (error) => {
+        try {
+          handleFirestoreError(error, OperationType.LIST, 'lesson_schedules');
+        } catch (wrapped) {
+          console.warn('Gagal memuat data Jadwal Pelajaran:', wrapped);
+        }
+      }
+    );
+
     return () => {
       unsubAttendance();
       unsubHolidays();
@@ -602,6 +657,7 @@ export default function App() {
       unsubAnnouncements();
       unsubStudentCases();
       unsubModel8355();
+      unsubLessonSchedules();
     };
   }, [authReady, firebaseUser, showToast]);
 
@@ -949,6 +1005,7 @@ export default function App() {
                           activeTab !== 'settings' &&
                           activeTab !== 'cases' &&
                           activeTab !== 'model8355' &&
+                          activeTab !== 'schedules' &&
                           activeTab !== 'homeroom' &&
                           activeTab !== 'home' &&
                           activeTab !== 'announcements' &&
@@ -965,6 +1022,7 @@ export default function App() {
                                 activeTab === 'settings' ||
                                 activeTab === 'cases' ||
                                 activeTab === 'model8355' ||
+                                activeTab === 'schedules' ||
                                 activeTab === 'homeroom' ||
                                 activeTab === 'home' ||
                                 activeTab === 'announcements' ||
@@ -1041,6 +1099,34 @@ export default function App() {
             >
               <FileSpreadsheet className="h-4 w-4 shrink-0" />
               <span className="truncate">Model 8355</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                setActiveTab('schedules');
+                setActiveCustomMenuId(null);
+                setMobileSidebarOpen(false);
+              }}
+              className={`flex w-full items-center justify-between rounded-lg px-3 py-2.5 text-left text-sm font-medium transition-colors ${
+                activeTab === 'schedules'
+                  ? 'bg-white text-navy-900 shadow-sm'
+                  : 'text-blue-100/90 hover:bg-white/10 hover:text-white'
+              }`}
+            >
+              <span className="flex min-w-0 items-center gap-2.5">
+                <CalendarDays className="h-4 w-4 shrink-0" />
+                <span className="truncate">Jadwal Pelajaran</span>
+              </span>
+              {lessonSchedules.length > 0 && (
+                <span
+                  className={`ml-2 shrink-0 font-mono text-xs tabular-nums ${
+                    activeTab === 'schedules' ? 'font-semibold text-navy-700' : 'text-blue-200/80'
+                  }`}
+                >
+                  {lessonSchedules.length}
+                </span>
+              )}
             </button>
           </div>
 
@@ -1227,6 +1313,8 @@ export default function App() {
                   ? 'Buku Kasus Siswa'
                   : activeTab === 'model8355'
                   ? 'Model 8355'
+                  : activeTab === 'schedules'
+                  ? 'Jadwal Pelajaran'
                   : activeTab === 'homeroom'
                   ? 'Pengaturan Wali Kelas'
                   : activeTab === 'custom'
@@ -1234,13 +1322,15 @@ export default function App() {
                   : activeClass}
               </h1>
               <p className="truncate text-xs text-slate-500">
-                {activeTab === 'home' ||
-                activeTab === 'announcements' ||
-                activeTab === 'settings' ||
-                activeTab === 'cases' ||
-                activeTab === 'model8355' ||
-                activeTab === 'homeroom' ||
-                activeTab === 'custom'
+                {activeTab === 'schedules'
+                  ? `${activeClass}${activeTeacher?.name ? ` · Wali Kelas: ${activeTeacher.name}` : ` · ${settings.schoolName}`}`
+                  : activeTab === 'home' ||
+                    activeTab === 'announcements' ||
+                    activeTab === 'settings' ||
+                    activeTab === 'cases' ||
+                    activeTab === 'model8355' ||
+                    activeTab === 'homeroom' ||
+                    activeTab === 'custom'
                   ? settings.schoolName
                   : activeTeacher?.name
                   ? `Wali Kelas: ${activeTeacher.name}`
@@ -1255,6 +1345,7 @@ export default function App() {
             activeTab !== 'settings' &&
             activeTab !== 'cases' &&
             activeTab !== 'model8355' &&
+            activeTab !== 'schedules' &&
             activeTab !== 'homeroom' &&
             activeTab !== 'custom' && (
             <nav
@@ -1431,6 +1522,17 @@ export default function App() {
               <Model8355View
                 allStudents={allStudents}
                 model8355ByStudent={model8355ByStudent}
+                settings={settings}
+                teachersByClass={teachersByClass}
+                activeClass={activeClass}
+                onClassChange={setActiveClass}
+                uid={uid}
+              />
+            )}
+
+            {activeTab === 'schedules' && (
+              <LessonSchedulesView
+                schedules={lessonSchedules}
                 settings={settings}
                 teachersByClass={teachersByClass}
                 activeClass={activeClass}
