@@ -3,9 +3,54 @@ import { DEVELOPER_PHOTO_URL } from '../types';
 
 interface DeveloperBannerProps {
   className?: string;
+  compact?: boolean;
 }
 
-export const DeveloperBanner: React.FC<DeveloperBannerProps> = ({ className = '' }) => {
+export const DeveloperBanner: React.FC<DeveloperBannerProps> = ({
+  className = '',
+  compact = false,
+}) => {
+  if (compact) {
+    return (
+      <section
+        aria-label="Sambutan Pengembang Aplikasi"
+        className={`no-print rounded-xl border border-slate-200 bg-white p-3.5 sm:px-4 sm:py-3.5 ${className}`}
+      >
+        <div className="flex items-start gap-3.5">
+          <div className="h-16 w-14 shrink-0 overflow-hidden rounded-lg border border-navy-100 bg-gradient-to-b from-navy-50 to-slate-100 shadow-xs sm:h-20 sm:w-16">
+            <img
+              src={DEVELOPER_PHOTO_URL}
+              alt="Foto Pengembang Aplikasi TRISWANTO, S.I.P."
+              className="h-full w-full object-cover object-top"
+            />
+          </div>
+
+          <div className="min-w-0 flex-1">
+            <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
+              <p className="text-[11px] font-semibold uppercase tracking-wide text-navy-700">
+                Sambutan Pengembang Aplikasi
+              </p>
+              <span aria-hidden="true" className="hidden text-slate-300 sm:inline">
+                ·
+              </span>
+              <h2 className="text-xs font-bold text-navy-900">TRISWANTO, S.I.P.</h2>
+            </div>
+
+            <p className="mt-1 text-xs leading-relaxed text-slate-600">
+              Alhamdulillahirabbil&apos;alamin, segala puji bagi Tuhan Yang Maha Esa atas rahmat dan
+              karunia-Nya sehingga pengembangan Aplikasi SI-NYIUR (Sistem Informasi Nyiur Melambai)
+              oleh <strong className="font-semibold text-navy-900">TRISWANTO, S.I.P.</strong> dapat
+              terwujud. Inovasi ini menjadi langkah nyata dalam mendorong transformasi digital
+              administrasi sekolah agar lebih tertib, akurat, cepat, dan terintegrasi. Semoga karya
+              ini membawa manfaat luas bagi kemajuan tata kelola pendidikan serta memudahkan seluruh
+              warga sekolah dalam menjalankan tugas sehari-hari.
+            </p>
+          </div>
+        </div>
+      </section>
+    );
+  }
+
   return (
     <section
       aria-label="Sambutan Pengembang Aplikasi"

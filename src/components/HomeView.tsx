@@ -1,7 +1,5 @@
 import React, { useMemo, useState } from 'react';
 import {
-  CalendarCheck2,
-  CalendarOff,
   Compass,
   GraduationCap,
   Mail,
@@ -13,7 +11,6 @@ import {
 } from 'lucide-react';
 import {
   CLASS_LIST,
-  getLocalDateISO,
   SCHOOL_LOGO_URL,
   SCHOOL_VISION_IMAGE_URL,
   type AnnouncementItem,
@@ -24,7 +21,6 @@ import {
   type SchoolSettings,
   type Student,
 } from '../types';
-import { formatIndonesianDateWithDay, getDayHolidayInfo } from '../utils/holidays';
 import { DeveloperBanner } from './DeveloperBanner';
 
 interface HomeViewProps {
@@ -76,17 +72,10 @@ export const HomeView: React.FC<HomeViewProps> = ({
   appConfig,
   allStudents,
   model8355ByStudent = {},
-  customHolidays,
   latestAnnouncement,
   onOpenAnnouncements,
 }) => {
   const [posterZoomOpen, setPosterZoomOpen] = useState(false);
-
-  const todayISO = getLocalDateISO();
-  const todayInfo = useMemo(
-    () => getDayHolidayInfo(todayISO, customHolidays),
-    [todayISO, customHolidays]
-  );
 
   const rombelCounts = useMemo(() => {
     const counts: Record<ClassName, number> = {
@@ -131,40 +120,24 @@ export const HomeView: React.FC<HomeViewProps> = ({
     <section className="space-y-6">
       {/* School Welcome Header Card */}
       <div className="rounded-xl border border-slate-200 bg-white p-5 sm:p-6">
-        <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
-          <div className="flex items-center gap-4">
-            <div className="flex h-16 w-16 shrink-0 items-center justify-center rounded-xl border border-slate-200 bg-white p-1 shadow-xs">
-              <img
-                src={SCHOOL_LOGO_URL}
-                alt="Logo Resmi Sekolah"
-                className="h-full w-full object-contain"
-              />
-            </div>
-            <div>
-              <p className="text-xs font-semibold uppercase tracking-wide text-navy-700">
-                Selamat Datang di Portal {appConfig.appName}
-              </p>
-              <h2 className="mt-0.5 text-lg font-bold text-navy-900 sm:text-xl">
-                {settings.schoolName}
-              </h2>
-              <p className="mt-0.5 text-xs text-slate-500">
-                {settings.schoolAddress} · Tahun Pelajaran {settings.academicYear} · Semester{' '}
-                {settings.semester}
-              </p>
-            </div>
+        <div className="flex items-center gap-4">
+          <div className="flex h-16 w-16 shrink-0 items-center justify-center rounded-xl border border-slate-200 bg-white p-1 shadow-xs">
+            <img
+              src={SCHOOL_LOGO_URL}
+              alt="Logo Resmi Sekolah"
+              className="h-full w-full object-contain"
+            />
           </div>
-
-          <div className="rounded-lg border border-slate-200 bg-slate-50 px-4 py-2.5 text-xs">
-            <div className="flex items-center gap-2 font-semibold text-navy-900">
-              {todayInfo.isHoliday ? (
-                <CalendarOff className="h-4 w-4 text-rose-600" />
-              ) : (
-                <CalendarCheck2 className="h-4 w-4 text-emerald-600" />
-              )}
-              <span>{formatIndonesianDateWithDay(todayISO)}</span>
-            </div>
-            <p className="mt-0.5 text-slate-600">
-              {todayInfo.isHoliday ? `Hari Libur: ${todayInfo.reasons[0]}` : 'Hari Efektif Sekolah'}
+          <div>
+            <p className="text-xs font-semibold uppercase tracking-wide text-navy-700">
+              Selamat Datang di Portal {appConfig.appName}
+            </p>
+            <h2 className="mt-0.5 text-lg font-bold text-navy-900 sm:text-xl">
+              {settings.schoolName}
+            </h2>
+            <p className="mt-0.5 text-xs text-slate-500">
+              {settings.schoolAddress} · Tahun Pelajaran {settings.academicYear} · Semester{' '}
+              {settings.semester}
             </p>
           </div>
         </div>
@@ -200,8 +173,8 @@ export const HomeView: React.FC<HomeViewProps> = ({
         </div>
       )}
 
-      {/* Sambutan Pengembang Aplikasi (Hanya di Tampilan Awal) */}
-      {appConfig.showDeveloperBanner && <DeveloperBanner />}
+      {/* Sambutan Pengembang Aplikasi (Hanya di Tampilan Awal - Versi Ringkas) */}
+      {appConfig.showDeveloperBanner && <DeveloperBanner compact />}
 
       {/* Ringkasan Singkat Sekolah */}
       <div className="grid grid-cols-1 gap-3 lg:grid-cols-2">

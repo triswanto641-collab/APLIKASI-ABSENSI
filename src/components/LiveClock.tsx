@@ -71,16 +71,22 @@ export const LiveClock: React.FC<LiveClockProps> = ({ variant = 'header' }) => {
 
   return (
     <div
-      className="inline-flex h-10 shrink-0 items-center gap-2 rounded-lg border border-slate-200 bg-slate-50 px-3 text-navy-900"
-      title={dateText}
-      aria-label={`Jam saat ini ${timeText} ${zone}`}
+      className="inline-flex h-10 shrink-0 items-center gap-2 whitespace-nowrap rounded-lg border border-slate-200 bg-slate-50 px-3 text-navy-900"
+      title={`${dateText} · ${timeText} ${zone}`}
+      aria-label={`Tanggal dan jam saat ini ${dateText}, pukul ${timeText} ${zone}`}
     >
       <Clock className="h-4 w-4 shrink-0 text-navy-700" />
+      <span className="hidden text-xs font-medium text-slate-600 md:inline">
+        {dateText}
+      </span>
+      <span aria-hidden="true" className="hidden text-slate-300 md:inline">
+        ·
+      </span>
       <span className="font-mono text-sm font-bold tracking-wide tabular-nums text-navy-900">
         {timeText}
       </span>
       {zone && (
-        <span className="hidden font-mono text-[11px] font-semibold text-slate-500 xl:inline">
+        <span className="font-mono text-[11px] font-semibold text-slate-500">
           {zone}
         </span>
       )}

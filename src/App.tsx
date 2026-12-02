@@ -997,8 +997,6 @@ export default function App() {
           </div>
         </div>
 
-        {appConfig.showLiveClock && <LiveClock variant="sidebar" />}
-
         <div className="flex-1 overflow-y-auto px-3 py-4">
           <div className="mb-3 space-y-1">
             <button
