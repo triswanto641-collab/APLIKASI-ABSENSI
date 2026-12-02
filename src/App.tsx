@@ -3,13 +3,17 @@ import { onAuthStateChanged, signInWithPopup, signOut, type User } from 'firebas
 import { collection, doc, onSnapshot, query, where } from 'firebase/firestore';
 import {
   BarChart3,
+  BookMarked,
   BookOpen,
   BookOpenCheck,
+  Boxes,
   Briefcase,
+  Building2,
   CalendarDays,
   ChevronDown,
   ChevronRight,
   ClipboardCheck,
+  Database,
   ExternalLink,
   FileSpreadsheet,
   FileText,
@@ -17,15 +21,16 @@ import {
   Home,
   Layers,
   LogOut,
+  Mail,
   Maximize2,
   Megaphone,
   Minimize2,
   PanelLeft,
   Settings,
-  UserCheck,
   Users,
   X,
 } from 'lucide-react';
+import { AdministrasiSuratView } from './components/AdministrasiSuratView';
 import { AnnouncementsView } from './components/AnnouncementsView';
 import { CustomMenuView } from './components/CustomMenuView';
 import { DailyAttendanceView } from './components/DailyAttendanceView';
@@ -41,22 +46,31 @@ import { OfflineIndicator } from './components/OfflineIndicator';
 import { PrintProvider } from './components/PrintProvider';
 import { PWAInstallButton } from './components/PWAInstallButton';
 import { RecapView } from './components/RecapView';
+import { SarprasView } from './components/SarprasView';
 import { SettingsView } from './components/SettingsView';
 import { StudentCasesView } from './components/StudentCasesView';
 import { StudentsView } from './components/StudentsView';
 import { useToast } from './components/Toast';
-import { auth, db, googleProvider, handleFirestoreError, OperationType } from './firebase';
+import {
+  auth,
+  db,
+  googleProvider,
+  handleFirestoreError,
+  OperationType,
+} from './firebase';
 import { ensureUserProfile } from './services/firestoreService';
 import {
   ADMIN_EMAIL,
+  APP_LOGO_URL,
   CLASS_LIST,
   CLOUDFLARE_DASHBOARD_URL,
   DEFAULT_APP_CONFIG,
   DEFAULT_SCHOOL_SETTINGS,
   getLocalDateISO,
+  LETTER_TYPES,
+  SARPRAS_ROOMS,
   SCHEDULE_DAYS,
   SCHOOL_ID,
-  SCHOOL_LOGO_URL,
   SI_NYIUR_WEB_URL,
   type AnnouncementItem,
   type AppConfig,
@@ -68,8 +82,12 @@ import {
   type HolidayItem,
   type HomeroomTeacher,
   type LessonScheduleItem,
+  type LetterType,
   type Model8355Entry,
+  type SarprasAssetItem,
+  type SarprasRoom,
   type ScheduleDay,
+  type SchoolLetter,
   type SchoolSettings,
   type Student,
   type StudentCase,
@@ -89,8 +107,12 @@ export default function App() {
 
   // Navigation & UI State
   const [activeClass, setActiveClass] = useState<ClassName>(CLASS_LIST[0]);
+  const [activeSarprasRoom, setActiveSarprasRoom] = useState<SarprasRoom>(SARPRAS_ROOMS[0]);
   const [activeTab, setActiveTab] = useState<AppTab>('home');
   const [activeCustomMenuId, setActiveCustomMenuId] = useState<string | null>(null);
+  const [dataMasterOpen, setDataMasterOpen] = useState(false);
+  const [administrasiSekolahOpen, setAdministrasiSekolahOpen] = useState(false);
+  const [administrasiKelasOpen, setAdministrasiKelasOpen] = useState(false);
   const [absensiMenuOpen, setAbsensiMenuOpen] = useState(false);
   const [rombelOpen, setRombelOpen] = useState(false);
   const [extraMenusOpen, setExtraMenusOpen] = useState(false);
@@ -118,6 +140,8 @@ export default function App() {
   const [studentCases, setStudentCases] = useState<StudentCase[]>([]);
   const [model8355ByStudent, setModel8355ByStudent] = useState<Record<string, Model8355Entry>>({});
   const [lessonSchedules, setLessonSchedules] = useState<LessonScheduleItem[]>([]);
+  const [sarprasAssets, setSarprasAssets] = useState<SarprasAssetItem[]>([]);
+  const [schoolLetters, setSchoolLetters] = useState<SchoolLetter[]>([]);
   const [teachersList, setTeachersList] = useState<TeacherItem[]>([]);
   const [teacherAccounts, setTeacherAccounts] = useState<TeacherAccountItem[]>([]);
   const [registeredUsers, setRegisteredUsers] = useState<UserProfile[]>([]);
@@ -168,6 +192,8 @@ export default function App() {
         setStudentCases([]);
         setModel8355ByStudent({});
         setLessonSchedules([]);
+        setSarprasAssets([]);
+        setSchoolLetters([]);
         setTeachersList([]);
         setTeacherAccounts([]);
         setRegisteredUsers([]);
@@ -667,6 +693,97 @@ export default function App() {
       }
     );
 
+    const unsubSarprasAssets = onSnapshot(
+      query(collection(db, 'sarpras_assets'), where('schoolId', '==', SCHOOL_ID)),
+      (snap) => {
+        const list: SarprasAssetItem[] = [];
+        snap.forEach((docSnap) => {
+          const d = docSnap.data();
+          if (!(SARPRAS_ROOMS as readonly string[]).includes(d.room)) return;
+          const createdAtMs =
+            typeof d.createdAt?.toMillis === 'function' ? d.createdAt.toMillis() : 0;
+          const updatedAtMs =
+            typeof d.updatedAt?.toMillis === 'function' ? d.updatedAt.toMillis() : createdAtMs;
+          list.push({
+            id: docSnap.id,
+            schoolId: d.schoolId || SCHOOL_ID,
+            room: d.room as SarprasRoom,
+            assetName: String(d.assetName || ''),
+            quantity: typeof d.quantity === 'number' && d.quantity >= 1 ? d.quantity : 1,
+            condition: d.condition === 'Rusak' ? 'Rusak' : 'Baik',
+            notes: String(d.notes || ''),
+            createdBy: d.createdBy,
+            createdAtMs,
+            updatedAtMs,
+          });
+        });
+        list.sort(
+          (a, b) =>
+            SARPRAS_ROOMS.indexOf(a.room) - SARPRAS_ROOMS.indexOf(b.room) ||
+            a.assetName.localeCompare(b.assetName, 'id')
+        );
+        setSarprasAssets(list);
+      },
+      (error) => {
+        try {
+          handleFirestoreError(error, OperationType.LIST, 'sarpras_assets');
+        } catch (wrapped) {
+          console.warn('Gagal memuat data Sarpras:', wrapped);
+        }
+      }
+    );
+
+    const unsubSchoolLetters = onSnapshot(
+      query(collection(db, 'school_letters'), where('schoolId', '==', SCHOOL_ID)),
+      (snap) => {
+        const list: SchoolLetter[] = [];
+        snap.forEach((docSnap) => {
+          const d = docSnap.data();
+          const createdAtMs =
+            typeof d.createdAt?.toMillis === 'function' ? d.createdAt.toMillis() : 0;
+          const updatedAtMs =
+            typeof d.updatedAt?.toMillis === 'function' ? d.updatedAt.toMillis() : createdAtMs;
+          const letterType: LetterType = (LETTER_TYPES as readonly string[]).includes(d.letterType)
+            ? (d.letterType as LetterType)
+            : 'Surat Masuk';
+          list.push({
+            id: docSnap.id,
+            schoolId: d.schoolId || SCHOOL_ID,
+            letterType,
+            agendaNumber: String(d.agendaNumber || ''),
+            letterNumber: String(d.letterNumber || ''),
+            letterDate: String(d.letterDate || ''),
+            archiveDate: String(d.archiveDate || ''),
+            senderOrRecipient: String(d.senderOrRecipient || ''),
+            subject: String(d.subject || ''),
+            description: String(d.description || ''),
+            fileName: String(d.fileName || ''),
+            fileMimeType: String(d.fileMimeType || ''),
+            fileSizeBytes: typeof d.fileSizeBytes === 'number' ? d.fileSizeBytes : 0,
+            fileDataUrl: String(d.fileDataUrl || ''),
+            archivedByName: String(d.archivedByName || 'Guru / Admin'),
+            createdBy: d.createdBy,
+            createdAtMs,
+            updatedAtMs,
+          });
+        });
+        list.sort(
+          (a, b) =>
+            b.archiveDate.localeCompare(a.archiveDate) ||
+            (b.updatedAtMs || b.createdAtMs || 0) - (a.updatedAtMs || a.createdAtMs || 0) ||
+            b.agendaNumber.localeCompare(a.agendaNumber, 'id')
+        );
+        setSchoolLetters(list);
+      },
+      (error) => {
+        try {
+          handleFirestoreError(error, OperationType.LIST, 'school_letters');
+        } catch (wrapped) {
+          console.warn('Gagal memuat data Administrasi Surat:', wrapped);
+        }
+      }
+    );
+
     const isBootAdmin = Boolean(
       firebaseUser.emailVerified &&
         (firebaseUser.email || '').trim().toLowerCase() === ADMIN_EMAIL
@@ -788,6 +905,8 @@ export default function App() {
       unsubStudentCases();
       unsubModel8355();
       unsubLessonSchedules();
+      unsubSarprasAssets();
+      unsubSchoolLetters();
       unsubSchoolTeachers();
       unsubTeacherAccounts();
       unsubRegisteredUsers();
@@ -834,6 +953,9 @@ export default function App() {
     try {
       await signInWithPopup(auth, googleProvider);
       setActiveTab('home');
+      setDataMasterOpen(false);
+      setAdministrasiSekolahOpen(false);
+      setAdministrasiKelasOpen(false);
       setAbsensiMenuOpen(false);
       setRombelOpen(false);
       showToast('Berhasil masuk dan menyinkronkan data dari Cloud Firestore.', 'success');
@@ -866,30 +988,44 @@ export default function App() {
   const handleLogout = async () => {
     await signOut(auth);
     setActiveTab('home');
+    setDataMasterOpen(false);
+    setAdministrasiSekolahOpen(false);
+    setAdministrasiKelasOpen(false);
     setAbsensiMenuOpen(false);
     setRombelOpen(false);
     showToast('Anda telah keluar dari sesi aplikasi.', 'info');
   };
 
-  const studentCountsByClass = useMemo(() => {
-    const map: Record<string, number> = {};
+  // Sinkronisasi Wali Kelas otomatis dari Data PTK (Rombel Tugas), dengan fallback data homeroom_teachers lama
+  const syncedTeachersByClass = useMemo<Partial<Record<ClassName, HomeroomTeacher>>>(() => {
+    const merged: Partial<Record<ClassName, HomeroomTeacher>> = { ...teachersByClass };
     CLASS_LIST.forEach((cls) => {
-      map[cls] = 0;
-    });
-    allStudents.forEach((s) => {
-      if (map[s.className] !== undefined) {
-        map[s.className]++;
+      const activeAssigned = teachersList.filter(
+        (t) => t.isActive && t.assignedClass === cls && t.name.trim()
+      );
+      if (activeAssigned.length > 0) {
+        const preferred =
+          activeAssigned.find((t) => {
+            const pos = t.position.toLowerCase();
+            return pos.includes('guru kelas') || pos.includes('wali');
+          }) || activeAssigned[0];
+        merged[cls] = {
+          schoolId: SCHOOL_ID,
+          className: cls,
+          name: preferred.name.trim(),
+          nip: preferred.nip.trim(),
+        };
       }
     });
-    return map;
-  }, [allStudents]);
+    return merged;
+  }, [teachersByClass, teachersList]);
 
   const activeClassStudents = useMemo(
     () => allStudents.filter((s) => s.className === activeClass),
     [allStudents, activeClass]
   );
 
-  const activeTeacher = teachersByClass[activeClass];
+  const activeTeacher = syncedTeachersByClass[activeClass];
 
   const visibleCustomMenus = useMemo(
     () => customMenus.filter((m) => m.isVisible),
@@ -970,10 +1106,10 @@ export default function App() {
         <div className="flex items-center justify-between border-b border-white/10 px-5 py-4">
           <div className="min-w-0">
             <div className="flex items-center gap-3">
-              <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-white p-0.5 shadow-sm ring-1 ring-white/25">
+              <div className="flex h-10 w-10 shrink-0 items-center justify-center overflow-hidden rounded-lg bg-white p-0.5 shadow-sm ring-1 ring-white/25">
                 <img
-                  src={SCHOOL_LOGO_URL}
-                  alt="Logo Resmi Sekolah"
+                  src={APP_LOGO_URL}
+                  alt="Logo Aplikasi SI-NYIUR"
                   className="h-full w-full object-contain"
                 />
               </div>
@@ -1049,94 +1185,22 @@ export default function App() {
           </div>
 
           <div className="mb-3 space-y-1">
-            <div className="mb-1.5 px-2 text-xs font-medium text-blue-200/70">
-              Data Master
-            </div>
             <button
               type="button"
-              onClick={() => {
-                setActiveTab('ptk');
-                setActiveCustomMenuId(null);
-                setMobileSidebarOpen(false);
-              }}
+              onClick={() => setDataMasterOpen((prev) => !prev)}
+              aria-expanded={dataMasterOpen}
               className={`flex w-full items-center justify-between rounded-lg px-3 py-2.5 text-left text-sm font-medium transition-colors ${
-                activeTab === 'ptk'
-                  ? 'bg-white text-navy-900 shadow-sm'
-                  : 'text-blue-100/90 hover:bg-white/10 hover:text-white'
-              }`}
-            >
-              <span className="flex min-w-0 items-center gap-2.5">
-                <Briefcase className="h-4 w-4 shrink-0" />
-                <span className="truncate">PTK</span>
-              </span>
-              {teachersList.length > 0 && (
-                <span
-                  className={`ml-2 shrink-0 font-mono text-xs tabular-nums ${
-                    activeTab === 'ptk' ? 'font-semibold text-navy-700' : 'text-blue-200/80'
-                  }`}
-                >
-                  {teachersList.length}
-                </span>
-              )}
-            </button>
-
-            <button
-              type="button"
-              onClick={() => {
-                setActiveTab('master-students');
-                setActiveCustomMenuId(null);
-                setMobileSidebarOpen(false);
-              }}
-              className={`flex w-full items-center justify-between rounded-lg px-3 py-2.5 text-left text-sm font-medium transition-colors ${
-                activeTab === 'master-students'
-                  ? 'bg-white text-navy-900 shadow-sm'
-                  : 'text-blue-100/90 hover:bg-white/10 hover:text-white'
-              }`}
-            >
-              <span className="flex min-w-0 items-center gap-2.5">
-                <BookOpenCheck className="h-4 w-4 shrink-0" />
-                <span className="truncate">Siswa</span>
-              </span>
-              {allStudents.length > 0 && (
-                <span
-                  className={`ml-2 shrink-0 font-mono text-xs tabular-nums ${
-                    activeTab === 'master-students'
-                      ? 'font-semibold text-navy-700'
-                      : 'text-blue-200/80'
-                  }`}
-                >
-                  {allStudents.length}
-                </span>
-              )}
-            </button>
-          </div>
-
-          <div className="mb-3 space-y-1.5 border-t border-white/10 pt-3">
-            <div className="mb-1.5 px-2 text-xs font-medium text-blue-200/70">
-              Administrasi Sekolah
-            </div>
-
-            <div>
-            <button
-              type="button"
-              onClick={() => setAbsensiMenuOpen((prev) => !prev)}
-              aria-expanded={absensiMenuOpen}
-              className={`flex w-full items-center justify-between rounded-lg px-3 py-2.5 text-left text-sm font-medium transition-colors ${
-                absensiMenuOpen ||
-                activeTab === 'homeroom' ||
-                activeTab === 'daily' ||
-                activeTab === 'recap' ||
-                activeTab === 'students'
+                dataMasterOpen || activeTab === 'ptk' || activeTab === 'master-students'
                   ? 'bg-white/10 text-white'
                   : 'text-blue-100/90 hover:bg-white/10 hover:text-white'
               }`}
             >
               <span className="flex items-center gap-2.5 truncate">
-                <ClipboardCheck className="h-4 w-4 shrink-0" />
-                <span className="truncate">Absensi</span>
+                <Database className="h-4 w-4 shrink-0" />
+                <span className="truncate">Data Master</span>
               </span>
               <span className="ml-2 flex shrink-0 items-center text-blue-200/80">
-                {absensiMenuOpen ? (
+                {dataMasterOpen ? (
                   <ChevronDown className="h-4 w-4" />
                 ) : (
                   <ChevronRight className="h-4 w-4" />
@@ -1144,32 +1208,183 @@ export default function App() {
               </span>
             </button>
 
-            {absensiMenuOpen && (
-              <div className="mt-1.5 ml-2 space-y-1.5 border-l border-white/15 pl-2.5">
+            {dataMasterOpen && (
+              <div className="mt-1.5 ml-2 space-y-1 border-l border-white/15 pl-2.5">
                 <button
                   type="button"
                   onClick={() => {
-                    setActiveTab('homeroom');
+                    setActiveTab('ptk');
                     setActiveCustomMenuId(null);
                     setMobileSidebarOpen(false);
                   }}
                   className={`flex w-full items-center gap-2.5 rounded-lg px-3 py-2 text-left text-sm font-medium transition-colors ${
-                    activeTab === 'homeroom'
+                    activeTab === 'ptk'
                       ? 'bg-white text-navy-900 shadow-sm'
                       : 'text-blue-100/90 hover:bg-white/10 hover:text-white'
                   }`}
                 >
-                  <UserCheck className="h-4 w-4 shrink-0" />
-                  <span className="truncate">Pengaturan Wali Kelas</span>
+                  <Briefcase className="h-4 w-4 shrink-0" />
+                  <span className="truncate">PTK</span>
                 </button>
 
+                <button
+                  type="button"
+                  onClick={() => {
+                    setActiveTab('master-students');
+                    setActiveCustomMenuId(null);
+                    setMobileSidebarOpen(false);
+                  }}
+                  className={`flex w-full items-center gap-2.5 rounded-lg px-3 py-2 text-left text-sm font-medium transition-colors ${
+                    activeTab === 'master-students'
+                      ? 'bg-white text-navy-900 shadow-sm'
+                      : 'text-blue-100/90 hover:bg-white/10 hover:text-white'
+                  }`}
+                >
+                  <BookOpenCheck className="h-4 w-4 shrink-0" />
+                  <span className="truncate">Siswa</span>
+                </button>
+              </div>
+            )}
+          </div>
+
+          <div className="mb-3 space-y-1 border-t border-white/10 pt-3">
+            <button
+              type="button"
+              onClick={() => setAdministrasiSekolahOpen((prev) => !prev)}
+              aria-expanded={administrasiSekolahOpen}
+              className={`flex w-full items-center justify-between rounded-lg px-3 py-2.5 text-left text-sm font-medium transition-colors ${
+                administrasiSekolahOpen ||
+                activeTab === 'model8355' ||
+                activeTab === 'schedules' ||
+                activeTab === 'sarpras' ||
+                activeTab === 'letters'
+                  ? 'bg-white/10 text-white'
+                  : 'text-blue-100/90 hover:bg-white/10 hover:text-white'
+              }`}
+            >
+              <span className="flex items-center gap-2.5 truncate">
+                <Building2 className="h-4 w-4 shrink-0" />
+                <span className="truncate">Administrasi Sekolah</span>
+              </span>
+              <span className="ml-2 flex shrink-0 items-center text-blue-200/80">
+                {administrasiSekolahOpen ? (
+                  <ChevronDown className="h-4 w-4" />
+                ) : (
+                  <ChevronRight className="h-4 w-4" />
+                )}
+              </span>
+            </button>
+
+            {administrasiSekolahOpen && (
+              <div className="mt-1.5 ml-2 space-y-1 border-l border-white/15 pl-2.5">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setActiveTab('model8355');
+                    setActiveCustomMenuId(null);
+                    setMobileSidebarOpen(false);
+                  }}
+                  className={`flex w-full items-center gap-2.5 rounded-lg px-3 py-2 text-left text-sm font-medium transition-colors ${
+                    activeTab === 'model8355'
+                      ? 'bg-white text-navy-900 shadow-sm'
+                      : 'text-blue-100/90 hover:bg-white/10 hover:text-white'
+                  }`}
+                >
+                  <FileSpreadsheet className="h-4 w-4 shrink-0" />
+                  <span className="truncate">Model 8355</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    setActiveTab('schedules');
+                    setActiveCustomMenuId(null);
+                    setMobileSidebarOpen(false);
+                  }}
+                  className={`flex w-full items-center gap-2.5 rounded-lg px-3 py-2 text-left text-sm font-medium transition-colors ${
+                    activeTab === 'schedules'
+                      ? 'bg-white text-navy-900 shadow-sm'
+                      : 'text-blue-100/90 hover:bg-white/10 hover:text-white'
+                  }`}
+                >
+                  <CalendarDays className="h-4 w-4 shrink-0" />
+                  <span className="truncate">Jadwal Pelajaran</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    setActiveTab('sarpras');
+                    setActiveCustomMenuId(null);
+                    setMobileSidebarOpen(false);
+                  }}
+                  className={`flex w-full items-center gap-2.5 rounded-lg px-3 py-2 text-left text-sm font-medium transition-colors ${
+                    activeTab === 'sarpras'
+                      ? 'bg-white text-navy-900 shadow-sm'
+                      : 'text-blue-100/90 hover:bg-white/10 hover:text-white'
+                  }`}
+                >
+                  <Boxes className="h-4 w-4 shrink-0" />
+                  <span className="truncate">Sarpras</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    setActiveTab('letters');
+                    setActiveCustomMenuId(null);
+                    setMobileSidebarOpen(false);
+                  }}
+                  className={`flex w-full items-center gap-2.5 rounded-lg px-3 py-2 text-left text-sm font-medium transition-colors ${
+                    activeTab === 'letters'
+                      ? 'bg-white text-navy-900 shadow-sm'
+                      : 'text-blue-100/90 hover:bg-white/10 hover:text-white'
+                  }`}
+                >
+                  <Mail className="h-4 w-4 shrink-0" />
+                  <span className="truncate">Administrasi Surat</span>
+                </button>
+              </div>
+            )}
+          </div>
+
+          <div className="mb-3 space-y-1 border-t border-white/10 pt-3">
+            <button
+              type="button"
+              onClick={() => setAdministrasiKelasOpen((prev) => !prev)}
+              aria-expanded={administrasiKelasOpen}
+              className={`flex w-full items-center justify-between rounded-lg px-3 py-2.5 text-left text-sm font-medium transition-colors ${
+                administrasiKelasOpen ||
+                activeTab === 'daily' ||
+                activeTab === 'recap' ||
+                activeTab === 'students' ||
+                activeTab === 'cases'
+                  ? 'bg-white/10 text-white'
+                  : 'text-blue-100/90 hover:bg-white/10 hover:text-white'
+              }`}
+            >
+              <span className="flex items-center gap-2.5 truncate">
+                <BookMarked className="h-4 w-4 shrink-0" />
+                <span className="truncate">Administrasi Kelas</span>
+              </span>
+              <span className="ml-2 flex shrink-0 items-center text-blue-200/80">
+                {administrasiKelasOpen ? (
+                  <ChevronDown className="h-4 w-4" />
+                ) : (
+                  <ChevronRight className="h-4 w-4" />
+                )}
+              </span>
+            </button>
+
+            {administrasiKelasOpen && (
+              <div className="mt-1.5 ml-2 space-y-1.5 border-l border-white/15 pl-2.5">
                 <div>
                   <button
                     type="button"
-                    onClick={() => setRombelOpen((prev) => !prev)}
-                    aria-expanded={rombelOpen}
+                    onClick={() => setAbsensiMenuOpen((prev) => !prev)}
+                    aria-expanded={absensiMenuOpen}
                     className={`flex w-full items-center justify-between rounded-lg px-3 py-2 text-left text-sm font-medium transition-colors ${
-                      rombelOpen ||
+                      absensiMenuOpen ||
                       activeTab === 'daily' ||
                       activeTab === 'recap' ||
                       activeTab === 'students'
@@ -1178,12 +1393,11 @@ export default function App() {
                     }`}
                   >
                     <span className="flex items-center gap-2.5 truncate">
-                      <GraduationCap className="h-4 w-4 shrink-0" />
-                      <span className="truncate">{appConfig.rombelLabel}</span>
+                      <ClipboardCheck className="h-4 w-4 shrink-0" />
+                      <span className="truncate">Absensi</span>
                     </span>
-                    <span className="ml-2 flex shrink-0 items-center gap-1.5 text-blue-200/80">
-                      <span className="font-mono text-xs tabular-nums">{CLASS_LIST.length}</span>
-                      {rombelOpen ? (
+                    <span className="ml-2 flex shrink-0 items-center text-blue-200/80">
+                      {absensiMenuOpen ? (
                         <ChevronDown className="h-4 w-4" />
                       ) : (
                         <ChevronRight className="h-4 w-4" />
@@ -1191,134 +1405,116 @@ export default function App() {
                     </span>
                   </button>
 
-                  {rombelOpen && (
-                    <nav
-                      className="mt-1.5 ml-2 space-y-1 border-l border-white/15 pl-2.5"
-                      aria-label="Daftar Kelas 1 A sampai 6 B"
-                    >
-                      {CLASS_LIST.map((cls) => {
-                        const isSelectedClass = cls === activeClass;
-                        const isHighlighted =
-                          isSelectedClass &&
-                          activeTab !== 'settings' &&
-                          activeTab !== 'cases' &&
-                          activeTab !== 'model8355' &&
-                          activeTab !== 'schedules' &&
-                          activeTab !== 'homeroom' &&
-                          activeTab !== 'home' &&
-                          activeTab !== 'announcements' &&
-                          activeTab !== 'ptk' &&
-                          activeTab !== 'master-students' &&
-                          activeTab !== 'custom';
-                        const count = studentCountsByClass[cls] || 0;
-                        return (
-                          <button
-                            key={cls}
-                            type="button"
-                            onClick={() => {
-                              setActiveClass(cls);
-                              setActiveCustomMenuId(null);
-                              if (
-                                activeTab === 'settings' ||
-                                activeTab === 'cases' ||
-                                activeTab === 'model8355' ||
-                                activeTab === 'schedules' ||
-                                activeTab === 'homeroom' ||
-                                activeTab === 'home' ||
-                                activeTab === 'announcements' ||
-                                activeTab === 'ptk' ||
-                                activeTab === 'master-students' ||
-                                activeTab === 'custom'
-                              ) {
-                                setActiveTab('daily');
-                              }
-                              setMobileSidebarOpen(false);
-                            }}
-                            className={`flex w-full items-center justify-between rounded-lg px-3 py-2 text-left text-sm font-medium transition-colors ${
-                              isHighlighted
-                                ? 'bg-white text-navy-900 shadow-sm'
-                                : 'text-blue-100/85 hover:bg-white/10 hover:text-white'
-                            }`}
+                  {absensiMenuOpen && (
+                    <div className="mt-1.5 ml-2 space-y-1.5 border-l border-white/15 pl-2.5">
+                      <div>
+                        <button
+                          type="button"
+                          onClick={() => setRombelOpen((prev) => !prev)}
+                          aria-expanded={rombelOpen}
+                          className={`flex w-full items-center justify-between rounded-lg px-3 py-2 text-left text-sm font-medium transition-colors ${
+                            rombelOpen ||
+                            activeTab === 'daily' ||
+                            activeTab === 'recap' ||
+                            activeTab === 'students'
+                              ? 'bg-white/10 text-white'
+                              : 'text-blue-100/90 hover:bg-white/10 hover:text-white'
+                          }`}
+                        >
+                          <span className="flex items-center gap-2.5 truncate">
+                            <GraduationCap className="h-4 w-4 shrink-0" />
+                            <span className="truncate">{appConfig.rombelLabel}</span>
+                          </span>
+                          <span className="ml-2 flex shrink-0 items-center text-blue-200/80">
+                            {rombelOpen ? (
+                              <ChevronDown className="h-4 w-4" />
+                            ) : (
+                              <ChevronRight className="h-4 w-4" />
+                            )}
+                          </span>
+                        </button>
+
+                        {rombelOpen && (
+                          <nav
+                            className="mt-1.5 ml-2 space-y-1 border-l border-white/15 pl-2.5"
+                            aria-label="Daftar Kelas 1 A sampai 6 B"
                           >
-                            <span className="truncate">{cls}</span>
-                            <span
-                              className={`ml-2 shrink-0 font-mono text-xs tabular-nums ${
-                                isHighlighted ? 'font-semibold text-navy-700' : 'text-blue-200/70'
-                              }`}
-                            >
-                              {count}
-                            </span>
-                          </button>
-                        );
-                      })}
-                    </nav>
+                            {CLASS_LIST.map((cls) => {
+                              const isSelectedClass = cls === activeClass;
+                              const isHighlighted =
+                                isSelectedClass &&
+                                activeTab !== 'settings' &&
+                                activeTab !== 'cases' &&
+                                activeTab !== 'model8355' &&
+                                activeTab !== 'schedules' &&
+                                activeTab !== 'sarpras' &&
+                                activeTab !== 'letters' &&
+                                activeTab !== 'homeroom' &&
+                                activeTab !== 'home' &&
+                                activeTab !== 'announcements' &&
+                                activeTab !== 'ptk' &&
+                                activeTab !== 'master-students' &&
+                                activeTab !== 'custom';
+                              return (
+                                <button
+                                  key={cls}
+                                  type="button"
+                                  onClick={() => {
+                                    setActiveClass(cls);
+                                    setActiveCustomMenuId(null);
+                                    if (
+                                      activeTab === 'settings' ||
+                                      activeTab === 'cases' ||
+                                      activeTab === 'model8355' ||
+                                      activeTab === 'schedules' ||
+                                      activeTab === 'sarpras' ||
+                                      activeTab === 'letters' ||
+                                      activeTab === 'homeroom' ||
+                                      activeTab === 'home' ||
+                                      activeTab === 'announcements' ||
+                                      activeTab === 'ptk' ||
+                                      activeTab === 'master-students' ||
+                                      activeTab === 'custom'
+                                    ) {
+                                      setActiveTab('daily');
+                                    }
+                                    setMobileSidebarOpen(false);
+                                  }}
+                                  className={`flex w-full items-center rounded-lg px-3 py-2 text-left text-sm font-medium transition-colors ${
+                                    isHighlighted
+                                      ? 'bg-white text-navy-900 shadow-sm'
+                                      : 'text-blue-100/85 hover:bg-white/10 hover:text-white'
+                                  }`}
+                                >
+                                  <span className="truncate">{cls}</span>
+                                </button>
+                              );
+                            })}
+                          </nav>
+                        )}
+                      </div>
+                    </div>
                   )}
                 </div>
-              </div>
-            )}
-          </div>
 
-            <button
-              type="button"
-              onClick={() => {
-                setActiveTab('cases');
-                setActiveCustomMenuId(null);
-                setMobileSidebarOpen(false);
-              }}
-              className={`flex w-full items-center justify-between rounded-lg px-3 py-2.5 text-left text-sm font-medium transition-colors ${
-                activeTab === 'cases'
-                  ? 'bg-white text-navy-900 shadow-sm'
-                  : 'text-blue-100/90 hover:bg-white/10 hover:text-white'
-              }`}
-            >
-              <span className="flex min-w-0 items-center gap-2.5">
-                <BookOpen className="h-4 w-4 shrink-0" />
-                <span className="truncate">Buku Kasus Siswa</span>
-              </span>
-              {studentCases.length > 0 && (
-                <span
-                  className={`ml-2 shrink-0 font-mono text-xs tabular-nums ${
-                    activeTab === 'cases' ? 'font-semibold text-navy-700' : 'text-blue-200/80'
+                <button
+                  type="button"
+                  onClick={() => {
+                    setActiveTab('cases');
+                    setActiveCustomMenuId(null);
+                    setMobileSidebarOpen(false);
+                  }}
+                  className={`flex w-full items-center gap-2.5 rounded-lg px-3 py-2 text-left text-sm font-medium transition-colors ${
+                    activeTab === 'cases'
+                      ? 'bg-white text-navy-900 shadow-sm'
+                      : 'text-blue-100/90 hover:bg-white/10 hover:text-white'
                   }`}
                 >
-                  {studentCases.length}
-                </span>
-              )}
-            </button>
-
-            <button
-              type="button"
-              onClick={() => {
-                setActiveTab('model8355');
-                setActiveCustomMenuId(null);
-                setMobileSidebarOpen(false);
-              }}
-              className={`flex w-full items-center gap-2.5 rounded-lg px-3 py-2.5 text-left text-sm font-medium transition-colors ${
-                activeTab === 'model8355'
-                  ? 'bg-white text-navy-900 shadow-sm'
-                  : 'text-blue-100/90 hover:bg-white/10 hover:text-white'
-              }`}
-            >
-              <FileSpreadsheet className="h-4 w-4 shrink-0" />
-              <span className="truncate">Model 8355</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => {
-                setActiveTab('schedules');
-                setActiveCustomMenuId(null);
-                setMobileSidebarOpen(false);
-              }}
-              className={`flex w-full items-center gap-2.5 rounded-lg px-3 py-2.5 text-left text-sm font-medium transition-colors ${
-                activeTab === 'schedules'
-                  ? 'bg-white text-navy-900 shadow-sm'
-                  : 'text-blue-100/90 hover:bg-white/10 hover:text-white'
-              }`}
-            >
-              <CalendarDays className="h-4 w-4 shrink-0" />
-              <span className="truncate">Jadwal Pelajaran</span>
-            </button>
+                  <BookOpen className="h-4 w-4 shrink-0" />
+                  <span className="truncate">Buku Kasus Siswa</span>
+                </button>
+              </div>
+            )}
           </div>
 
           {/* Slot Tersendiri: Menu Tambahan (Terpisah dari Administrasi Sekolah) */}
@@ -1516,6 +1712,10 @@ export default function App() {
                   ? 'Model 8355'
                   : activeTab === 'schedules'
                   ? 'Jadwal Pelajaran'
+                  : activeTab === 'sarpras'
+                  ? 'Sarpras (Sarana & Prasarana)'
+                  : activeTab === 'letters'
+                  ? 'Administrasi Surat'
                   : activeTab === 'homeroom'
                   ? 'Pengaturan Wali Kelas'
                   : activeTab === 'custom'
@@ -1525,6 +1725,10 @@ export default function App() {
               <p className="truncate text-xs text-slate-500">
                 {activeTab === 'schedules'
                   ? `${activeClass}${activeTeacher?.name ? ` · Wali Kelas: ${activeTeacher.name}` : ` · ${settings.schoolName}`}`
+                  : activeTab === 'sarpras'
+                  ? `${activeSarprasRoom} · ${settings.schoolName}`
+                  : activeTab === 'letters'
+                  ? `Arsip Surat Masuk, Keluar & Lainnya · ${settings.schoolName}`
                   : activeTab === 'ptk'
                   ? `Pendidik & Tenaga Kependidikan (Guru / Staf) · ${settings.schoolName}`
                   : activeTab === 'master-students'
@@ -1539,7 +1743,7 @@ export default function App() {
                   ? settings.schoolName
                   : activeTeacher?.name
                   ? `Wali Kelas: ${activeTeacher.name}`
-                  : 'Wali Kelas: Belum diatur (isi di Pengaturan Wali Kelas)'}
+                  : 'Wali Kelas: Belum diatur (atur Rombel Tugas di Data Master > PTK)'}
               </p>
             </div>
           </div>
@@ -1553,6 +1757,8 @@ export default function App() {
             activeTab !== 'cases' &&
             activeTab !== 'model8355' &&
             activeTab !== 'schedules' &&
+            activeTab !== 'sarpras' &&
+            activeTab !== 'letters' &&
             activeTab !== 'homeroom' &&
             activeTab !== 'custom' && (
             <nav
@@ -1645,7 +1851,7 @@ export default function App() {
                 allStudents={allStudents}
                 model8355ByStudent={model8355ByStudent}
                 settings={settings}
-                teachersByClass={teachersByClass}
+                teachersByClass={syncedTeachersByClass}
                 uid={uid}
               />
             )}
@@ -1706,6 +1912,11 @@ export default function App() {
                 settings={settings}
                 teacher={activeTeacher}
                 uid={uid}
+                onGoToMasterStudents={() => {
+                  setDataMasterOpen(true);
+                  setActiveTab('master-students');
+                  setActiveCustomMenuId(null);
+                }}
               />
             )}
 
@@ -1718,7 +1929,7 @@ export default function App() {
                 customMenus={customMenus}
                 isAdmin={isAdmin}
                 isBootstrappedAdmin={isBootstrappedAdmin}
-                teachersByClass={teachersByClass}
+                teachersByClass={syncedTeachersByClass}
                 teachersList={teachersList}
                 teacherAccounts={teacherAccounts}
                 registeredUsers={registeredUsers}
@@ -1731,7 +1942,7 @@ export default function App() {
 
             {activeTab === 'homeroom' && (
               <HomeroomSettingsView
-                teachersByClass={teachersByClass}
+                teachersByClass={syncedTeachersByClass}
                 existingTeacherClasses={existingTeacherClasses}
                 uid={uid}
               />
@@ -1754,10 +1965,15 @@ export default function App() {
                 allStudents={allStudents}
                 model8355ByStudent={model8355ByStudent}
                 settings={settings}
-                teachersByClass={teachersByClass}
+                teachersByClass={syncedTeachersByClass}
                 activeClass={activeClass}
                 onClassChange={setActiveClass}
                 uid={uid}
+                onGoToMasterStudents={() => {
+                  setDataMasterOpen(true);
+                  setActiveTab('master-students');
+                  setActiveCustomMenuId(null);
+                }}
               />
             )}
 
@@ -1765,9 +1981,30 @@ export default function App() {
               <LessonSchedulesView
                 schedules={lessonSchedules}
                 settings={settings}
-                teachersByClass={teachersByClass}
+                teachersByClass={syncedTeachersByClass}
                 activeClass={activeClass}
                 onClassChange={setActiveClass}
+                uid={uid}
+              />
+            )}
+
+            {activeTab === 'sarpras' && (
+              <SarprasView
+                assets={sarprasAssets}
+                settings={settings}
+                teachersByClass={syncedTeachersByClass}
+                activeRoom={activeSarprasRoom}
+                onRoomChange={setActiveSarprasRoom}
+                uid={uid}
+              />
+            )}
+
+            {activeTab === 'letters' && (
+              <AdministrasiSuratView
+                letters={schoolLetters}
+                settings={settings}
+                userEmail={firebaseUser.email || ''}
+                archivedByName={userProfile?.displayName || firebaseUser.displayName || 'Guru / Admin'}
                 uid={uid}
               />
             )}

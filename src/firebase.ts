@@ -13,6 +13,10 @@ import firebaseConfig from '../firebase-applet-config.json';
 
 const app = initializeApp(firebaseConfig);
 
+export const FIRESTORE_DATABASE_ID =
+  (firebaseConfig as { firestoreDatabaseId?: string }).firestoreDatabaseId ||
+  'ai-studio-sistemabsensisis-99c199b3-a929-49e8-ab34-13e8dd1acb40';
+
 function createFirestoreInstance(): Firestore {
   try {
     return initializeFirestore(
@@ -23,7 +27,7 @@ function createFirestoreInstance(): Firestore {
           tabManager: persistentMultipleTabManager(),
         }),
       },
-      firebaseConfig.firestoreDatabaseId
+      FIRESTORE_DATABASE_ID
     );
   } catch {
     try {
@@ -32,10 +36,10 @@ function createFirestoreInstance(): Firestore {
         {
           experimentalAutoDetectLongPolling: true,
         },
-        firebaseConfig.firestoreDatabaseId
+        FIRESTORE_DATABASE_ID
       );
     } catch {
-      return getFirestore(app, firebaseConfig.firestoreDatabaseId);
+      return getFirestore(app, FIRESTORE_DATABASE_ID);
     }
   }
 }

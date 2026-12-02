@@ -19,6 +19,7 @@ export default defineConfig(() => {
         registerType: 'autoUpdate',
         includeAssets: [
           'assets/aistudio/logo_baru_sd_2_e4a73bd9.png',
+          'assets/aistudio/Gemini_Generated_Image_8jror08jror08jro_fca0fa24.jpeg',
           'assets/aistudio/11111111111111_2b5757cb.png',
           'assets/aistudio/WhatsApp_Image_2026-11-06_at_10.44.17_e048538d.jpeg',
           'icon.svg',
@@ -72,7 +73,7 @@ export default defineConfig(() => {
             /^\/dev-sw\.js/,
           ],
           globPatterns: ['**/*.{js,css,html,ico,png,svg,woff,woff2}'],
-          maximumFileSizeToCacheInBytes: 5 * 1024 * 1024,
+          maximumFileSizeToCacheInBytes: 10 * 1024 * 1024,
           runtimeCaching: [
             {
               urlPattern: /\/version\.json(\?.*)?$/i,

@@ -1,6 +1,6 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
-  FileDown,
+  BookOpenCheck,
   FileSpreadsheet,
   FileText,
   FolderOpen,
@@ -8,14 +8,10 @@ import {
   Printer,
   Save,
   Search,
-  Upload,
   X,
 } from 'lucide-react';
 import * as XLSX from 'xlsx';
-import {
-  importModel8355Batch,
-  upsertModel8355EntryInFirestore,
-} from '../services/firestoreService';
+import { upsertModel8355EntryInFirestore } from '../services/firestoreService';
 import {
   calculateAgeDetail,
   CLASS_LIST,
@@ -28,12 +24,10 @@ import {
   type SchoolSettings,
   type Student,
 } from '../types';
-import { parseStudentExcelBuffer } from '../utils/excelStudentParser';
 import {
   exportModel8355ClassPdfF4,
   exportModel8355SummaryPdfF4,
 } from '../utils/model8355Pdf';
-import { ConfirmModal, type ConfirmModalButton } from './ConfirmModal';
 import { usePrint } from './PrintProvider';
 import { SignatureBlock } from './SignatureBlock';
 import { useToast } from './Toast';
@@ -46,6 +40,7 @@ interface Model8355ViewProps {
   activeClass: ClassName;
   onClassChange: (cls: ClassName) => void;
   uid: string;
+  onGoToMasterStudents?: () => void;
 }
 
 const RELIGION_OPTIONS = [
@@ -65,23 +60,15 @@ export const Model8355View: React.FC<Model8355ViewProps> = ({
   activeClass,
   onClassChange,
   uid,
+  onGoToMasterStudents,
 }) => {
   const { showToast } = useToast();
   const { printDocument } = usePrint();
-  const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   const [viewMode, setViewMode] = useState<'class' | 'summary'>('class');
   const [searchQuery, setSearchQuery] = useState('');
   const [todayIso, setTodayIso] = useState<string>(() => getLocalDateISO());
-  const [importing, setImporting] = useState(false);
   const [exportingPdf, setExportingPdf] = useState(false);
-
-  const [confirmState, setConfirmState] = useState<{
-    open: boolean;
-    title: string;
-    message: React.ReactNode;
-    buttons: ConfirmModalButton[];
-  }>({ open: false, title: '', message: null, buttons: [] });
 
   // Keep running calendar date updated automatically (e.g., across midnight)
   useEffect(() => {
@@ -244,178 +231,6 @@ export const Model8355View: React.FC<Model8355ViewProps> = ({
     if (g === 'L') return 'Laki-laki';
     if (g === 'P') return 'Perempuan';
     return '-';
-  };
-
-  const handleDownloadTemplate = () => {
-    const aoa: Array<Array<string | number>> = [
-      [
-        'No',
-        'Nama',
-        'NIS',
-        'Jenis Kelamin',
-        'NISN',
-        'Tempat Lahir',
-        'Tanggal Lahir (Tahun-Bulan-Tanggal)',
-        'NIK',
-        'Agama',
-        'Alamat',
-        'Nama Ayah',
-        'Nama Ibu',
-      ],
-      [
-        1,
-        'Aisyah Putri Rahmawati',
-        '2026001',
-        'P',
-        '0154829101',
-        'Manado',
-        '2018-05-14',
-        '7171015405180001',
-        'Islam',
-        'Jl. Sam Ratulangi No. 12',
-        'Ahmad Rahmat',
-        'Siti Aminah',
-      ],
-      [
-        2,
-        'Bagas Pratama Putra',
-        '2026002',
-        'L',
-        '0154829102',
-        'Bitung',
-        '2018-08-21',
-        '7172012108180002',
-        'Kristen',
-        'Jl. Yos Sudarso No. 45',
-        'Hendra Putra',
-        'Maria Magdalena',
-      ],
-      [
-        3,
-        'Citra Dewi Lestari',
-        '2026003',
-        'P',
-        '0154829103',
-        'Tomohon',
-        '2018-11-03',
-        '7173014311180003',
-        'Katolik',
-        'Kel. Matani II Lingk. III',
-        'Yosef Wijaya',
-        'Theresia Lestari',
-      ],
-    ];
-    const wb = XLSX.utils.book_new();
-    const ws = XLSX.utils.aoa_to_sheet(aoa);
-    ws['!cols'] = [
-      { wch: 5 },
-      { wch: 26 },
-      { wch: 13 },
-      { wch: 15 },
-      { wch: 15 },
-      { wch: 16 },
-      { wch: 26 },
-      { wch: 20 },
-      { wch: 12 },
-      { wch: 28 },
-      { wch: 22 },
-      { wch: 22 },
-    ];
-    XLSX.utils.book_append_sheet(wb, ws, 'Template Model 8355');
-    XLSX.writeFile(wb, 'Template_Model_8355_Siswa.xlsx');
-    showToast('Template Excel Model 8355 berhasil diunduh.', 'success');
-  };
-
-  const handleExcelFile = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    e.target.value = '';
-    if (!file) return;
-
-    const reader = new FileReader();
-    reader.onerror = () => {
-      showToast('Gagal membaca file Excel dari perangkat.', 'error');
-    };
-    reader.onload = async (ev) => {
-      try {
-        const buffer = ev.target?.result;
-        if (!(buffer instanceof ArrayBuffer)) {
-          showToast('File Excel tidak dapat dibaca.', 'error');
-          return;
-        }
-        const { rows: parsedRows } = parseStudentExcelBuffer(buffer, file.name);
-
-        const existingIds = new Set(Object.keys(model8355ByStudent));
-        const runImport = async (mode: 'append' | 'replace') => {
-          setImporting(true);
-          try {
-            const res = await importModel8355Batch({
-              className: activeClass,
-              rows: parsedRows,
-              mode,
-              existingClassStudents: classStudents,
-              existingModel8355Ids: existingIds,
-              uid,
-            });
-            if (mode === 'replace') {
-              showToast(
-                `Data Model 8355 ${activeClass} diperbarui (${res.createdCount} siswa diimpor).`,
-                'success'
-              );
-            } else {
-              showToast(
-                `Import selesai di ${activeClass}: ${res.createdCount} siswa baru ditambahkan, ${res.updatedCount} siswa diperbarui.`,
-                'success'
-              );
-            }
-          } catch (err) {
-            showToast(
-              err instanceof Error ? err.message : 'Gagal mengimpor data Model 8355.',
-              'error'
-            );
-          } finally {
-            setImporting(false);
-          }
-        };
-
-        if (classStudents.length === 0) {
-          await runImport('append');
-        } else {
-          setConfirmState({
-            open: true,
-            title: `Import ${parsedRows.length} Siswa Model 8355 ke ${activeClass}`,
-            message: (
-              <>
-                Ditemukan <strong>{parsedRows.length} baris siswa</strong> dari file{' '}
-                <em>{file.name}</em>. Kelas <strong>{activeClass}</strong> saat ini memiliki{' '}
-                <strong>{classStudents.length} siswa</strong>. Pilih metode impor:
-              </>
-            ),
-            buttons: [
-              { label: 'Batal', variant: 'secondary' },
-              {
-                label: 'Tambahkan / Perbarui Data',
-                variant: 'soft',
-                onClick: () => runImport('append'),
-              },
-              {
-                label: 'Ganti Daftar Lama',
-                variant: 'primary',
-                onClick: () => runImport('replace'),
-              },
-            ],
-          });
-        }
-      } catch (err) {
-        console.error(err);
-        showToast(
-          err instanceof Error
-            ? err.message
-            : 'Gagal membaca file Excel. Pastikan format file valid (.xlsx, .xls, .csv).',
-          'error'
-        );
-      }
-    };
-    reader.readAsArrayBuffer(file);
   };
 
   const handleExportExcel = () => {
@@ -600,7 +415,7 @@ export const Model8355View: React.FC<Model8355ViewProps> = ({
             <div>
               <h2 className="text-base font-bold text-navy-900 sm:text-lg">Model 8355</h2>
               <p className="mt-0.5 text-xs text-slate-500">
-                {settings.schoolName} · Daftar identitas siswa lengkap dengan perhitungan umur otomatis per tanggal berjalan ({todayIso}).
+                {settings.schoolName} · Data diambil otomatis dari Data Master → Siswa ke setiap rombel/kelas · Umur otomatis per tanggal ({todayIso}).
               </p>
             </div>
           </div>
@@ -746,34 +561,22 @@ export const Model8355View: React.FC<Model8355ViewProps> = ({
               </div>
             </div>
 
-            <div className="flex flex-wrap items-center gap-2.5">
-              <button
-                type="button"
-                disabled={importing}
-                onClick={() => fileInputRef.current?.click()}
-                className="inline-flex h-10 shrink-0 items-center gap-2 whitespace-nowrap rounded-lg bg-emerald-600 px-3.5 text-xs font-semibold text-white transition-colors hover:bg-emerald-700 disabled:opacity-60"
-              >
-                <Upload className="h-4 w-4" />
-                <span>{importing ? 'Mengimpor...' : 'Import Siswa dari Excel'}</span>
-              </button>
-              <button
-                type="button"
-                onClick={handleDownloadTemplate}
-                className="inline-flex h-10 shrink-0 items-center gap-2 whitespace-nowrap rounded-lg border border-slate-200 bg-white px-3.5 text-xs font-medium text-slate-700 transition-colors hover:bg-slate-50"
-              >
-                <FileDown className="h-4 w-4" />
-                <span>Download Template Excel</span>
-              </button>
-            </div>
+            {onGoToMasterStudents && (
+              <div className="flex flex-wrap items-center gap-2.5">
+                <span className="text-xs font-medium text-emerald-700">
+                  Otomatis tersinkronisasi dari Data Master Siswa
+                </span>
+                <button
+                  type="button"
+                  onClick={onGoToMasterStudents}
+                  className="inline-flex h-10 shrink-0 items-center gap-2 whitespace-nowrap rounded-lg border border-navy-200 bg-navy-50 px-3.5 text-xs font-semibold text-navy-900 transition-colors hover:bg-navy-100"
+                >
+                  <BookOpenCheck className="h-4 w-4" />
+                  <span>Buka Data Master Siswa</span>
+                </button>
+              </div>
+            )}
           </div>
-
-          <input
-            ref={fileInputRef}
-            type="file"
-            accept=".xlsx,.xls,.csv"
-            className="hidden"
-            onChange={handleExcelFile}
-          />
         </div>
       )}
 
@@ -816,27 +619,20 @@ export const Model8355View: React.FC<Model8355ViewProps> = ({
                 Belum ada siswa terdaftar di {activeClass}
               </h3>
               <p className="mx-auto mt-1 max-w-md text-sm text-slate-500">
-                Impor langsung data siswa Model 8355 dari file Excel menggunakan template resmi, atau tambahkan siswa melalui menu Absensi → Data Siswa.
+                Data siswa pada Model 8355 diambil otomatis dari menu Data Master → Siswa dan langsung dikelompokkan sesuai rombel/kelas masing-masing.
               </p>
-              <div className="mt-5 flex flex-wrap items-center justify-center gap-3">
-                <button
-                  type="button"
-                  disabled={importing}
-                  onClick={() => fileInputRef.current?.click()}
-                  className="inline-flex h-10 shrink-0 items-center gap-2 whitespace-nowrap rounded-lg bg-emerald-600 px-4 text-sm font-semibold text-white hover:bg-emerald-700 disabled:opacity-60"
-                >
-                  <Upload className="h-4 w-4" />
-                  <span>{importing ? 'Mengimpor...' : 'Import Siswa dari Excel'}</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={handleDownloadTemplate}
-                  className="inline-flex h-10 shrink-0 items-center gap-2 whitespace-nowrap rounded-lg border border-slate-200 bg-white px-4 text-sm font-medium text-slate-700 hover:bg-slate-50"
-                >
-                  <FileDown className="h-4 w-4" />
-                  <span>Download Template Excel</span>
-                </button>
-              </div>
+              {onGoToMasterStudents && (
+                <div className="mt-5 flex flex-wrap items-center justify-center gap-3">
+                  <button
+                    type="button"
+                    onClick={onGoToMasterStudents}
+                    className="inline-flex h-10 shrink-0 items-center gap-2 whitespace-nowrap rounded-lg bg-navy-900 px-4 text-sm font-semibold text-white hover:bg-navy-800"
+                  >
+                    <BookOpenCheck className="h-4 w-4" />
+                    <span>Buka Data Master Siswa</span>
+                  </button>
+                </div>
+              )}
             </div>
           ) : (
             <>
@@ -1257,13 +1053,6 @@ export const Model8355View: React.FC<Model8355ViewProps> = ({
           </div>
         </div>
       )}
-      <ConfirmModal
-        open={confirmState.open}
-        title={confirmState.title}
-        message={confirmState.message}
-        buttons={confirmState.buttons}
-        onClose={() => setConfirmState((prev) => ({ ...prev, open: false }))}
-      />
     </section>
   );
 };

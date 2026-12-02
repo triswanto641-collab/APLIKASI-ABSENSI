@@ -1026,6 +1026,196 @@
         "updatedBy",
         "updatedAt"
       ]
+    },
+    "SarprasAsset": {
+      "title": "SarprasAsset",
+      "description": "School facility and infrastructure asset inventory per room (Kelas 1 A - 6 B, Ruang Guru, Ruang Kepala Sekolah).",
+      "type": "object",
+      "properties": {
+        "schoolId": {
+          "type": "string",
+          "pattern": "^sd_utama$",
+          "maxLength": 32
+        },
+        "room": {
+          "type": "string",
+          "enum": [
+            "Kelas 1 A",
+            "Kelas 1 B",
+            "Kelas 2 A",
+            "Kelas 2 B",
+            "Kelas 3 A",
+            "Kelas 3 B",
+            "Kelas 4 A",
+            "Kelas 4 B",
+            "Kelas 5",
+            "Kelas 6 A",
+            "Kelas 6 B",
+            "Ruang Guru",
+            "Ruang Kepala Sekolah"
+          ]
+        },
+        "assetName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "quantity": {
+          "type": "number"
+        },
+        "condition": {
+          "type": "string",
+          "enum": ["Baik", "Rusak"]
+        },
+        "notes": {
+          "type": "string",
+          "maxLength": 200
+        },
+        "createdBy": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedBy": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "schoolId",
+        "room",
+        "assetName",
+        "quantity",
+        "condition",
+        "notes",
+        "createdBy",
+        "createdAt",
+        "updatedBy",
+        "updatedAt"
+      ]
+    },
+    "SchoolLetter": {
+      "title": "SchoolLetter",
+      "description": "Archived incoming, outgoing, and general school correspondence stored directly in the application.",
+      "type": "object",
+      "properties": {
+        "schoolId": {
+          "type": "string",
+          "pattern": "^sd_utama$",
+          "maxLength": 32
+        },
+        "letterType": {
+          "type": "string",
+          "enum": ["Surat Masuk", "Surat Keluar", "Surat Lainnya"]
+        },
+        "agendaNumber": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 40
+        },
+        "letterNumber": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "letterDate": {
+          "type": "string",
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+          "maxLength": 10
+        },
+        "archiveDate": {
+          "type": "string",
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+          "maxLength": 10
+        },
+        "senderOrRecipient": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 150
+        },
+        "subject": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "description": {
+          "type": "string",
+          "maxLength": 2000
+        },
+        "fileName": {
+          "type": "string",
+          "maxLength": 200
+        },
+        "fileMimeType": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "fileSizeBytes": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 52428800
+        },
+        "fileDataUrl": {
+          "type": "string",
+          "maxLength": 550000
+        },
+        "archivedByName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "createdBy": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedBy": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "schoolId",
+        "letterType",
+        "agendaNumber",
+        "letterNumber",
+        "letterDate",
+        "archiveDate",
+        "senderOrRecipient",
+        "subject",
+        "description",
+        "fileName",
+        "fileMimeType",
+        "fileSizeBytes",
+        "fileDataUrl",
+        "archivedByName",
+        "createdBy",
+        "createdAt",
+        "updatedBy",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -1088,6 +1278,14 @@
     "/teacher_accounts/{accountId}": {
       "schema": { "$ref": "#/entities/TeacherAccount" },
       "description": "Registered teacher Google accounts and role access entries."
+    },
+    "/sarpras_assets/{assetId}": {
+      "schema": { "$ref": "#/entities/SarprasAsset" },
+      "description": "School facility and infrastructure asset inventory per room under Administrasi Sekolah."
+    },
+    "/school_letters/{letterId}": {
+      "schema": { "$ref": "#/entities/SchoolLetter" },
+      "description": "Archived incoming, outgoing, and general letters stored inside the application."
     }
   }
 }

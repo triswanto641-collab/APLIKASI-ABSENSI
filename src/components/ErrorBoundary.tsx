@@ -1,6 +1,6 @@
 import React from 'react';
 import { signOut } from 'firebase/auth';
-import { auth, firebaseConfig } from '../firebase';
+import { auth, firebaseConfig, FIRESTORE_DATABASE_ID } from '../firebase';
 
 interface ErrorBoundaryState {
   hasError: boolean;
@@ -69,7 +69,7 @@ export class ErrorBoundary extends React.Component<
       return this.props.children;
     }
 
-    const quotaUpgradeUrl = `https://console.firebase.google.com/project/${firebaseConfig.projectId}/firestore/databases/${firebaseConfig.firestoreDatabaseId}/data?openUpgradeDialog=true`;
+    const quotaUpgradeUrl = `https://console.firebase.google.com/project/${firebaseConfig.projectId}/firestore/databases/${FIRESTORE_DATABASE_ID}/data?openUpgradeDialog=true`;
 
     return (
       <div className="flex min-h-screen items-center justify-center bg-slate-50 p-6">

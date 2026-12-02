@@ -729,17 +729,23 @@ export const MasterStudentsView: React.FC<MasterStudentsViewProps> = ({
           </div>
         ) : (
           <div className="overflow-x-auto">
-            <table className="w-full border-collapse text-left text-xs sm:text-sm">
+            <table className="w-full min-w-[1480px] border-collapse text-left text-xs">
               <thead>
-                <tr className="border-b border-slate-200 bg-slate-50 text-xs font-semibold text-slate-600">
+                <tr className="border-b border-slate-200 bg-slate-50 text-[11px] font-semibold text-slate-600">
                   <th className="w-10 px-2.5 py-2.5 text-center">No</th>
-                  <th className="px-2.5 py-2.5">NIS / NISN</th>
-                  <th className="px-2.5 py-2.5">Nama Lengkap</th>
-                  <th className="px-2.5 py-2.5">Kelas</th>
-                  <th className="w-12 px-2.5 py-2.5 text-center">L/P</th>
-                  <th className="px-2.5 py-2.5">Tempat, Tanggal Lahir</th>
-                  <th className="px-2.5 py-2.5">NIK</th>
-                  <th className="px-2.5 py-2.5">Orang Tua (Ayah / Ibu)</th>
+                  <th className="whitespace-nowrap px-2.5 py-2.5">Kelas</th>
+                  <th className="min-w-[170px] px-2.5 py-2.5">Nama</th>
+                  <th className="whitespace-nowrap px-2.5 py-2.5">NIS</th>
+                  <th className="whitespace-nowrap px-2.5 py-2.5">Jenis Kelamin</th>
+                  <th className="whitespace-nowrap px-2.5 py-2.5">NISN</th>
+                  <th className="min-w-[115px] px-2.5 py-2.5">Tempat Lahir</th>
+                  <th className="whitespace-nowrap px-2.5 py-2.5">Tanggal Lahir</th>
+                  <th className="whitespace-nowrap px-2.5 py-2.5">NIK</th>
+                  <th className="whitespace-nowrap px-2.5 py-2.5">Agama</th>
+                  <th className="min-w-[180px] px-2.5 py-2.5">Alamat</th>
+                  <th className="min-w-[130px] px-2.5 py-2.5">Nama Ayah</th>
+                  <th className="min-w-[130px] px-2.5 py-2.5">Nama Ibu</th>
+                  <th className="whitespace-nowrap px-2.5 py-2.5">Umur</th>
                   <th className="px-2.5 py-2.5 text-center">Status</th>
                   <th className="no-print w-28 px-2.5 py-2.5 text-right">Aksi</th>
                 </tr>
@@ -747,45 +753,66 @@ export const MasterStudentsView: React.FC<MasterStudentsViewProps> = ({
               <tbody className="divide-y divide-slate-100">
                 {filteredStudents.map((stu, idx) => {
                   const ext = model8355ByStudent[stu.id];
-                  const ttlText = [
-                    ext?.birthPlace,
-                    ext?.birthDate ? formatIndonesianDate(ext.birthDate) : '',
-                  ]
-                    .filter(Boolean)
-                    .join(', ');
-                  const parentsText = [ext?.fatherName, ext?.motherName].filter(Boolean).join(' / ');
+                  const age = ext?.birthDate
+                    ? calculateAgeDetail(ext.birthDate, todayIso)
+                    : null;
+                  const genderLabel =
+                    ext?.gender === 'L'
+                      ? 'Laki-laki'
+                      : ext?.gender === 'P'
+                      ? 'Perempuan'
+                      : '-';
                   const statusText = ext?.statusNote || 'Aktif';
                   const isActiveStatus = statusText.trim().toLowerCase() === 'aktif';
 
                   return (
-                    <tr key={stu.id} className="hover:bg-slate-50/70">
-                      <td className="px-2.5 py-2.5 text-center font-mono text-xs tabular-nums text-slate-500">
+                    <tr key={stu.id} className="align-top hover:bg-slate-50/70">
+                      <td className="px-2.5 py-2.5 text-center font-mono tabular-nums text-slate-500">
                         {idx + 1}
                       </td>
-                      <td className="px-2.5 py-2.5 font-mono text-xs tabular-nums text-slate-700">
-                        <div>{stu.nis || '-'}</div>
-                        <div className="text-[11px] text-slate-400">{stu.nisn || '-'}</div>
-                      </td>
-                      <td className="px-2.5 py-2.5 font-semibold text-slate-900">
-                        <div>{stu.name}</div>
-                        {ext?.address && (
-                          <div className="max-w-[220px] truncate text-[11px] font-normal text-slate-500">
-                            {ext.address}
-                          </div>
-                        )}
-                      </td>
-                      <td className="px-2.5 py-2.5 whitespace-nowrap text-slate-700">
+                      <td className="whitespace-nowrap px-2.5 py-2.5 font-medium text-slate-700">
                         {stu.className}
                       </td>
-                      <td className="px-2.5 py-2.5 text-center font-semibold text-slate-700">
-                        {ext?.gender || '-'}
+                      <td className="px-2.5 py-2.5 font-semibold text-slate-900">
+                        {stu.name}
                       </td>
-                      <td className="px-2.5 py-2.5 text-slate-700">{ttlText || '-'}</td>
-                      <td className="px-2.5 py-2.5 font-mono text-xs tabular-nums text-slate-600">
+                      <td className="whitespace-nowrap px-2.5 py-2.5 font-mono tabular-nums text-slate-700">
+                        {stu.nis || '-'}
+                      </td>
+                      <td className="whitespace-nowrap px-2.5 py-2.5 text-slate-700">
+                        {genderLabel}
+                      </td>
+                      <td className="whitespace-nowrap px-2.5 py-2.5 font-mono tabular-nums text-slate-700">
+                        {stu.nisn || '-'}
+                      </td>
+                      <td className="px-2.5 py-2.5 text-slate-700">
+                        {ext?.birthPlace || '-'}
+                      </td>
+                      <td className="whitespace-nowrap px-2.5 py-2.5 font-mono tabular-nums text-slate-700">
+                        {ext?.birthDate ? formatIndonesianDate(ext.birthDate) : '-'}
+                      </td>
+                      <td className="whitespace-nowrap px-2.5 py-2.5 font-mono tabular-nums text-slate-600">
                         {ext?.nik || '-'}
                       </td>
-                      <td className="px-2.5 py-2.5 text-slate-700">{parentsText || '-'}</td>
-                      <td className="px-2.5 py-2.5 text-center">
+                      <td className="whitespace-nowrap px-2.5 py-2.5 text-slate-700">
+                        {ext?.religion || '-'}
+                      </td>
+                      <td className="px-2.5 py-2.5 text-slate-700">
+                        {ext?.address || '-'}
+                      </td>
+                      <td className="px-2.5 py-2.5 text-slate-700">
+                        {ext?.fatherName || '-'}
+                      </td>
+                      <td className="px-2.5 py-2.5 text-slate-700">
+                        {ext?.motherName || '-'}
+                      </td>
+                      <td
+                        className="whitespace-nowrap px-2.5 py-2.5 font-mono font-medium tabular-nums text-navy-900"
+                        title={age ? `${age.label} (per ${todayIso})` : undefined}
+                      >
+                        {age ? age.shortLabel : '-'}
+                      </td>
+                      <td className="whitespace-nowrap px-2.5 py-2.5 text-center">
                         <span
                           className={`text-xs font-semibold ${
                             isActiveStatus ? 'text-emerald-700' : 'text-amber-700'

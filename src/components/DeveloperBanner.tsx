@@ -14,10 +14,10 @@ export const DeveloperBanner: React.FC<DeveloperBannerProps> = ({
     return (
       <section
         aria-label="Sambutan Pengembang Aplikasi"
-        className={`no-print rounded-xl border border-slate-200 bg-white p-3.5 sm:px-4 sm:py-3.5 ${className}`}
+        className={`no-print rounded-xl border border-slate-200 bg-white/95 p-3 sm:px-4 sm:py-3 ${className}`}
       >
-        <div className="flex items-start gap-3.5">
-          <div className="h-16 w-14 shrink-0 overflow-hidden rounded-lg border border-navy-100 bg-gradient-to-b from-navy-50 to-slate-100 shadow-xs sm:h-20 sm:w-16">
+        <div className="flex items-start gap-3">
+          <div className="h-14 w-12 shrink-0 overflow-hidden rounded-lg border border-navy-100 bg-gradient-to-b from-navy-50 to-slate-100 shadow-xs">
             <img
               src={DEVELOPER_PHOTO_URL}
               alt="Foto Pengembang Aplikasi TRISWANTO, S.I.P."
@@ -27,16 +27,16 @@ export const DeveloperBanner: React.FC<DeveloperBannerProps> = ({
 
           <div className="min-w-0 flex-1">
             <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
-              <p className="text-[11px] font-semibold uppercase tracking-wide text-navy-700">
+              <p className="text-[10px] font-semibold uppercase tracking-wide text-navy-700">
                 Sambutan Pengembang Aplikasi
               </p>
               <span aria-hidden="true" className="hidden text-slate-300 sm:inline">
                 ·
               </span>
-              <h2 className="text-xs font-bold text-navy-900">TRISWANTO, S.I.P.</h2>
+              <h2 className="text-[11px] font-bold text-navy-900">TRISWANTO, S.I.P.</h2>
             </div>
 
-            <p className="mt-1 text-xs leading-relaxed text-slate-600">
+            <p className="mt-1 text-[11px] leading-relaxed text-slate-600">
               Alhamdulillahirabbil&apos;alamin, segala puji bagi Tuhan Yang Maha Esa atas rahmat dan
               karunia-Nya sehingga pengembangan Aplikasi SI-NYIUR (Sistem Informasi Nyiur Melambai)
               oleh <strong className="font-semibold text-navy-900">TRISWANTO, S.I.P.</strong> dapat

@@ -20,7 +20,9 @@ import {
   DEFAULT_APP_CONFIG,
   generateSafeId,
   getLocalDateISO,
+  LETTER_TYPES,
   SCHEDULE_DAYS,
+  SARPRAS_ROOMS,
   SCHOOL_ID,
   type AppConfig,
   type AttendanceRecord,
@@ -28,6 +30,9 @@ import {
   type ClassName,
   type HomeroomTeacher,
   type LessonScheduleItem,
+  type LetterType,
+  type SarprasCondition,
+  type SarprasRoom,
   type ScheduleDay,
   type SchoolSettings,
   type Student,
@@ -1619,5 +1624,214 @@ export async function updateSignedInUserRoleInFirestore(params: {
   }
 }
 
+
+function normalizeSarprasRoom(raw: string): SarprasRoom {
+  return (SARPRAS_ROOMS as readonly string[]).includes(raw)
+    ? (raw as SarprasRoom)
+    : SARPRAS_ROOMS[0];
+}
+
+function normalizeSarprasQuantity(val: number): number {
+  const num = Math.round(Number(val));
+  if (!Number.isFinite(num) || num < 1) return 1;
+  if (num > 100000) return 100000;
+  return num;
+}
+
+function normalizeSarprasCondition(raw: string): SarprasCondition {
+  return raw === 'Rusak' ? 'Rusak' : 'Baik';
+}
+
+export async function createSarprasAssetInFirestore(params: {
+  room: SarprasRoom;
+  assetName: string;
+  quantity: number;
+  condition: SarprasCondition;
+  notes: string;
+  uid: string;
+}): Promise<string> {
+  const id = generateSafeId('srp');
+  const path = `sarpras_assets/${id}`;
+  try {
+    await setDoc(doc(db, 'sarpras_assets', id), {
+      schoolId: SCHOOL_ID,
+      room: normalizeSarprasRoom(params.room),
+      assetName: clampStr(params.assetName, 120) || 'Aset',
+      quantity: normalizeSarprasQuantity(params.quantity),
+      condition: normalizeSarprasCondition(params.condition),
+      notes: clampStr(params.notes, 200),
+      createdBy: params.uid,
+      createdAt: serverTimestamp(),
+      updatedBy: params.uid,
+      updatedAt: serverTimestamp(),
+    });
+    return id;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, path);
+  }
+}
+
+export async function updateSarprasAssetInFirestore(params: {
+  assetId: string;
+  room: SarprasRoom;
+  assetName: string;
+  quantity: number;
+  condition: SarprasCondition;
+  notes: string;
+  uid: string;
+}): Promise<void> {
+  const path = `sarpras_assets/${params.assetId}`;
+  try {
+    await updateDoc(doc(db, 'sarpras_assets', params.assetId), {
+      room: normalizeSarprasRoom(params.room),
+      assetName: clampStr(params.assetName, 120) || 'Aset',
+      quantity: normalizeSarprasQuantity(params.quantity),
+      condition: normalizeSarprasCondition(params.condition),
+      notes: clampStr(params.notes, 200),
+      updatedBy: params.uid,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function deleteSarprasAssetInFirestore(assetId: string): Promise<void> {
+  const path = `sarpras_assets/${assetId}`;
+  try {
+    await deleteDoc(doc(db, 'sarpras_assets', assetId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
+function normalizeLetterType(raw: string): LetterType {
+  return (LETTER_TYPES as readonly string[]).includes(raw)
+    ? (raw as LetterType)
+    : 'Surat Masuk';
+}
+
+function normalizeFileDataUrl(raw: string): string {
+  const trimmed = String(raw || '').trim();
+  if (!trimmed || trimmed.length > 550000) return '';
+  return /^data:[a-zA-Z0-9.+/-]*(;[a-zA-Z0-9.=_+-]+)*;base64,[A-Za-z0-9+/=]+$/.test(trimmed) ? trimmed : '';
+}
+
+export async function createSchoolLetterInFirestore(params: {
+  letterType: LetterType;
+  agendaNumber: string;
+  letterNumber: string;
+  letterDate: string;
+  archiveDate: string;
+  senderOrRecipient: string;
+  subject: string;
+  description: string;
+  fileName: string;
+  fileMimeType: string;
+  fileSizeBytes: number;
+  fileDataUrl: string;
+  archivedByName: string;
+  uid: string;
+}): Promise<string> {
+  const id = generateSafeId('srt');
+  const path = `school_letters/${id}`;
+  const safeLetterDate = /^\d{4}-\d{2}-\d{2}$/.test(params.letterDate)
+    ? params.letterDate
+    : getLocalDateISO();
+  const safeArchiveDate = /^\d{4}-\d{2}-\d{2}$/.test(params.archiveDate)
+    ? params.archiveDate
+    : getLocalDateISO();
+  const safeSize =
+    typeof params.fileSizeBytes === 'number' && Number.isFinite(params.fileSizeBytes)
+      ? Math.max(0, Math.min(52428800, Math.round(params.fileSizeBytes)))
+      : 0;
+
+  try {
+    await setDoc(doc(db, 'school_letters', id), {
+      schoolId: SCHOOL_ID,
+      letterType: normalizeLetterType(params.letterType),
+      agendaNumber: clampStr(params.agendaNumber, 40) || '001',
+      letterNumber: clampStr(params.letterNumber, 80) || '-',
+      letterDate: safeLetterDate,
+      archiveDate: safeArchiveDate,
+      senderOrRecipient: clampStr(params.senderOrRecipient, 150) || '-',
+      subject: clampStr(params.subject, 200) || 'Surat',
+      description: clampStr(params.description, 2000),
+      fileName: clampStr(params.fileName, 200),
+      fileMimeType: clampStr(params.fileMimeType, 120),
+      fileSizeBytes: safeSize,
+      fileDataUrl: normalizeFileDataUrl(params.fileDataUrl),
+      archivedByName: clampStr(params.archivedByName, 120) || 'Guru / Admin',
+      createdBy: params.uid,
+      createdAt: serverTimestamp(),
+      updatedBy: params.uid,
+      updatedAt: serverTimestamp(),
+    });
+    return id;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, path);
+  }
+}
+
+export async function updateSchoolLetterInFirestore(params: {
+  letterId: string;
+  letterType: LetterType;
+  agendaNumber: string;
+  letterNumber: string;
+  letterDate: string;
+  archiveDate: string;
+  senderOrRecipient: string;
+  subject: string;
+  description: string;
+  fileName: string;
+  fileMimeType: string;
+  fileSizeBytes: number;
+  fileDataUrl: string;
+  archivedByName: string;
+  uid: string;
+}): Promise<void> {
+  const path = `school_letters/${params.letterId}`;
+  const safeLetterDate = /^\d{4}-\d{2}-\d{2}$/.test(params.letterDate)
+    ? params.letterDate
+    : getLocalDateISO();
+  const safeArchiveDate = /^\d{4}-\d{2}-\d{2}$/.test(params.archiveDate)
+    ? params.archiveDate
+    : getLocalDateISO();
+  const safeSize =
+    typeof params.fileSizeBytes === 'number' && Number.isFinite(params.fileSizeBytes)
+      ? Math.max(0, Math.min(52428800, Math.round(params.fileSizeBytes)))
+      : 0;
+
+  try {
+    await updateDoc(doc(db, 'school_letters', params.letterId), {
+      letterType: normalizeLetterType(params.letterType),
+      agendaNumber: clampStr(params.agendaNumber, 40) || '001',
+      letterNumber: clampStr(params.letterNumber, 80) || '-',
+      letterDate: safeLetterDate,
+      archiveDate: safeArchiveDate,
+      senderOrRecipient: clampStr(params.senderOrRecipient, 150) || '-',
+      subject: clampStr(params.subject, 200) || 'Surat',
+      description: clampStr(params.description, 2000),
+      fileName: clampStr(params.fileName, 200),
+      fileMimeType: clampStr(params.fileMimeType, 120),
+      fileSizeBytes: safeSize,
+      fileDataUrl: normalizeFileDataUrl(params.fileDataUrl),
+      archivedByName: clampStr(params.archivedByName, 120) || 'Guru / Admin',
+      updatedBy: params.uid,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function deleteSchoolLetterInFirestore(letterId: string): Promise<void> {
+  const path = `school_letters/${letterId}`;
+  try {
+    await deleteDoc(doc(db, 'school_letters', letterId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
 
 export type { HomeroomTeacher };

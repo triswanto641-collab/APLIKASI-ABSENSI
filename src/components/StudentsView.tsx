@@ -1,6 +1,6 @@
-import React, { useMemo, useRef, useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import {
-  FileDown,
+  BookOpenCheck,
   FolderOpen,
   Info,
   Pencil,
@@ -8,16 +8,13 @@ import {
   Search,
   Sparkles,
   Trash2,
-  Upload,
   UserPlus,
   X,
 } from 'lucide-react';
-import * as XLSX from 'xlsx';
 import {
   clearClassStudentsAndAttendance,
   createStudentInFirestore,
   deleteStudentAndAttendance,
-  importModel8355Batch,
   importStudentsBatch,
   updateStudentInFirestore,
 } from '../services/firestoreService';
@@ -33,7 +30,6 @@ import {
   type SchoolSettings,
   type Student,
 } from '../types';
-import { parseStudentExcelBuffer } from '../utils/excelStudentParser';
 import { ConfirmModal, type ConfirmModalButton } from './ConfirmModal';
 import { usePrint } from './PrintProvider';
 import { SignatureBlock } from './SignatureBlock';
@@ -46,6 +42,7 @@ interface StudentsViewProps {
   settings?: SchoolSettings;
   teacher?: HomeroomTeacher;
   uid: string;
+  onGoToMasterStudents?: () => void;
 }
 
 export const StudentsView: React.FC<StudentsViewProps> = ({
@@ -55,10 +52,10 @@ export const StudentsView: React.FC<StudentsViewProps> = ({
   settings = DEFAULT_SCHOOL_SETTINGS,
   teacher,
   uid,
+  onGoToMasterStudents,
 }) => {
   const { showToast } = useToast();
   const { printDocument } = usePrint();
-  const fileInputRef = useRef<HTMLInputElement | null>(null);
   const [searchQuery, setSearchQuery] = useState('');
   const [busy, setBusy] = useState(false);
 
@@ -231,113 +228,6 @@ export const StudentsView: React.FC<StudentsViewProps> = ({
     }
   };
 
-  const handleDownloadTemplate = () => {
-    const aoa = [
-      ['No', 'NIS', 'NISN', 'Nama'],
-      [1, '2026001', '0154829101', 'Aisyah Putri Rahmawati'],
-      [2, '2026002', '0154829102', 'Bagas Pratama Putra'],
-      [3, '2026003', '0154829103', 'Citra Dewi Lestari'],
-    ];
-    const wb = XLSX.utils.book_new();
-    const ws = XLSX.utils.aoa_to_sheet(aoa);
-    ws['!cols'] = [{ wch: 6 }, { wch: 14 }, { wch: 16 }, { wch: 32 }];
-    XLSX.utils.book_append_sheet(wb, ws, 'Template Siswa');
-    XLSX.writeFile(wb, 'Template_Import_Siswa_SD.xlsx');
-    showToast('Template Excel berhasil diunduh.', 'success');
-  };
-
-  const handleExcelFile = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    e.target.value = '';
-    if (!file) return;
-
-    const reader = new FileReader();
-    reader.onerror = () => {
-      showToast('Gagal membaca file Excel dari perangkat.', 'error');
-    };
-    reader.onload = async (ev) => {
-      try {
-        const buffer = ev.target?.result;
-        if (!(buffer instanceof ArrayBuffer)) {
-          showToast('File Excel tidak dapat dibaca.', 'error');
-          return;
-        }
-        const { rows: parsedRows } = parseStudentExcelBuffer(buffer, file.name);
-        const existingModel8355Ids = new Set(Object.keys(model8355ByStudent));
-
-        const executeImport = async (mode: 'append' | 'replace') => {
-          setBusy(true);
-          try {
-            const res = await importModel8355Batch({
-              className: activeClass,
-              rows: parsedRows,
-              mode,
-              existingClassStudents: students,
-              existingModel8355Ids,
-              uid,
-            });
-            if (mode === 'replace') {
-              showToast(
-                `Daftar siswa ${activeClass} diperbarui (${res.createdCount} siswa diimpor dan tersinkron ke Model 8355).`,
-                'success'
-              );
-            } else {
-              showToast(
-                `Impor selesai di ${activeClass}: ${res.createdCount} siswa baru, ${res.updatedCount} siswa diperbarui.`,
-                'success'
-              );
-            }
-          } catch (err) {
-            showToast(
-              err instanceof Error ? err.message : 'Gagal mengimpor data siswa ke Cloud.',
-              'error'
-            );
-          } finally {
-            setBusy(false);
-          }
-        };
-
-        if (students.length === 0) {
-          await executeImport('append');
-        } else {
-          setConfirmState({
-            open: true,
-            title: `Impor ${parsedRows.length} Siswa ke ${activeClass}`,
-            message: (
-              <>
-                Ditemukan <strong>{parsedRows.length} siswa</strong> pada file <em>{file.name}</em>. Kelas{' '}
-                <strong>{activeClass}</strong> saat ini memiliki <strong>{students.length} siswa</strong>. Pilih
-                metode impor:
-              </>
-            ),
-            buttons: [
-              { label: 'Batal', variant: 'secondary' },
-              {
-                label: 'Tambahkan / Perbarui Daftar',
-                variant: 'soft',
-                onClick: () => executeImport('append'),
-              },
-              {
-                label: 'Ganti Daftar Lama',
-                variant: 'primary',
-                onClick: () => executeImport('replace'),
-              },
-            ],
-          });
-        }
-      } catch (err) {
-        console.error(err);
-        showToast(
-          err instanceof Error
-            ? err.message
-            : 'Gagal membaca file Excel. Pastikan format file valid (.xlsx, .xls, .csv).',
-          'error'
-        );
-      }
-    };
-    reader.readAsArrayBuffer(file);
-  };
-
   return (
     <section className="space-y-6">
       {/* Print-Only Official School Header */}
@@ -383,6 +273,16 @@ export const StudentsView: React.FC<StudentsViewProps> = ({
         </div>
 
         <div className="flex flex-wrap items-center gap-2.5">
+          {onGoToMasterStudents && (
+            <button
+              type="button"
+              onClick={onGoToMasterStudents}
+              className="inline-flex h-10 shrink-0 items-center gap-2 whitespace-nowrap rounded-lg border border-navy-200 bg-navy-50 px-3.5 text-sm font-semibold text-navy-900 transition-colors hover:bg-navy-100"
+            >
+              <BookOpenCheck className="h-4 w-4" />
+              <span>Buka Data Master Siswa</span>
+            </button>
+          )}
           <button
             type="button"
             disabled={busy}
@@ -391,23 +291,6 @@ export const StudentsView: React.FC<StudentsViewProps> = ({
           >
             <UserPlus className="h-4 w-4" />
             <span>Tambah Siswa</span>
-          </button>
-          <button
-            type="button"
-            disabled={busy}
-            onClick={() => fileInputRef.current?.click()}
-            className="inline-flex h-10 shrink-0 items-center gap-2 whitespace-nowrap rounded-lg bg-emerald-600 px-4 text-sm font-semibold text-white transition-colors hover:bg-emerald-700 disabled:opacity-60"
-          >
-            <Upload className="h-4 w-4" />
-            <span>Import Siswa dari Excel</span>
-          </button>
-          <button
-            type="button"
-            onClick={handleDownloadTemplate}
-            className="inline-flex h-10 shrink-0 items-center gap-2 whitespace-nowrap rounded-lg border border-slate-200 bg-white px-3.5 text-sm font-medium text-slate-700 transition-colors hover:bg-slate-50"
-          >
-            <FileDown className="h-4 w-4" />
-            <span>Download Template Excel</span>
           </button>
           <button
             type="button"
@@ -434,24 +317,14 @@ export const StudentsView: React.FC<StudentsViewProps> = ({
         </div>
       </div>
 
-      <input
-        ref={fileInputRef}
-        type="file"
-        accept=".xlsx,.xls,.csv"
-        className="hidden"
-        onChange={handleExcelFile}
-      />
-
-      {/* Excel Format Notice */}
+      {/* Auto-Sync Notice */}
       <div className="no-print rounded-xl border border-slate-200 bg-navy-50/60 px-5 py-3.5 text-xs text-slate-700">
         <div className="flex flex-wrap items-center gap-2">
           <Info className="h-4 w-4 shrink-0 text-navy-700" />
           <span>
-            Impor Excel (<code className="font-mono font-semibold text-navy-900">.xlsx</code>,{' '}
-            <code className="font-mono font-semibold text-navy-900">.xls</code>,{' '}
-            <code className="font-mono font-semibold text-navy-900">.csv</code>) mendukung template{' '}
-            <strong className="font-mono text-navy-900">No, NIS, NISN, Nama</strong> maupun file{' '}
-            <strong className="font-mono text-navy-900">Model 8355</strong> dan tersinkron otomatis ke Absensi &amp; Buku Kasus Siswa.
+            Seluruh daftar siswa pada rombel ini terhubung dan diambil otomatis dari{' '}
+            <strong className="text-navy-900">Data Master → Siswa (Buku Induk Siswa)</strong> serta
+            tersinkronisasi ke Absensi &amp; Buku Kasus Siswa.
           </span>
         </div>
       </div>
@@ -545,23 +418,24 @@ export const StudentsView: React.FC<StudentsViewProps> = ({
             </div>
             <h3 className="mt-4 text-base font-semibold text-slate-900">Daftar siswa masih kosong</h3>
             <p className="mx-auto mt-1 max-w-md text-sm text-slate-500">
-              Impor daftar siswa dari file Excel sesuai template resmi atau tambahkan siswa satu per satu.
+              Data siswa di setiap rombel diambil otomatis dari menu Data Master → Siswa, atau Anda dapat menambahkan siswa secara manual.
             </p>
             <div className="mt-5 flex flex-wrap items-center justify-center gap-3">
-              <button
-                type="button"
-                disabled={busy}
-                onClick={() => fileInputRef.current?.click()}
-                className="inline-flex h-10 shrink-0 items-center gap-2 whitespace-nowrap rounded-lg bg-emerald-600 px-4 text-sm font-semibold text-white hover:bg-emerald-700 disabled:opacity-60"
-              >
-                <Upload className="h-4 w-4" />
-                <span>Import dari Excel</span>
-              </button>
+              {onGoToMasterStudents && (
+                <button
+                  type="button"
+                  onClick={onGoToMasterStudents}
+                  className="inline-flex h-10 shrink-0 items-center gap-2 whitespace-nowrap rounded-lg bg-navy-900 px-4 text-sm font-semibold text-white hover:bg-navy-800"
+                >
+                  <BookOpenCheck className="h-4 w-4" />
+                  <span>Kelola di Data Master Siswa</span>
+                </button>
+              )}
               <button
                 type="button"
                 disabled={busy}
                 onClick={openAddModal}
-                className="inline-flex h-10 shrink-0 items-center gap-2 whitespace-nowrap rounded-lg bg-navy-900 px-4 text-sm font-semibold text-white hover:bg-navy-800 disabled:opacity-60"
+                className="inline-flex h-10 shrink-0 items-center gap-2 whitespace-nowrap rounded-lg border border-slate-200 bg-white px-4 text-sm font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-60"
               >
                 <UserPlus className="h-4 w-4" />
                 <span>Tambah Manual</span>

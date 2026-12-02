@@ -1,0 +1,1644 @@
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import {
+  CheckCircle2,
+  Download,
+  Eye,
+  FileCheck2,
+  FileSpreadsheet,
+  FileText,
+  FolderOpen,
+  Inbox,
+  Mail,
+  Pencil,
+  Plus,
+  Printer,
+  Save,
+  Search,
+  Send,
+  Sparkles,
+  Trash2,
+  Upload,
+  X,
+} from 'lucide-react';
+import * as XLSX from 'xlsx';
+import {
+  createSchoolLetterInFirestore,
+  deleteSchoolLetterInFirestore,
+  updateSchoolLetterInFirestore,
+} from '../services/firestoreService';
+import {
+  formatIndonesianDate,
+  getLocalDateISO,
+  LETTER_TYPES,
+  SCHOOL_LOGO_URL,
+  type LetterType,
+  type SchoolLetter,
+  type SchoolSettings,
+} from '../types';
+import {
+  buildAutoLetterNumber,
+  buildNextAgendaNumber,
+  defaultPartyForType,
+  extractLetterMetadataAsync,
+  extractLetterMetadataFromFilenameOnly,
+  type LetterNumberSource,
+} from '../utils/letterExtractor';
+import { buildLetterArchivePdfBlob } from '../utils/letterPdf';
+import { ConfirmModal, type ConfirmModalButton } from './ConfirmModal';
+import { usePrint } from './PrintProvider';
+import { useToast } from './Toast';
+
+interface AdministrasiSuratViewProps {
+  letters: SchoolLetter[];
+  settings: SchoolSettings;
+  userEmail?: string;
+  archivedByName: string;
+  uid: string;
+}
+
+const MAX_EMBEDDED_DATA_URL_LENGTH = 540000;
+
+function buildArchiveFilename(params: {
+  letterType: LetterType;
+  agendaNumber: string;
+  letterDate: string;
+  subject: string;
+  ext?: string;
+}): string {
+  const typePrefix = params.letterType.replace(/\s+/g, '_');
+  const safeAgenda = (params.agendaNumber || '001')
+    .replace(/[^a-zA-Z0-9_-]+/g, '-')
+    .replace(/^-+|-+$/g, '');
+  const safeDate = params.letterDate || getLocalDateISO();
+  const safeSubject = (params.subject || 'Surat')
+    .trim()
+    .replace(/[^a-zA-Z0-9\s_-]+/g, '')
+    .replace(/\s+/g, '_')
+    .slice(0, 48);
+  return `${typePrefix}_${safeAgenda}_${safeDate}_${safeSubject || 'Arsip'}.${params.ext || 'pdf'}`;
+}
+
+function readFileAsDataUrl(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(typeof reader.result === 'string' ? reader.result : '');
+    reader.onerror = () => reject(new Error('Gagal membaca file lampiran.'));
+    reader.readAsDataURL(file);
+  });
+}
+
+async function compressImageDataUrl(file: File): Promise<{ dataUrl: string; mimeType: string }> {
+  const rawUrl = await readFileAsDataUrl(file);
+  if (rawUrl.length <= MAX_EMBEDDED_DATA_URL_LENGTH) {
+    return { dataUrl: rawUrl, mimeType: file.type || 'image/jpeg' };
+  }
+
+  return new Promise((resolve) => {
+    const img = new Image();
+    img.onload = () => {
+      const maxDim = 1280;
+      let width = img.naturalWidth || 1000;
+      let height = img.naturalHeight || 1000;
+      if (width > maxDim || height > maxDim) {
+        const ratio = Math.min(maxDim / width, maxDim / height);
+        width = Math.max(1, Math.round(width * ratio));
+        height = Math.max(1, Math.round(height * ratio));
+      }
+      const canvas = document.createElement('canvas');
+      canvas.width = width;
+      canvas.height = height;
+      const ctx = canvas.getContext('2d');
+      if (!ctx) {
+        resolve({ dataUrl: '', mimeType: file.type || '' });
+        return;
+      }
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(0, 0, width, height);
+      ctx.drawImage(img, 0, 0, width, height);
+
+      for (const quality of [0.78, 0.62, 0.45]) {
+        const compressed = canvas.toDataURL('image/jpeg', quality);
+        if (compressed.length <= MAX_EMBEDDED_DATA_URL_LENGTH) {
+          resolve({ dataUrl: compressed, mimeType: 'image/jpeg' });
+          return;
+        }
+      }
+      resolve({ dataUrl: '', mimeType: file.type || '' });
+    };
+    img.onerror = () => resolve({ dataUrl: '', mimeType: file.type || '' });
+    img.src = rawUrl;
+  });
+}
+
+async function prepareEmbeddedAttachment(file: File): Promise<{
+  fileName: string;
+  fileMimeType: string;
+  fileSizeBytes: number;
+  fileDataUrl: string;
+  embeddedInApp: boolean;
+}> {
+  const fileName = file.name.slice(0, 200);
+  const fileSizeBytes = file.size || 0;
+  const fileMimeType = (file.type || 'application/octet-stream').slice(0, 120);
+
+  if (fileMimeType.startsWith('image/')) {
+    const compressed = await compressImageDataUrl(file);
+    return {
+      fileName,
+      fileMimeType: compressed.mimeType || fileMimeType,
+      fileSizeBytes,
+      fileDataUrl: compressed.dataUrl,
+      embeddedInApp: Boolean(compressed.dataUrl),
+    };
+  }
+
+  // Only read small binary files cleanly under Firestore 1 MB document budget
+  if (fileSizeBytes <= 385000) {
+    const dataUrl = await readFileAsDataUrl(file);
+    if (dataUrl.length <= MAX_EMBEDDED_DATA_URL_LENGTH) {
+      return {
+        fileName,
+        fileMimeType,
+        fileSizeBytes,
+        fileDataUrl: dataUrl,
+        embeddedInApp: true,
+      };
+    }
+  }
+
+  return {
+    fileName,
+    fileMimeType,
+    fileSizeBytes,
+    fileDataUrl: '',
+    embeddedInApp: false,
+  };
+}
+
+export const AdministrasiSuratView: React.FC<AdministrasiSuratViewProps> = ({
+  letters,
+  settings,
+  archivedByName,
+  uid,
+}) => {
+  const { showToast } = useToast();
+  const { printDocument } = usePrint();
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const extractReqIdRef = useRef(0);
+
+  const [typeFilter, setTypeFilter] = useState<'ALL' | LetterType>('ALL');
+  const [searchQuery, setSearchQuery] = useState('');
+
+  // Add / Edit Modal State
+  const [modalOpen, setModalOpen] = useState(false);
+  const [editingLetter, setEditingLetter] = useState<SchoolLetter | null>(null);
+  const [formType, setFormType] = useState<LetterType>('Surat Masuk');
+  const [formAgendaNumber, setFormAgendaNumber] = useState('');
+  const [formLetterNumber, setFormLetterNumber] = useState('');
+  const [letterNumberSource, setLetterNumberSource] = useState<LetterNumberSource>('auto');
+  const [formLetterDate, setFormLetterDate] = useState(getLocalDateISO());
+  const [formArchiveDate, setFormArchiveDate] = useState(getLocalDateISO());
+  const [formSenderOrRecipient, setFormSenderOrRecipient] = useState('');
+  const [formSubject, setFormSubject] = useState('');
+  const [formDescription, setFormDescription] = useState('');
+  const [selectedFile, setSelectedFile] = useState<File | null>(null);
+  const [matchedArchiveInfo, setMatchedArchiveInfo] = useState<SchoolLetter | null>(null);
+  const [autoFilledFromFile, setAutoFilledFromFile] = useState(false);
+  const [extractingFile, setExtractingFile] = useState(false);
+  const [isDragOverFile, setIsDragOverFile] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [viewingLetter, setViewingLetter] = useState<SchoolLetter | null>(null);
+  const [viewingBlobUrl, setViewingBlobUrl] = useState<string | null>(null);
+
+  const [confirmState, setConfirmState] = useState<{
+    open: boolean;
+    title: string;
+    message: React.ReactNode;
+    buttons: ConfirmModalButton[];
+  }>({ open: false, title: '', message: null, buttons: [] });
+
+  useEffect(() => {
+    if (!viewingLetter?.fileDataUrl) {
+      setViewingBlobUrl(null);
+      return;
+    }
+    const isPdf =
+      viewingLetter.fileMimeType.toLowerCase().includes('pdf') ||
+      viewingLetter.fileName.toLowerCase().endsWith('.pdf') ||
+      viewingLetter.fileDataUrl.startsWith('data:application/pdf');
+    if (!isPdf) {
+      setViewingBlobUrl(null);
+      return;
+    }
+
+    let createdUrl: string | null = null;
+    try {
+      const commaIdx = viewingLetter.fileDataUrl.indexOf(',');
+      if (commaIdx !== -1) {
+        const base64 = viewingLetter.fileDataUrl.slice(commaIdx + 1);
+        const binaryStr = atob(base64);
+        const len = binaryStr.length;
+        const bytes = new Uint8Array(len);
+        for (let i = 0; i < len; i++) {
+          bytes[i] = binaryStr.charCodeAt(i);
+        }
+        const blob = new Blob([bytes], { type: 'application/pdf' });
+        createdUrl = URL.createObjectURL(blob);
+        setViewingBlobUrl(createdUrl);
+      }
+    } catch {
+      setViewingBlobUrl(null);
+    }
+
+    return () => {
+      if (createdUrl) URL.revokeObjectURL(createdUrl);
+    };
+  }, [viewingLetter]);
+
+  const todayIso = useMemo(() => getLocalDateISO(), []);
+  const todayDisplay = useMemo(() => formatIndonesianDate(todayIso), [todayIso]);
+
+  const stats = useMemo(() => {
+    let incoming = 0;
+    let outgoing = 0;
+    let other = 0;
+    let withAttachment = 0;
+    letters.forEach((l) => {
+      if (l.letterType === 'Surat Masuk') incoming++;
+      else if (l.letterType === 'Surat Keluar') outgoing++;
+      else other++;
+      if (l.fileDataUrl || l.fileName) withAttachment++;
+    });
+    return {
+      total: letters.length,
+      incoming,
+      outgoing,
+      other,
+      withAttachment,
+    };
+  }, [letters]);
+
+  const filteredLetters = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    return letters.filter((l) => {
+      if (typeFilter !== 'ALL' && l.letterType !== typeFilter) return false;
+      if (!q) return true;
+      return (
+        l.agendaNumber.toLowerCase().includes(q) ||
+        l.letterNumber.toLowerCase().includes(q) ||
+        l.subject.toLowerCase().includes(q) ||
+        l.senderOrRecipient.toLowerCase().includes(q) ||
+        l.description.toLowerCase().includes(q) ||
+        l.fileName.toLowerCase().includes(q)
+      );
+    });
+  }, [letters, typeFilter, searchQuery]);
+
+  const handleFileSelected = async (file: File | null) => {
+    const reqId = ++extractReqIdRef.current;
+    setSelectedFile(file);
+
+    if (!file) {
+      setExtractingFile(false);
+      setMatchedArchiveInfo(null);
+      setAutoFilledFromFile(false);
+      if (!editingLetter) {
+        const today = getLocalDateISO();
+        setFormLetterNumber(buildAutoLetterNumber(letters, formType, today));
+        setLetterNumberSource('auto');
+      }
+      return;
+    }
+
+    // Immediate filename pass so fields fill without delay
+    const initialParsed = extractLetterMetadataFromFilenameOnly({
+      fileName: file.name,
+      fileSizeBytes: file.size,
+      lastModifiedMs: file.lastModified,
+      existingLetters: letters,
+      fallbackType: formType,
+      schoolName: settings.schoolName,
+    });
+
+    setMatchedArchiveInfo(initialParsed.matchedArchive);
+    setAutoFilledFromFile(true);
+
+    if (!editingLetter) {
+      setFormType(initialParsed.letterType);
+      setFormAgendaNumber(initialParsed.agendaNumber);
+      setFormLetterNumber(initialParsed.letterNumber);
+      setLetterNumberSource(initialParsed.letterNumberSource);
+      setFormLetterDate(initialParsed.letterDate);
+      setFormArchiveDate(initialParsed.archiveDate);
+      setFormSenderOrRecipient(initialParsed.senderOrRecipient);
+      setFormSubject(initialParsed.subject);
+      setFormDescription(initialParsed.description);
+    } else {
+      if (!formSubject.trim()) setFormSubject(initialParsed.subject);
+      if (!formSenderOrRecipient.trim()) setFormSenderOrRecipient(initialParsed.senderOrRecipient);
+      if (!formLetterNumber.trim() || initialParsed.letterNumberSource === 'filename') {
+        setFormLetterNumber(initialParsed.letterNumber);
+        setLetterNumberSource(initialParsed.letterNumberSource);
+      }
+      if (!formDescription.trim()) setFormDescription(initialParsed.description);
+    }
+
+    if (initialParsed.matchedArchive) {
+      setExtractingFile(false);
+      showToast(
+        'File sudah pernah tersimpan & terarsipkan — seluruh data surat terisi otomatis.',
+        'info'
+      );
+      return;
+    }
+
+    // Deep content pass (PDF / DOCX / Excel / Text / OCR gambar)
+    setExtractingFile(true);
+    try {
+      const deepParsed = await extractLetterMetadataAsync({
+        file,
+        existingLetters: letters,
+        fallbackType: formType,
+        schoolName: settings.schoolName,
+      });
+
+      if (extractReqIdRef.current !== reqId) return;
+
+      if (!editingLetter) {
+        setFormType(deepParsed.letterType);
+        setFormAgendaNumber(deepParsed.agendaNumber);
+        setFormLetterNumber(deepParsed.letterNumber);
+        setLetterNumberSource(deepParsed.letterNumberSource);
+        setFormLetterDate(deepParsed.letterDate);
+        setFormArchiveDate(deepParsed.archiveDate);
+        setFormSenderOrRecipient(deepParsed.senderOrRecipient);
+        setFormSubject(deepParsed.subject);
+        setFormDescription(deepParsed.description);
+      } else {
+        if (
+          deepParsed.letterNumberSource === 'content' ||
+          deepParsed.letterNumberSource === 'filename' ||
+          !formLetterNumber.trim()
+        ) {
+          setFormLetterNumber(deepParsed.letterNumber);
+          setLetterNumberSource(deepParsed.letterNumberSource);
+        }
+        if (!formSubject.trim()) setFormSubject(deepParsed.subject);
+        if (!formSenderOrRecipient.trim()) setFormSenderOrRecipient(deepParsed.senderOrRecipient);
+        if (!formDescription.trim()) setFormDescription(deepParsed.description);
+      }
+
+      if (deepParsed.letterNumberSource === 'content') {
+        showToast(
+          `Nomor surat (${deepParsed.letterNumber}) terbaca otomatis dari isi lampiran.`,
+          'success'
+        );
+      } else if (deepParsed.letterNumberSource === 'filename') {
+        showToast(
+          `Nomor surat (${deepParsed.letterNumber}) terbaca otomatis dari nama file lampiran.`,
+          'success'
+        );
+      } else {
+        showToast('Data surat terisi otomatis dari file yang dilampirkan.', 'success');
+      }
+    } finally {
+      if (extractReqIdRef.current === reqId) {
+        setExtractingFile(false);
+      }
+    }
+  };
+
+  const openAddModal = (defaultType: LetterType = 'Surat Masuk') => {
+    extractReqIdRef.current++;
+    const today = getLocalDateISO();
+    setEditingLetter(null);
+    setExtractingFile(false);
+    setFormType(defaultType);
+    setFormAgendaNumber(buildNextAgendaNumber(letters, defaultType, today));
+    setFormLetterNumber(buildAutoLetterNumber(letters, defaultType, today));
+    setLetterNumberSource('auto');
+    setFormLetterDate(today);
+    setFormArchiveDate(today);
+    setFormSenderOrRecipient('');
+    setFormSubject('');
+    setFormDescription('');
+    setSelectedFile(null);
+    setMatchedArchiveInfo(null);
+    setAutoFilledFromFile(false);
+    setModalOpen(true);
+  };
+
+  const openEditModal = (letter: SchoolLetter) => {
+    extractReqIdRef.current++;
+    setEditingLetter(letter);
+    setExtractingFile(false);
+    setFormType(letter.letterType);
+    setFormAgendaNumber(letter.agendaNumber);
+    setFormLetterNumber(letter.letterNumber);
+    setLetterNumberSource('manual');
+    setFormLetterDate(letter.letterDate);
+    setFormArchiveDate(letter.archiveDate);
+    setFormSenderOrRecipient(letter.senderOrRecipient);
+    setFormSubject(letter.subject);
+    setFormDescription(letter.description);
+    setSelectedFile(null);
+    setMatchedArchiveInfo(null);
+    setAutoFilledFromFile(false);
+    setModalOpen(true);
+  };
+
+  const handleTypeSwitchInModal = (nextType: LetterType) => {
+    setFormType(nextType);
+    if (!editingLetter) {
+      setFormAgendaNumber(buildNextAgendaNumber(letters, nextType, formArchiveDate));
+      if (!formLetterNumber.trim() || letterNumberSource === 'auto') {
+        setFormLetterNumber(buildAutoLetterNumber(letters, nextType, formLetterDate));
+        setLetterNumberSource('auto');
+      }
+      if (
+        !formSenderOrRecipient.trim() ||
+        formSenderOrRecipient === 'Pengirim / Instansi Terlampir' ||
+        formSenderOrRecipient === 'Penerima / Tujuan Terlampir' ||
+        formSenderOrRecipient === (settings.schoolName || 'Arsip Internal Sekolah')
+      ) {
+        if (selectedFile) {
+          setFormSenderOrRecipient(defaultPartyForType(nextType, settings.schoolName));
+        }
+      }
+    }
+  };
+
+  const resolveSaveFields = () => {
+    const fallbackMeta = selectedFile
+      ? extractLetterMetadataFromFilenameOnly({
+          fileName: selectedFile.name,
+          fileSizeBytes: selectedFile.size,
+          lastModifiedMs: selectedFile.lastModified,
+          existingLetters: letters,
+          fallbackType: formType,
+          schoolName: settings.schoolName,
+        })
+      : null;
+
+    const cleanLetterDate = /^\d{4}-\d{2}-\d{2}$/.test(formLetterDate)
+      ? formLetterDate
+      : fallbackMeta?.letterDate || getLocalDateISO();
+    const cleanArchiveDate = /^\d{4}-\d{2}-\d{2}$/.test(formArchiveDate)
+      ? formArchiveDate
+      : getLocalDateISO();
+    const cleanAgenda = (
+      formAgendaNumber.trim() ||
+      fallbackMeta?.agendaNumber ||
+      buildNextAgendaNumber(letters, formType, cleanArchiveDate)
+    ).slice(0, 40);
+    const cleanNumber = (
+      formLetterNumber.trim() ||
+      fallbackMeta?.letterNumber ||
+      buildAutoLetterNumber(letters, formType, cleanLetterDate)
+    ).slice(0, 80);
+    const cleanSubject = (
+      formSubject.trim() ||
+      fallbackMeta?.subject ||
+      'Arsip Surat'
+    ).slice(0, 200);
+    const cleanParty = (
+      formSenderOrRecipient.trim() ||
+      fallbackMeta?.senderOrRecipient ||
+      defaultPartyForType(formType, settings.schoolName)
+    ).slice(0, 150);
+    const cleanDesc = (
+      formDescription.trim() ||
+      fallbackMeta?.description ||
+      ''
+    ).slice(0, 2000);
+
+    return {
+      cleanLetterDate,
+      cleanArchiveDate,
+      cleanAgenda,
+      cleanNumber,
+      cleanSubject,
+      cleanParty,
+      cleanDesc,
+    };
+  };
+
+  const handleSubmitForm = async (e: React.FormEvent) => {
+    e.preventDefault();
+
+    if (!selectedFile && !editingLetter) {
+      if (!formSubject.trim()) {
+        showToast('Lampirkan file surat atau isi Perihal / Judul Surat terlebih dahulu.', 'error');
+        return;
+      }
+      if (!formSenderOrRecipient.trim()) {
+        showToast(
+          formType === 'Surat Masuk'
+            ? 'Pengirim / asal surat wajib diisi jika tidak melampirkan file.'
+            : 'Tujuan / pihak terkait wajib diisi jika tidak melampirkan file.',
+          'error'
+        );
+        return;
+      }
+    }
+
+    const {
+      cleanLetterDate,
+      cleanArchiveDate,
+      cleanAgenda,
+      cleanNumber,
+      cleanSubject,
+      cleanParty,
+      cleanDesc,
+    } = resolveSaveFields();
+
+    setSaving(true);
+    try {
+      let fileName = editingLetter?.fileName || '';
+      let fileMimeType = editingLetter?.fileMimeType || '';
+      let fileSizeBytes = editingLetter?.fileSizeBytes || 0;
+      let fileDataUrl = editingLetter?.fileDataUrl || '';
+      let largeFileNotice = false;
+
+      if (selectedFile) {
+        const prepared = await prepareEmbeddedAttachment(selectedFile);
+        fileName = prepared.fileName;
+        fileMimeType = prepared.fileMimeType;
+        fileSizeBytes = prepared.fileSizeBytes;
+        fileDataUrl = prepared.fileDataUrl;
+        largeFileNotice = !prepared.embeddedInApp;
+      } else if (!fileName) {
+        fileName = buildArchiveFilename({
+          letterType: formType,
+          agendaNumber: cleanAgenda,
+          letterDate: cleanLetterDate,
+          subject: cleanSubject,
+          ext: 'pdf',
+        }).slice(0, 200);
+        fileMimeType = 'application/pdf';
+      }
+
+      if (editingLetter) {
+        await updateSchoolLetterInFirestore({
+          letterId: editingLetter.id,
+          letterType: formType,
+          agendaNumber: cleanAgenda,
+          letterNumber: cleanNumber,
+          letterDate: cleanLetterDate,
+          archiveDate: cleanArchiveDate,
+          senderOrRecipient: cleanParty,
+          subject: cleanSubject,
+          description: cleanDesc,
+          fileName,
+          fileMimeType,
+          fileSizeBytes,
+          fileDataUrl,
+          archivedByName: (archivedByName || 'Guru / Admin').slice(0, 120),
+          uid,
+        });
+      } else {
+        await createSchoolLetterInFirestore({
+          letterType: formType,
+          agendaNumber: cleanAgenda,
+          letterNumber: cleanNumber,
+          letterDate: cleanLetterDate,
+          archiveDate: cleanArchiveDate,
+          senderOrRecipient: cleanParty,
+          subject: cleanSubject,
+          description: cleanDesc,
+          fileName,
+          fileMimeType,
+          fileSizeBytes,
+          fileDataUrl,
+          archivedByName: (archivedByName || 'Guru / Admin').slice(0, 120),
+          uid,
+        });
+      }
+
+      setModalOpen(false);
+      if (largeFileNotice) {
+        showToast(
+          `Surat "${cleanSubject}" berhasil diarsipkan di aplikasi. Ukuran berkas > 385 KB sehingga hanya identitas arsip yang disimpan (Anda tetap dapat mengunduh Lembar Arsip PDF).`,
+          'info'
+        );
+      } else {
+        showToast(`Surat "${cleanSubject}" berhasil diarsipkan dan disimpan di aplikasi.`, 'success');
+      }
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Gagal menyimpan arsip surat.', 'error');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleDeleteLetter = (letter: SchoolLetter) => {
+    setConfirmState({
+      open: true,
+      title: 'Hapus Arsip Surat',
+      message: (
+        <>
+          Hapus arsip surat <strong>{letter.subject}</strong> (No. Agenda{' '}
+          <span className="font-mono">{letter.agendaNumber}</span>) dari aplikasi?
+        </>
+      ),
+      buttons: [
+        { label: 'Batal', variant: 'secondary' },
+        {
+          label: 'Hapus Arsip',
+          variant: 'danger',
+          onClick: async () => {
+            await deleteSchoolLetterInFirestore(letter.id);
+            showToast('Arsip surat berhasil dihapus dari aplikasi.', 'success');
+          },
+        },
+      ],
+    });
+  };
+
+  const handleDownloadPdfSheet = async (letter: SchoolLetter) => {
+    try {
+      const blob = await buildLetterArchivePdfBlob({
+        settings,
+        letterType: letter.letterType,
+        agendaNumber: letter.agendaNumber,
+        letterNumber: letter.letterNumber,
+        letterDate: letter.letterDate,
+        archiveDate: letter.archiveDate,
+        senderOrRecipient: letter.senderOrRecipient,
+        subject: letter.subject,
+        description: letter.description,
+        archivedByName: letter.archivedByName,
+      });
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = buildArchiveFilename({
+        letterType: letter.letterType,
+        agendaNumber: letter.agendaNumber,
+        letterDate: letter.letterDate,
+        subject: letter.subject,
+        ext: 'pdf',
+      });
+      document.body.appendChild(link);
+      link.click();
+      document.body.removeChild(link);
+      URL.revokeObjectURL(url);
+    } catch {
+      showToast('Gagal membuat file PDF lembar arsip surat.', 'error');
+    }
+  };
+
+  const handleDownloadAttachedOrPdf = async (letter: SchoolLetter) => {
+    if (letter.fileDataUrl) {
+      const link = document.createElement('a');
+      link.href = letter.fileDataUrl;
+      link.download = letter.fileName || `${letter.agendaNumber}.pdf`;
+      document.body.appendChild(link);
+      link.click();
+      document.body.removeChild(link);
+      return;
+    }
+
+    await handleDownloadPdfSheet(letter);
+  };
+
+  const handleExportExcel = () => {
+    if (letters.length === 0) {
+      showToast('Belum ada data surat untuk diekspor.', 'info');
+      return;
+    }
+    const aoa: Array<Array<string | number>> = [
+      ['BUKU AGENDA ADMINISTRASI SURAT (MASUK, KELUAR & LAINNYA)'],
+      [(settings.schoolName || 'SEKOLAH DASAR').toUpperCase()],
+      [`Arsip Tersimpan di Aplikasi · Per Tanggal ${todayDisplay}`],
+      [],
+      [
+        'No',
+        'No. Agenda',
+        'Jenis Surat',
+        'Nomor Surat',
+        'Tanggal Surat',
+        'Tanggal Arsip',
+        'Pengirim / Tujuan',
+        'Perihal',
+        'Keterangan',
+        'Nama Lampiran',
+        'Diarsipkan Oleh',
+      ],
+      ...letters.map((l, idx) => [
+        idx + 1,
+        l.agendaNumber,
+        l.letterType,
+        l.letterNumber,
+        l.letterDate,
+        l.archiveDate,
+        l.senderOrRecipient,
+        l.subject,
+        l.description || '-',
+        l.fileName || '-',
+        l.archivedByName || '-',
+      ]),
+    ];
+
+    const wb = XLSX.utils.book_new();
+    const ws = XLSX.utils.aoa_to_sheet(aoa);
+    ws['!merges'] = [
+      { s: { r: 0, c: 0 }, e: { r: 0, c: 10 } },
+      { s: { r: 1, c: 0 }, e: { r: 1, c: 10 } },
+      { s: { r: 2, c: 0 }, e: { r: 2, c: 10 } },
+    ];
+    ws['!cols'] = [
+      { wch: 5 },
+      { wch: 15 },
+      { wch: 15 },
+      { wch: 24 },
+      { wch: 13 },
+      { wch: 13 },
+      { wch: 24 },
+      { wch: 28 },
+      { wch: 30 },
+      { wch: 26 },
+      { wch: 22 },
+    ];
+    XLSX.utils.book_append_sheet(wb, ws, 'Agenda_Surat');
+    XLSX.writeFile(wb, `Agenda_Administrasi_Surat_${todayIso}.xlsx`);
+    showToast('Buku Agenda Surat berhasil diekspor ke Excel.', 'success');
+  };
+
+  return (
+    <section className="space-y-6">
+      {/* Header Card */}
+      <div className="no-print rounded-xl border border-slate-200 bg-white p-5 sm:p-6">
+        <div className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
+          <div className="flex items-center gap-3.5">
+            <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-lg bg-navy-900 text-white">
+              <Mail className="h-5 w-5" />
+            </div>
+            <div>
+              <h2 className="text-base font-bold text-navy-900 sm:text-lg">
+                Administrasi Surat
+              </h2>
+              <p className="mt-0.5 text-xs text-slate-500">
+                {settings.schoolName} · Pengarsipan Surat Masuk, Surat Keluar, dan Surat Lainnya tersimpan langsung di database aplikasi.
+              </p>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2.5">
+            <button
+              type="button"
+              onClick={handleExportExcel}
+              className="inline-flex h-10 shrink-0 items-center gap-2 whitespace-nowrap rounded-lg bg-emerald-600 px-3.5 text-xs font-semibold text-white transition-colors hover:bg-emerald-700"
+            >
+              <FileSpreadsheet className="h-4 w-4" />
+              <span>Export Agenda Excel</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() =>
+                printDocument({
+                  title: 'Buku_Agenda_Administrasi_Surat',
+                  orientation: 'landscape',
+                  paperSize: 'F4',
+                })
+              }
+              className="inline-flex h-10 shrink-0 items-center gap-2 whitespace-nowrap rounded-lg border border-slate-200 bg-white px-3.5 text-xs font-semibold text-slate-700 transition-colors hover:bg-slate-50"
+            >
+              <Printer className="h-4 w-4" />
+              <span>Cetak Agenda (F4)</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => openAddModal(typeFilter === 'ALL' ? 'Surat Masuk' : typeFilter)}
+              className="inline-flex h-10 shrink-0 items-center gap-2 whitespace-nowrap rounded-lg bg-navy-900 px-4 text-xs font-semibold text-white transition-colors hover:bg-navy-800"
+            >
+              <Plus className="h-4 w-4" />
+              <span>Arsipkan Surat Baru</span>
+            </button>
+          </div>
+        </div>
+      </div>
+
+      {/* Stats & Filter Bar */}
+      <div className="no-print space-y-4">
+        <div className="grid grid-cols-2 gap-3 sm:grid-cols-5">
+          <div className="rounded-xl border border-slate-200 bg-white px-4 py-3.5">
+            <p className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">
+              Total Arsip
+            </p>
+            <p className="mt-1 font-mono text-2xl font-bold tabular-nums text-navy-900">
+              {stats.total}
+            </p>
+          </div>
+          <div className="rounded-xl border border-sky-200 bg-sky-50/50 px-4 py-3.5">
+            <p className="text-[11px] font-semibold uppercase tracking-wide text-sky-700">
+              Surat Masuk
+            </p>
+            <p className="mt-1 font-mono text-2xl font-bold tabular-nums text-sky-900">
+              {stats.incoming}
+            </p>
+          </div>
+          <div className="rounded-xl border border-indigo-200 bg-indigo-50/50 px-4 py-3.5">
+            <p className="text-[11px] font-semibold uppercase tracking-wide text-indigo-700">
+              Surat Keluar
+            </p>
+            <p className="mt-1 font-mono text-2xl font-bold tabular-nums text-indigo-900">
+              {stats.outgoing}
+            </p>
+          </div>
+          <div className="rounded-xl border border-slate-200 bg-slate-50/80 px-4 py-3.5">
+            <p className="text-[11px] font-semibold uppercase tracking-wide text-slate-600">
+              Surat Lainnya
+            </p>
+            <p className="mt-1 font-mono text-2xl font-bold tabular-nums text-slate-900">
+              {stats.other}
+            </p>
+          </div>
+          <div className="col-span-2 rounded-xl border border-emerald-200 bg-emerald-50/50 px-4 py-3.5 sm:col-span-1">
+            <p className="text-[11px] font-semibold uppercase tracking-wide text-emerald-700">
+              Berkas Tersimpan
+            </p>
+            <p className="mt-1 font-mono text-2xl font-bold tabular-nums text-emerald-800">
+              {stats.withAttachment}
+            </p>
+          </div>
+        </div>
+
+        <div className="flex flex-col gap-3 rounded-xl border border-slate-200 bg-white p-4 lg:flex-row lg:items-center lg:justify-between">
+          <div className="flex flex-wrap gap-1.5">
+            {(['ALL', ...LETTER_TYPES] as const).map((t) => {
+              const active = typeFilter === t;
+              return (
+                <button
+                  key={t}
+                  type="button"
+                  onClick={() => setTypeFilter(t)}
+                  className={`inline-flex h-9 items-center gap-1.5 rounded-lg border px-3 text-xs font-semibold transition-colors ${
+                    active
+                      ? 'border-navy-900 bg-navy-900 text-white shadow-sm'
+                      : 'border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100 hover:text-navy-900'
+                  }`}
+                >
+                  {t === 'Surat Masuk' && <Inbox className="h-3.5 w-3.5" />}
+                  {t === 'Surat Keluar' && <Send className="h-3.5 w-3.5" />}
+                  {t === 'Surat Lainnya' && <FileText className="h-3.5 w-3.5" />}
+                  <span>{t === 'ALL' ? 'Semua Jenis Surat' : t}</span>
+                </button>
+              );
+            })}
+          </div>
+
+          <div className="relative flex-1 lg:max-w-sm">
+            <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
+            <input
+              type="text"
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              placeholder="Cari no. agenda, no. surat, perihal, pengirim..."
+              className="h-10 w-full rounded-lg border border-slate-200 bg-white pl-9 pr-3 text-sm text-slate-900 placeholder:text-slate-400 focus:border-navy-700 focus:outline-none focus:ring-2 focus:ring-navy-700/15"
+            />
+          </div>
+        </div>
+      </div>
+
+      {/* Printable Ledger Sheet */}
+      <div className="print-card overflow-hidden rounded-xl border border-slate-200 bg-white p-5 sm:p-6">
+        <div className="mb-5 flex flex-col items-center justify-center gap-3 border-b border-slate-200 pb-4 text-center sm:flex-row sm:gap-5">
+          <img
+            src={SCHOOL_LOGO_URL}
+            alt="Logo Resmi Sekolah"
+            className="h-16 w-16 shrink-0 object-contain"
+          />
+          <div>
+            <h2 className="text-base font-bold uppercase tracking-wide text-navy-900 sm:text-lg">
+              {settings.schoolName || 'SEKOLAH DASAR'}
+            </h2>
+            <p className="text-xs text-slate-500">{settings.schoolAddress}</p>
+            <h3 className="mt-2 text-sm font-bold uppercase tracking-wide text-slate-900">
+              {typeFilter === 'ALL'
+                ? 'BUKU AGENDA ADMINISTRASI SURAT (MASUK, KELUAR & LAINNYA)'
+                : `BUKU AGENDA ${typeFilter.toUpperCase()}`}
+            </h3>
+            <p className="mt-0.5 text-xs font-medium text-slate-600">
+              Tahun Pelajaran {settings.academicYear} · Semester {settings.semester} · Per Tanggal{' '}
+              {todayDisplay}
+            </p>
+          </div>
+        </div>
+
+        {letters.length === 0 ? (
+          <div className="px-6 py-12 text-center">
+            <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-xl bg-slate-100 text-slate-500">
+              <FolderOpen className="h-6 w-6" />
+            </div>
+            <h3 className="mt-4 text-base font-semibold text-slate-900">
+              Belum ada surat yang diarsipkan
+            </h3>
+            <p className="mx-auto mt-1 max-w-md text-sm text-slate-500">
+              Tambahkan Surat Masuk, Surat Keluar, atau Surat Lainnya. Cukup lampirkan file surat dan data lainnya otomatis terisi dan tersimpan di aplikasi.
+            </p>
+            <div className="no-print mt-5 flex flex-wrap justify-center gap-2.5">
+              <button
+                type="button"
+                onClick={() => openAddModal('Surat Masuk')}
+                className="inline-flex h-10 items-center gap-2 rounded-lg bg-navy-900 px-4 text-sm font-semibold text-white hover:bg-navy-800"
+              >
+                <Plus className="h-4 w-4" />
+                <span>Arsipkan Surat Pertama</span>
+              </button>
+            </div>
+          </div>
+        ) : (
+          <div className="print-table-wrap overflow-x-auto rounded-lg border border-slate-200">
+            <table className="print-table w-full min-w-[1040px] border-collapse text-left text-xs">
+              <thead className="border-b border-slate-200 bg-slate-50 text-[11px] font-semibold text-slate-700">
+                <tr>
+                  <th className="w-11 px-3 py-3 text-center">No</th>
+                  <th className="w-28 px-3 py-3">No. Agenda</th>
+                  <th className="w-28 px-3 py-3">Jenis</th>
+                  <th className="min-w-[140px] px-3 py-3">Nomor Surat</th>
+                  <th className="w-28 px-3 py-3">Tgl Surat</th>
+                  <th className="min-w-[150px] px-3 py-3">Pengirim / Tujuan</th>
+                  <th className="min-w-[200px] px-3 py-3">Perihal &amp; Keterangan</th>
+                  <th className="w-44 px-3 py-3">Arsip Berkas</th>
+                  <th className="no-print w-28 px-3 py-3 text-right">Aksi</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100">
+                {filteredLetters.length === 0 ? (
+                  <tr>
+                    <td colSpan={9} className="px-4 py-8 text-center text-sm text-slate-500">
+                      Tidak ada arsip surat yang sesuai dengan filter atau pencarian.
+                    </td>
+                  </tr>
+                ) : (
+                  filteredLetters.map((letter, idx) => {
+                    const typeColorClass =
+                      letter.letterType === 'Surat Masuk'
+                        ? 'bg-sky-50 text-sky-800 border-sky-200'
+                        : letter.letterType === 'Surat Keluar'
+                        ? 'bg-indigo-50 text-indigo-800 border-indigo-200'
+                        : 'bg-slate-100 text-slate-800 border-slate-200';
+
+                    return (
+                      <tr key={letter.id} className="align-top hover:bg-slate-50/70">
+                        <td className="px-3 py-3 text-center font-mono tabular-nums text-slate-500">
+                          {idx + 1}
+                        </td>
+                        <td className="whitespace-nowrap px-3 py-3 font-mono font-semibold tabular-nums text-navy-900">
+                          {letter.agendaNumber}
+                        </td>
+                        <td className="whitespace-nowrap px-3 py-3">
+                          <span
+                            className={`inline-block rounded-md border px-2 py-0.5 text-[11px] font-semibold ${typeColorClass}`}
+                          >
+                            {letter.letterType}
+                          </span>
+                        </td>
+                        <td className="px-3 py-3 font-mono text-slate-800">
+                          {letter.letterNumber}
+                        </td>
+                        <td className="whitespace-nowrap px-3 py-3 font-mono tabular-nums text-slate-700">
+                          {formatIndonesianDate(letter.letterDate)}
+                        </td>
+                        <td className="px-3 py-3 font-medium text-slate-800">
+                          {letter.senderOrRecipient}
+                        </td>
+                        <td className="px-3 py-3">
+                          <p className="font-semibold text-slate-900">{letter.subject}</p>
+                          {letter.description && (
+                            <p className="mt-0.5 line-clamp-2 text-[11px] text-slate-500">
+                              {letter.description}
+                            </p>
+                          )}
+                        </td>
+                        <td className="px-3 py-3">
+                          <div className="space-y-1.5">
+                            <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-emerald-700">
+                              <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />
+                              <span>Tersimpan di Aplikasi</span>
+                            </span>
+                            {letter.fileName && (
+                              <p className="max-w-[170px] truncate text-[11px] text-slate-500" title={letter.fileName}>
+                                {letter.fileName}
+                              </p>
+                            )}
+                            <div className="no-print flex flex-wrap items-center gap-1.5">
+                              <button
+                                type="button"
+                                onClick={() => setViewingLetter(letter)}
+                                className="inline-flex h-7 items-center gap-1 rounded-md border border-navy-200 bg-navy-50 px-2 text-[11px] font-semibold text-navy-900 transition-colors hover:bg-navy-100"
+                              >
+                                <Eye className="h-3 w-3 shrink-0" />
+                                <span>Lihat</span>
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => handleDownloadAttachedOrPdf(letter)}
+                                className="inline-flex h-7 items-center gap-1 rounded-md border border-slate-200 bg-white px-2 text-[11px] font-semibold text-slate-700 transition-colors hover:bg-slate-50 hover:text-navy-900"
+                              >
+                                <Download className="h-3 w-3 shrink-0" />
+                                <span>{letter.fileDataUrl ? 'Unduh' : 'PDF'}</span>
+                              </button>
+                            </div>
+                          </div>
+                        </td>
+                        <td className="no-print px-3 py-2.5 text-right">
+                          <div className="inline-flex items-center gap-1">
+                            <button
+                              type="button"
+                              onClick={() => setViewingLetter(letter)}
+                              title="Lihat Detail & Lampiran Surat"
+                              className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-slate-200 bg-white text-navy-700 transition-colors hover:bg-navy-50 hover:text-navy-900"
+                            >
+                              <Eye className="h-3.5 w-3.5" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => openEditModal(letter)}
+                              title="Edit Arsip Surat"
+                              className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-600 transition-colors hover:bg-slate-100 hover:text-navy-900"
+                            >
+                              <Pencil className="h-3.5 w-3.5" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => handleDeleteLetter(letter)}
+                              title="Hapus Arsip Surat"
+                              className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-slate-200 bg-white text-rose-600 transition-colors hover:bg-rose-50"
+                            >
+                              <Trash2 className="h-3.5 w-3.5" />
+                            </button>
+                          </div>
+                        </td>
+                      </tr>
+                    );
+                  })
+                )}
+              </tbody>
+            </table>
+          </div>
+        )}
+
+        <div className="print-only signature-block mt-8 flex justify-end">
+          <div className="w-64 text-center text-xs text-slate-900">
+            <p>
+              {settings.city}, {todayDisplay}
+            </p>
+            <p className="mt-0.5 font-semibold">Kepala Sekolah,</p>
+            <div className="h-16" />
+            <p className="font-bold underline">
+              {settings.principalName || '_________________________'}
+            </p>
+            <p>NIP. {settings.principalNip || '-'}</p>
+          </div>
+        </div>
+      </div>
+
+      {/* Modal Tambah / Edit Arsip Surat */}
+      {modalOpen && (
+        <div
+          className="no-print fixed inset-0 z-50 flex items-center justify-center bg-slate-950/50 p-4 backdrop-blur-[1px]"
+          role="dialog"
+          aria-modal="true"
+        >
+          <div className="max-h-[92vh] w-full max-w-2xl overflow-y-auto rounded-xl border border-slate-200 bg-white p-6 shadow-xl">
+            <div className="flex items-start justify-between gap-3 border-b border-slate-100 pb-3">
+              <div>
+                <h3 className="text-base font-bold text-navy-900">
+                  {editingLetter ? 'Edit Arsip Surat' : 'Arsipkan Surat Baru'}
+                </h3>
+                <p className="mt-0.5 text-xs text-slate-500">
+                  Cukup lampirkan file surat — data agenda &amp; arsip terisi otomatis dan tersimpan di aplikasi.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setModalOpen(false)}
+                className="flex h-8 w-8 items-center justify-center rounded-lg text-slate-400 hover:bg-slate-100 hover:text-slate-700"
+                aria-label="Tutup modal"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <form onSubmit={handleSubmitForm} className="mt-4 space-y-4">
+              {/* Step 1: Lampiran File Surat */}
+              <div
+                onDragOver={(e) => {
+                  e.preventDefault();
+                  setIsDragOverFile(true);
+                }}
+                onDragLeave={() => setIsDragOverFile(false)}
+                onDrop={(e) => {
+                  e.preventDefault();
+                  setIsDragOverFile(false);
+                  const dropped = e.dataTransfer.files?.[0] || null;
+                  if (dropped) handleFileSelected(dropped);
+                }}
+                className={`rounded-xl border-2 border-dashed p-4 transition-colors ${
+                  isDragOverFile
+                    ? 'border-navy-700 bg-navy-50/80'
+                    : 'border-navy-200 bg-slate-50/80'
+                }`}
+              >
+                <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+                  <div className="min-w-0">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <p className="text-xs font-bold text-navy-900">
+                        Lampirkan File Surat (Cukup Lampirkan File Saja)
+                      </p>
+                      <span className="inline-flex items-center gap-1 rounded bg-emerald-100 px-2 py-0.5 text-[10px] font-semibold text-emerald-800">
+                        <Sparkles className="h-3 w-3" />
+                        <span>Data Lain Terisi Otomatis</span>
+                      </span>
+                    </div>
+                    <p className="mt-1 text-[11px] text-slate-600">
+                      Pilih atau seret file surat (PDF/Gambar/Dokumen). Nomor agenda, nomor surat, tanggal, jenis, perihal, dan ringkasan otomatis terisi &amp; tersimpan di aplikasi.
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => fileInputRef.current?.click()}
+                    className="inline-flex h-10 shrink-0 items-center gap-1.5 rounded-lg bg-navy-900 px-3.5 text-xs font-semibold text-white hover:bg-navy-800"
+                  >
+                    <Upload className="h-3.5 w-3.5" />
+                    <span>{selectedFile ? 'Ganti File' : 'Pilih File Surat'}</span>
+                  </button>
+                </div>
+
+                <input
+                  ref={fileInputRef}
+                  type="file"
+                  accept=".pdf,.doc,.docx,.xls,.xlsx,.png,.jpg,.jpeg,.webp"
+                  className="hidden"
+                  onChange={(e) => {
+                    const f = e.target.files?.[0] || null;
+                    handleFileSelected(f);
+                    e.target.value = '';
+                  }}
+                />
+
+                {selectedFile ? (
+                  <div className="mt-3 space-y-2">
+                    <div className="flex items-center justify-between gap-2 rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs text-emerald-900">
+                      <span className="flex min-w-0 items-center gap-2">
+                        <FileCheck2 className="h-4 w-4 shrink-0 text-emerald-700" />
+                        <span className="truncate font-medium">
+                          {selectedFile.name} ({Math.max(1, Math.round(selectedFile.size / 1024))} KB)
+                        </span>
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => handleFileSelected(null)}
+                        className="shrink-0 text-[11px] font-semibold text-rose-700 hover:underline"
+                      >
+                        Hapus Lampiran
+                      </button>
+                    </div>
+
+                    {extractingFile && (
+                      <div className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-[11px] font-medium text-amber-900">
+                        Sedang membaca nomor surat &amp; isi lampiran secara otomatis...
+                      </div>
+                    )}
+
+                    {matchedArchiveInfo && (
+                      <div className="rounded-lg border border-sky-200 bg-sky-50 px-3 py-2 text-[11px] text-sky-900">
+                        File ini terdeteksi sudah pernah tersimpan &amp; terarsipkan (Agenda{' '}
+                        <strong className="font-mono">{matchedArchiveInfo.agendaNumber}</strong>). Data surat di bawah telah diisi otomatis dari arsip tersebut.
+                      </div>
+                    )}
+                  </div>
+                ) : editingLetter?.fileName ? (
+                  <p className="mt-2 text-[11px] text-slate-600">
+                    Lampiran tersimpan saat ini: <span className="font-medium">{editingLetter.fileName}</span>
+                  </p>
+                ) : null}
+              </div>
+
+              {/* Jenis Surat */}
+              <div>
+                <div className="mb-1.5 flex items-center justify-between gap-2">
+                  <span className="block text-xs font-semibold text-slate-700">
+                    Jenis Surat
+                  </span>
+                  {autoFilledFromFile && (
+                    <span className="text-[11px] font-medium text-emerald-700">
+                      Data terisi otomatis — Anda masih bisa menyesuaikan jika perlu
+                    </span>
+                  )}
+                </div>
+                <div className="grid grid-cols-3 gap-2">
+                  {LETTER_TYPES.map((typeOption) => {
+                    const active = formType === typeOption;
+                    return (
+                      <button
+                        key={typeOption}
+                        type="button"
+                        onClick={() => handleTypeSwitchInModal(typeOption)}
+                        className={`inline-flex h-10 items-center justify-center gap-1.5 rounded-lg border px-2 text-xs font-semibold transition-colors ${
+                          active
+                            ? 'border-navy-900 bg-navy-900 text-white'
+                            : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+                        }`}
+                      >
+                        {typeOption === 'Surat Masuk' && <Inbox className="h-3.5 w-3.5" />}
+                        {typeOption === 'Surat Keluar' && <Send className="h-3.5 w-3.5" />}
+                        {typeOption === 'Surat Lainnya' && <FileText className="h-3.5 w-3.5" />}
+                        <span>{typeOption}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                <div>
+                  <label htmlFor="surat-agenda" className="mb-1.5 block text-xs font-semibold text-slate-700">
+                    Nomor Agenda (Otomatis)
+                  </label>
+                  <input
+                    id="surat-agenda"
+                    type="text"
+                    maxLength={40}
+                    value={formAgendaNumber}
+                    onChange={(e) => setFormAgendaNumber(e.target.value)}
+                    placeholder="Terisi otomatis (Contoh: SM-001/2026)"
+                    className="h-10 w-full rounded-lg border border-slate-200 px-3 font-mono text-sm tabular-nums text-slate-900 focus:border-navy-700 focus:outline-none focus:ring-2 focus:ring-navy-700/15"
+                  />
+                </div>
+
+                <div>
+                  <div className="mb-1.5 flex items-center justify-between gap-2">
+                    <label htmlFor="surat-number" className="text-xs font-semibold text-slate-700">
+                      Nomor Surat (Otomatis)
+                    </label>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setFormLetterNumber(
+                          buildAutoLetterNumber(letters, formType, formLetterDate)
+                        );
+                        setLetterNumberSource('auto');
+                      }}
+                      className="inline-flex items-center gap-1 text-[11px] font-semibold text-navy-800 hover:text-navy-900"
+                    >
+                      <Sparkles className="h-3 w-3" />
+                      <span>Buat Ulang</span>
+                    </button>
+                  </div>
+                  <input
+                    id="surat-number"
+                    type="text"
+                    maxLength={80}
+                    value={formLetterNumber}
+                    onChange={(e) => {
+                      setFormLetterNumber(e.target.value);
+                      setLetterNumberSource('manual');
+                    }}
+                    placeholder="Terisi otomatis mengikuti surat yang dilampirkan"
+                    className="h-10 w-full rounded-lg border border-slate-200 px-3 font-mono text-sm text-slate-900 focus:border-navy-700 focus:outline-none focus:ring-2 focus:ring-navy-700/15"
+                  />
+                  {selectedFile && !extractingFile && (
+                    <p
+                      className={`mt-1 text-[11px] font-medium ${
+                        letterNumberSource === 'content' || letterNumberSource === 'filename'
+                          ? 'text-emerald-700'
+                          : letterNumberSource === 'archive'
+                          ? 'text-sky-700'
+                          : 'text-slate-500'
+                      }`}
+                    >
+                      {letterNumberSource === 'content'
+                        ? 'Nomor surat terbaca otomatis dari isi surat yang dilampirkan.'
+                        : letterNumberSource === 'filename'
+                        ? 'Nomor surat terbaca otomatis dari nama file yang dilampirkan.'
+                        : letterNumberSource === 'archive'
+                        ? 'Mengikuti nomor surat pada arsip sebelumnya.'
+                        : letterNumberSource === 'manual'
+                        ? 'Nomor surat disesuaikan secara manual.'
+                        : 'Nomor surat tidak ditemukan di dalam lampiran — menggunakan nomor otomatis sistem.'}
+                    </p>
+                  )}
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                <div>
+                  <label htmlFor="surat-date" className="mb-1.5 block text-xs font-semibold text-slate-700">
+                    Tanggal Surat (Otomatis)
+                  </label>
+                  <input
+                    id="surat-date"
+                    type="date"
+                    value={formLetterDate}
+                    onChange={(e) => setFormLetterDate(e.target.value)}
+                    className="h-10 w-full rounded-lg border border-slate-200 px-3 font-mono text-sm tabular-nums text-slate-900 focus:border-navy-700 focus:outline-none focus:ring-2 focus:ring-navy-700/15"
+                  />
+                </div>
+
+                <div>
+                  <label htmlFor="surat-archive-date" className="mb-1.5 block text-xs font-semibold text-slate-700">
+                    Tanggal Diarsipkan (Otomatis)
+                  </label>
+                  <input
+                    id="surat-archive-date"
+                    type="date"
+                    value={formArchiveDate}
+                    onChange={(e) => setFormArchiveDate(e.target.value)}
+                    className="h-10 w-full rounded-lg border border-slate-200 px-3 font-mono text-sm tabular-nums text-slate-900 focus:border-navy-700 focus:outline-none focus:ring-2 focus:ring-navy-700/15"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label htmlFor="surat-party" className="mb-1.5 block text-xs font-semibold text-slate-700">
+                  {formType === 'Surat Masuk'
+                    ? 'Pengirim / Asal Surat (Otomatis jika file dilampirkan)'
+                    : formType === 'Surat Keluar'
+                    ? 'Tujuan / Penerima Surat (Otomatis jika file dilampirkan)'
+                    : 'Pihak Terkait / Asal / Tujuan (Otomatis jika file dilampirkan)'}
+                </label>
+                <input
+                  id="surat-party"
+                  type="text"
+                  maxLength={150}
+                  value={formSenderOrRecipient}
+                  onChange={(e) => setFormSenderOrRecipient(e.target.value)}
+                  placeholder={
+                    selectedFile
+                      ? 'Terisi otomatis dari lampiran file'
+                      : formType === 'Surat Masuk'
+                      ? 'Contoh: Dinas Pendidikan & Kebudayaan'
+                      : 'Contoh: Orang Tua / Wali Murid Kelas 1–6'
+                  }
+                  className="h-10 w-full rounded-lg border border-slate-200 px-3 text-sm text-slate-900 focus:border-navy-700 focus:outline-none focus:ring-2 focus:ring-navy-700/15"
+                />
+              </div>
+
+              <div>
+                <label htmlFor="surat-subject" className="mb-1.5 block text-xs font-semibold text-slate-700">
+                  Perihal / Judul Surat (Otomatis jika file dilampirkan)
+                </label>
+                <input
+                  id="surat-subject"
+                  type="text"
+                  maxLength={200}
+                  value={formSubject}
+                  onChange={(e) => setFormSubject(e.target.value)}
+                  placeholder={
+                    selectedFile
+                      ? 'Terisi otomatis dari nama file surat'
+                      : 'Contoh: Undangan Rapat Kerja Awal Semester'
+                  }
+                  className="h-10 w-full rounded-lg border border-slate-200 px-3 text-sm text-slate-900 focus:border-navy-700 focus:outline-none focus:ring-2 focus:ring-navy-700/15"
+                />
+              </div>
+
+              <div>
+                <label htmlFor="surat-desc" className="mb-1.5 block text-xs font-semibold text-slate-700">
+                  Ringkasan / Isi Surat
+                </label>
+                <textarea
+                  id="surat-desc"
+                  rows={2}
+                  maxLength={2000}
+                  value={formDescription}
+                  onChange={(e) => setFormDescription(e.target.value)}
+                  placeholder="Terisi otomatis dari keterangan lampiran atau isi secara manual..."
+                  className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm text-slate-900 focus:border-navy-700 focus:outline-none focus:ring-2 focus:ring-navy-700/15"
+                />
+              </div>
+
+              <div className="flex items-center justify-end gap-2.5 border-t border-slate-100 pt-4">
+                <button
+                  type="button"
+                  onClick={() => setModalOpen(false)}
+                  className="h-10 rounded-lg border border-slate-200 bg-white px-4 text-sm font-medium text-slate-700 hover:bg-slate-50"
+                >
+                  Batal
+                </button>
+                <button
+                  type="submit"
+                  disabled={saving || extractingFile}
+                  className="inline-flex h-10 items-center gap-2 rounded-lg bg-navy-900 px-4 text-sm font-semibold text-white hover:bg-navy-800 disabled:opacity-60"
+                >
+                  <Save className="h-4 w-4" />
+                  <span>
+                    {extractingFile
+                      ? 'Membaca Lampiran...'
+                      : saving
+                      ? 'Menyimpan Arsip...'
+                      : editingLetter
+                      ? 'Simpan Perubahan'
+                      : 'Simpan & Arsipkan di Aplikasi'}
+                  </span>
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Modal Pratinjau / Lihat Arsip Surat */}
+      {viewingLetter && (
+        <div
+          className="no-print fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4 backdrop-blur-[1px]"
+          role="dialog"
+          aria-modal="true"
+        >
+          <div className="flex max-h-[92vh] w-full max-w-4xl flex-col overflow-hidden rounded-xl border border-slate-200 bg-white shadow-xl">
+            <div className="flex items-start justify-between gap-3 border-b border-slate-200 bg-slate-50 px-5 py-4">
+              <div className="min-w-0">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="rounded bg-navy-900 px-2 py-0.5 font-mono text-[11px] font-semibold text-white">
+                    {viewingLetter.agendaNumber}
+                  </span>
+                  <span className="rounded border border-sky-200 bg-sky-50 px-2 py-0.5 text-[11px] font-semibold text-sky-900">
+                    {viewingLetter.letterType}
+                  </span>
+                  <span className="font-mono text-xs font-semibold text-slate-700">
+                    No: {viewingLetter.letterNumber}
+                  </span>
+                </div>
+                <h3 className="mt-1.5 truncate text-base font-bold text-navy-900">
+                  {viewingLetter.subject}
+                </h3>
+              </div>
+
+              <button
+                type="button"
+                onClick={() => setViewingLetter(null)}
+                className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-slate-400 hover:bg-slate-200 hover:text-slate-700"
+                aria-label="Tutup pratinjau surat"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <div className="flex-1 space-y-4 overflow-y-auto p-5">
+              {/* Metadata Grid */}
+              <div className="grid grid-cols-1 gap-3 rounded-xl border border-slate-200 bg-slate-50/70 p-4 text-xs sm:grid-cols-2 lg:grid-cols-4">
+                <div>
+                  <span className="block font-semibold text-slate-500">Tanggal Surat</span>
+                  <span className="mt-0.5 block font-mono font-semibold text-slate-900">
+                    {formatIndonesianDate(viewingLetter.letterDate)}
+                  </span>
+                </div>
+                <div>
+                  <span className="block font-semibold text-slate-500">Tanggal Diarsipkan</span>
+                  <span className="mt-0.5 block font-mono font-semibold text-slate-900">
+                    {formatIndonesianDate(viewingLetter.archiveDate)}
+                  </span>
+                </div>
+                <div>
+                  <span className="block font-semibold text-slate-500">
+                    {viewingLetter.letterType === 'Surat Masuk'
+                      ? 'Pengirim / Asal'
+                      : 'Tujuan / Pihak Terkait'}
+                  </span>
+                  <span className="mt-0.5 block font-semibold text-slate-900">
+                    {viewingLetter.senderOrRecipient}
+                  </span>
+                </div>
+                <div>
+                  <span className="block font-semibold text-slate-500">Diarsipkan Oleh</span>
+                  <span className="mt-0.5 block font-semibold text-slate-900">
+                    {viewingLetter.archivedByName}
+                  </span>
+                </div>
+                {viewingLetter.description && (
+                  <div className="sm:col-span-2 lg:col-span-4 border-t border-slate-200/80 pt-2.5">
+                    <span className="block font-semibold text-slate-500">Ringkasan / Isi Surat</span>
+                    <p className="mt-0.5 text-slate-800">{viewingLetter.description}</p>
+                  </div>
+                )}
+              </div>
+
+              {/* Document Preview Stage */}
+              <div className="rounded-xl border border-slate-200 bg-slate-100 p-4">
+                {viewingLetter.fileDataUrl &&
+                (viewingLetter.fileMimeType.startsWith('image/') ||
+                  viewingLetter.fileDataUrl.startsWith('data:image/')) ? (
+                  <div className="flex justify-center">
+                    <img
+                      src={viewingLetter.fileDataUrl}
+                      alt={viewingLetter.fileName || viewingLetter.subject}
+                      className="max-h-[60vh] w-auto rounded-lg border border-slate-200 bg-white object-contain shadow-sm"
+                    />
+                  </div>
+                ) : viewingBlobUrl ? (
+                  <iframe
+                    src={viewingBlobUrl}
+                    title={viewingLetter.fileName || viewingLetter.subject}
+                    className="h-[60vh] w-full rounded-lg border border-slate-200 bg-white"
+                  />
+                ) : (
+                  /* Official Formatted Archive Sheet Preview */
+                  <div className="mx-auto max-w-2xl rounded-lg border border-slate-300 bg-white p-6 text-slate-900 shadow-sm">
+                    <div className="flex items-center gap-4 border-b-2 border-slate-900 pb-3">
+                      <img
+                        src={SCHOOL_LOGO_URL}
+                        alt="Logo Sekolah"
+                        className="h-14 w-14 shrink-0 object-contain"
+                      />
+                      <div className="flex-1 text-center">
+                        <p className="text-sm font-bold uppercase tracking-wide text-navy-900">
+                          {settings.schoolName || 'SEKOLAH DASAR'}
+                        </p>
+                        <p className="text-[11px] text-slate-600">{settings.schoolAddress}</p>
+                      </div>
+                    </div>
+
+                    <div className="mt-4 text-center">
+                      <h4 className="text-sm font-bold uppercase underline">
+                        LEMBAR ARSIP {viewingLetter.letterType.toUpperCase()}
+                      </h4>
+                      <p className="mt-0.5 font-mono text-xs text-slate-600">
+                        No. Agenda: {viewingLetter.agendaNumber}
+                      </p>
+                    </div>
+
+                    <dl className="mt-4 divide-y divide-slate-100 text-xs">
+                      <div className="grid grid-cols-3 py-2">
+                        <dt className="font-semibold text-slate-600">Nomor Surat</dt>
+                        <dd className="col-span-2 font-mono font-semibold">{viewingLetter.letterNumber}</dd>
+                      </div>
+                      <div className="grid grid-cols-3 py-2">
+                        <dt className="font-semibold text-slate-600">Tanggal Surat</dt>
+                        <dd className="col-span-2">{formatIndonesianDate(viewingLetter.letterDate)}</dd>
+                      </div>
+                      <div className="grid grid-cols-3 py-2">
+                        <dt className="font-semibold text-slate-600">Pengirim / Tujuan</dt>
+                        <dd className="col-span-2">{viewingLetter.senderOrRecipient}</dd>
+                      </div>
+                      <div className="grid grid-cols-3 py-2">
+                        <dt className="font-semibold text-slate-600">Perihal</dt>
+                        <dd className="col-span-2 font-semibold">{viewingLetter.subject}</dd>
+                      </div>
+                      <div className="grid grid-cols-3 py-2">
+                        <dt className="font-semibold text-slate-600">Lampiran</dt>
+                        <dd className="col-span-2 font-mono text-[11px]">{viewingLetter.fileName || '-'}</dd>
+                      </div>
+                    </dl>
+
+                    {viewingLetter.fileDataUrl && (
+                      <p className="mt-4 rounded-lg border border-sky-200 bg-sky-50 px-3 py-2 text-[11px] text-sky-900">
+                        Berkas lampiran asli ({viewingLetter.fileName}) tersimpan di aplikasi. Klik{' '}
+                        <strong>Unduh File Asli</strong> di bawah untuk membukanya di perangkat Anda.
+                      </p>
+                    )}
+                  </div>
+                )}
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-200 bg-slate-50 px-5 py-3">
+              <span className="text-xs text-slate-500">
+                File: <span className="font-medium text-slate-700">{viewingLetter.fileName || '-'}</span>
+              </span>
+              <div className="flex flex-wrap items-center gap-2">
+                {viewingLetter.fileDataUrl && (
+                  <button
+                    type="button"
+                    onClick={() => handleDownloadAttachedOrPdf(viewingLetter)}
+                    className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-navy-900 px-3.5 text-xs font-semibold text-white hover:bg-navy-800"
+                  >
+                    <Download className="h-3.5 w-3.5" />
+                    <span>Unduh File Asli</span>
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => handleDownloadPdfSheet(viewingLetter)}
+                  className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3.5 text-xs font-semibold text-slate-700 hover:bg-slate-100"
+                >
+                  <FileText className="h-3.5 w-3.5" />
+                  <span>Unduh PDF Arsip (F4)</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setViewingLetter(null)}
+                  className="h-9 rounded-lg border border-slate-200 bg-white px-3.5 text-xs font-semibold text-slate-700 hover:bg-slate-100"
+                >
+                  Tutup
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      <ConfirmModal
+        open={confirmState.open}
+        title={confirmState.title}
+        message={confirmState.message}
+        buttons={confirmState.buttons}
+        onClose={() => setConfirmState((prev) => ({ ...prev, open: false }))}
+      />
+    </section>
+  );
+};

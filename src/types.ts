@@ -44,13 +44,58 @@ export const STATUS_META: Record<
 export const SCHOOL_ID = 'sd_utama';
 export const ADMIN_EMAIL = 'triswanto641@admin.sd.belajar.id';
 export const SCHOOL_LOGO_URL = '/assets/aistudio/logo_baru_sd_2_e4a73bd9.png';
+export const APP_LOGO_URL = '/assets/aistudio/Gemini_Generated_Image_8jror08jror08jro_fca0fa24.jpeg';
+export const APP_VERSION = 'v1.0.0';
 export const DEVELOPER_PHOTO_URL = '/assets/aistudio/11111111111111_2b5757cb.png';
 export const SCHOOL_VISION_IMAGE_URL = '/assets/aistudio/WhatsApp_Image_2026-11-06_at_10.44.17_e048538d.jpeg';
 export const CLOUDFLARE_DASHBOARD_URL = 'https://dash.cloudflare.com/';
 export const SI_NYIUR_WEB_URL = 'https://si-nyiur.triswanto641.workers.dev/';
 export const NETLIFY_PROJECT_URL = CLOUDFLARE_DASHBOARD_URL;
 
-export type AppTab = 'home' | 'announcements' | 'ptk' | 'master-students' | 'daily' | 'recap' | 'students' | 'settings' | 'homeroom' | 'cases' | 'model8355' | 'schedules' | 'custom';
+export type AppTab = 'home' | 'announcements' | 'ptk' | 'master-students' | 'daily' | 'recap' | 'students' | 'settings' | 'homeroom' | 'cases' | 'model8355' | 'schedules' | 'sarpras' | 'letters' | 'custom';
+
+export const LETTER_TYPES = ['Surat Masuk', 'Surat Keluar', 'Surat Lainnya'] as const;
+export type LetterType = (typeof LETTER_TYPES)[number];
+
+export interface SchoolLetter {
+  id: string;
+  schoolId: string;
+  letterType: LetterType;
+  agendaNumber: string;
+  letterNumber: string;
+  letterDate: string;
+  archiveDate: string;
+  senderOrRecipient: string;
+  subject: string;
+  description: string;
+  fileName: string;
+  fileMimeType: string;
+  fileSizeBytes: number;
+  fileDataUrl: string;
+  archivedByName: string;
+  createdBy?: string;
+  createdAtMs?: number;
+  updatedAtMs?: number;
+}
+
+export const SARPRAS_SPECIAL_ROOMS = ['Ruang Guru', 'Ruang Kepala Sekolah'] as const;
+export const SARPRAS_ROOMS = [...CLASS_LIST, ...SARPRAS_SPECIAL_ROOMS] as const;
+
+export type SarprasRoom = (typeof SARPRAS_ROOMS)[number];
+export type SarprasCondition = 'Baik' | 'Rusak';
+
+export interface SarprasAssetItem {
+  id: string;
+  schoolId: string;
+  room: SarprasRoom;
+  assetName: string;
+  quantity: number;
+  condition: SarprasCondition;
+  notes: string;
+  createdBy?: string;
+  createdAtMs?: number;
+  updatedAtMs?: number;
+}
 
 export const SCHEDULE_DAYS = ['Senin', 'Selasa', 'Rabu', 'Kamis', 'Jumat'] as const;
 
