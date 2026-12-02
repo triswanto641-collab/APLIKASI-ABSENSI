@@ -4,6 +4,8 @@ import { collection, doc, onSnapshot, query, where } from 'firebase/firestore';
 import {
   BarChart3,
   BookOpen,
+  BookOpenCheck,
+  Briefcase,
   CalendarDays,
   ChevronDown,
   ChevronRight,
@@ -32,6 +34,8 @@ import { HomeroomSettingsView } from './components/HomeroomSettingsView';
 import { LessonSchedulesView } from './components/LessonSchedulesView';
 import { LiveClock } from './components/LiveClock';
 import { LoginScreen } from './components/LoginScreen';
+import { MasterPtkView } from './components/MasterPtkView';
+import { MasterStudentsView } from './components/MasterStudentsView';
 import { Model8355View } from './components/Model8355View';
 import { OfflineIndicator } from './components/OfflineIndicator';
 import { PrintProvider } from './components/PrintProvider';
@@ -1044,7 +1048,70 @@ export default function App() {
             </button>
           </div>
 
-          <div className="mb-3 space-y-1.5">
+          <div className="mb-3 space-y-1">
+            <div className="mb-1.5 px-2 text-xs font-medium text-blue-200/70">
+              Data Master
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                setActiveTab('ptk');
+                setActiveCustomMenuId(null);
+                setMobileSidebarOpen(false);
+              }}
+              className={`flex w-full items-center justify-between rounded-lg px-3 py-2.5 text-left text-sm font-medium transition-colors ${
+                activeTab === 'ptk'
+                  ? 'bg-white text-navy-900 shadow-sm'
+                  : 'text-blue-100/90 hover:bg-white/10 hover:text-white'
+              }`}
+            >
+              <span className="flex min-w-0 items-center gap-2.5">
+                <Briefcase className="h-4 w-4 shrink-0" />
+                <span className="truncate">PTK</span>
+              </span>
+              {teachersList.length > 0 && (
+                <span
+                  className={`ml-2 shrink-0 font-mono text-xs tabular-nums ${
+                    activeTab === 'ptk' ? 'font-semibold text-navy-700' : 'text-blue-200/80'
+                  }`}
+                >
+                  {teachersList.length}
+                </span>
+              )}
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                setActiveTab('master-students');
+                setActiveCustomMenuId(null);
+                setMobileSidebarOpen(false);
+              }}
+              className={`flex w-full items-center justify-between rounded-lg px-3 py-2.5 text-left text-sm font-medium transition-colors ${
+                activeTab === 'master-students'
+                  ? 'bg-white text-navy-900 shadow-sm'
+                  : 'text-blue-100/90 hover:bg-white/10 hover:text-white'
+              }`}
+            >
+              <span className="flex min-w-0 items-center gap-2.5">
+                <BookOpenCheck className="h-4 w-4 shrink-0" />
+                <span className="truncate">Siswa</span>
+              </span>
+              {allStudents.length > 0 && (
+                <span
+                  className={`ml-2 shrink-0 font-mono text-xs tabular-nums ${
+                    activeTab === 'master-students'
+                      ? 'font-semibold text-navy-700'
+                      : 'text-blue-200/80'
+                  }`}
+                >
+                  {allStudents.length}
+                </span>
+              )}
+            </button>
+          </div>
+
+          <div className="mb-3 space-y-1.5 border-t border-white/10 pt-3">
             <div className="mb-1.5 px-2 text-xs font-medium text-blue-200/70">
               Administrasi Sekolah
             </div>
@@ -1140,6 +1207,8 @@ export default function App() {
                           activeTab !== 'homeroom' &&
                           activeTab !== 'home' &&
                           activeTab !== 'announcements' &&
+                          activeTab !== 'ptk' &&
+                          activeTab !== 'master-students' &&
                           activeTab !== 'custom';
                         const count = studentCountsByClass[cls] || 0;
                         return (
@@ -1157,6 +1226,8 @@ export default function App() {
                                 activeTab === 'homeroom' ||
                                 activeTab === 'home' ||
                                 activeTab === 'announcements' ||
+                                activeTab === 'ptk' ||
+                                activeTab === 'master-students' ||
                                 activeTab === 'custom'
                               ) {
                                 setActiveTab('daily');
@@ -1433,6 +1504,10 @@ export default function App() {
                   ? appConfig.homeLabel
                   : activeTab === 'announcements'
                   ? 'Pengumuman'
+                  : activeTab === 'ptk'
+                  ? 'Data Master PTK'
+                  : activeTab === 'master-students'
+                  ? 'Buku Induk Siswa'
                   : activeTab === 'settings'
                   ? appConfig.settingsLabel
                   : activeTab === 'cases'
@@ -1450,6 +1525,10 @@ export default function App() {
               <p className="truncate text-xs text-slate-500">
                 {activeTab === 'schedules'
                   ? `${activeClass}${activeTeacher?.name ? ` · Wali Kelas: ${activeTeacher.name}` : ` · ${settings.schoolName}`}`
+                  : activeTab === 'ptk'
+                  ? `Pendidik & Tenaga Kependidikan (Guru / Staf) · ${settings.schoolName}`
+                  : activeTab === 'master-students'
+                  ? `Database Induk Siswa Lintas Kelas · ${settings.schoolName}`
                   : activeTab === 'home' ||
                     activeTab === 'announcements' ||
                     activeTab === 'settings' ||
@@ -1468,6 +1547,8 @@ export default function App() {
           {/* Zone 2: Primary Class View Tabs (hidden on non-class menus) */}
           {activeTab !== 'home' &&
             activeTab !== 'announcements' &&
+            activeTab !== 'ptk' &&
+            activeTab !== 'master-students' &&
             activeTab !== 'settings' &&
             activeTab !== 'cases' &&
             activeTab !== 'model8355' &&
@@ -1546,6 +1627,25 @@ export default function App() {
                 isAdmin={isAdmin}
                 authorName={userProfile?.displayName || firebaseUser.displayName || 'Admin Sekolah'}
                 schoolName={settings.schoolName}
+                uid={uid}
+              />
+            )}
+
+            {activeTab === 'ptk' && (
+              <MasterPtkView
+                teachersList={teachersList}
+                settings={settings}
+                isAdmin={isAdmin}
+                uid={uid}
+              />
+            )}
+
+            {activeTab === 'master-students' && (
+              <MasterStudentsView
+                allStudents={allStudents}
+                model8355ByStudent={model8355ByStudent}
+                settings={settings}
+                teachersByClass={teachersByClass}
                 uid={uid}
               />
             )}
