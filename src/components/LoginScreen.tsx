@@ -1,7 +1,12 @@
 import React, { useState } from 'react';
 import { LogIn, ShieldCheck } from 'lucide-react';
-import { APP_LOGO_URL, APP_VERSION } from '../types';
-import { DeveloperBanner } from './DeveloperBanner';
+import {
+  APP_LOGO_URL,
+  APP_VERSION,
+  LOGIN_SCHOOL_LOGO_URL,
+  PEMDA_SAMBAS_LOGO_URL,
+  TUT_WURI_LOGO_URL,
+} from '../types';
 import { LiveClock } from './LiveClock';
 import { OfflineIndicator } from './OfflineIndicator';
 
@@ -25,31 +30,9 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onGoogleLogin, errorMe
   return (
     <div className="flex min-h-screen flex-col justify-between bg-gradient-to-b from-slate-50 via-white to-slate-100 px-4 py-6 sm:px-6">
       {/* Top Header */}
-      <header className="mx-auto flex w-full max-w-4xl flex-wrap items-center justify-between gap-3">
-        <div className="flex items-center gap-3 text-navy-900">
-          <img
-            src={APP_LOGO_URL}
-            alt="Logo Aplikasi SI-NYIUR"
-            className="h-11 w-11 shrink-0 rounded-xl border border-slate-200 bg-white object-contain p-0.5 shadow-xs"
-          />
-          <div className="min-w-0">
-            <div className="flex items-center gap-2">
-              <span className="truncate text-sm font-bold tracking-tight text-navy-900 sm:text-base">
-                SI-NYIUR
-              </span>
-              <span className="shrink-0 rounded-md border border-navy-200 bg-navy-50 px-1.5 py-0.5 font-mono text-[11px] font-semibold tabular-nums text-navy-800">
-                {APP_VERSION}
-              </span>
-            </div>
-            <p className="truncate text-xs text-slate-500">
-              Sistem Informasi Nyiur Melambai
-            </p>
-          </div>
-        </div>
-        <div className="flex items-center gap-2">
-          <LiveClock variant="header" />
-          <OfflineIndicator />
-        </div>
+      <header className="mx-auto flex w-full max-w-5xl flex-wrap items-center justify-end gap-2">
+        <LiveClock variant="header" />
+        <OfflineIndicator />
       </header>
 
       {/* Main Portal Content */}
@@ -113,8 +96,27 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onGoogleLogin, errorMe
           </div>
         </div>
 
-        {/* Compact Sambutan Pengembang Aplikasi */}
-        <DeveloperBanner compact />
+        {/* Logo Tut Wuri Handayani, Pemda Sambas, dan Sekolah */}
+        <section
+          aria-label="Logo Tut Wuri Handayani, Pemerintah Kabupaten Sambas, dan SD Negeri 06 Nyiur Melambai"
+          className="mx-auto flex w-fit items-center justify-center gap-2.5 rounded-xl border border-slate-200 bg-white/95 px-4 py-2.5 shadow-xs sm:gap-3"
+        >
+          <img
+            src={TUT_WURI_LOGO_URL}
+            alt="Logo Tut Wuri Handayani"
+            className="h-10 w-10 object-contain sm:h-11 sm:w-11"
+          />
+          <img
+            src={PEMDA_SAMBAS_LOGO_URL}
+            alt="Logo Pemerintah Kabupaten Sambas"
+            className="h-10 w-10 object-contain sm:h-11 sm:w-11"
+          />
+          <img
+            src={LOGIN_SCHOOL_LOGO_URL}
+            alt="Logo SD Negeri 06 Nyiur Melambai"
+            className="h-10 w-10 object-contain sm:h-11 sm:w-11"
+          />
+        </section>
       </main>
 
       {/* Footer */}

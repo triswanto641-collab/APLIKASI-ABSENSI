@@ -158,15 +158,22 @@ export const DailyAttendanceView: React.FC<DailyAttendanceViewProps> = ({
     if (isInputLocked) return;
     const existingRecord = recordByStudent[studentId];
     const note = noteDrafts[studentId] ?? existingRecord?.note ?? '';
-    await upsertAttendanceRecord({
-      className: activeClass,
-      date: selectedDate,
-      studentId,
-      status,
-      note,
-      uid,
-      existingRecord,
-    });
+    try {
+      await upsertAttendanceRecord({
+        className: activeClass,
+        date: selectedDate,
+        studentId,
+        status,
+        note,
+        uid,
+        existingRecord,
+      });
+    } catch (err) {
+      showToast(
+        err instanceof Error ? `Gagal menyimpan status absensi: ${err.message}` : 'Gagal menyimpan status absensi.',
+        'error'
+      );
+    }
   };
 
   const handleNoteBlur = async (studentId: string) => {
@@ -177,15 +184,22 @@ export const DailyAttendanceView: React.FC<DailyAttendanceViewProps> = ({
     if (draft === currentNote) return;
     if (!existingRecord && !draft) return;
 
-    await upsertAttendanceRecord({
-      className: activeClass,
-      date: selectedDate,
-      studentId,
-      status: existingRecord?.status || 'H',
-      note: draft,
-      uid,
-      existingRecord,
-    });
+    try {
+      await upsertAttendanceRecord({
+        className: activeClass,
+        date: selectedDate,
+        studentId,
+        status: existingRecord?.status || 'H',
+        note: draft,
+        uid,
+        existingRecord,
+      });
+    } catch (err) {
+      showToast(
+        err instanceof Error ? `Gagal menyimpan keterangan absensi: ${err.message}` : 'Gagal menyimpan keterangan.',
+        'error'
+      );
+    }
   };
 
   const handleMarkAllPresent = async () => {
@@ -286,6 +300,11 @@ export const DailyAttendanceView: React.FC<DailyAttendanceViewProps> = ({
         });
       }
       showToast(`5 siswa contoh berhasil ditambahkan ke ${activeClass}.`, 'success');
+    } catch (err) {
+      showToast(
+        err instanceof Error ? `Gagal menambahkan siswa contoh: ${err.message}` : 'Gagal menambahkan siswa contoh.',
+        'error'
+      );
     } finally {
       setSavingBatch(false);
     }

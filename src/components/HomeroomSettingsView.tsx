@@ -52,6 +52,11 @@ export const HomeroomSettingsView: React.FC<HomeroomSettingsViewProps> = ({
         uid,
       });
       showToast('Data Wali Kelas (11 Rombel) berhasil disimpan ke Cloud Firestore.', 'success');
+    } catch (err) {
+      showToast(
+        err instanceof Error ? `Gagal menyimpan wali kelas: ${err.message}` : 'Gagal menyimpan data wali kelas.',
+        'error'
+      );
     } finally {
       setSaving(false);
     }

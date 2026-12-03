@@ -368,7 +368,7 @@ service cloud.firestore {
         ])
         && isValidSchoolId(data.schoolId)
         && data.teacherName is string && data.teacherName.size() >= 1 && data.teacherName.size() <= 120
-        && data.email is string && data.email.size() >= 3 && data.email.size() <= 200 && data.email.matches('^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$')
+        && data.email is string && data.email.size() >= 3 && data.email.size() <= 200 && data.email == data.email.lower() && data.email.matches('^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$')
         && data.role is string && data.role in ['admin', 'user']
         && data.isActive is bool
         && data.notes is string && data.notes.size() <= 150
@@ -832,8 +832,8 @@ service cloud.firestore {
 
     // 15. Teacher Accounts / Akun Guru (PII Email Protected: Admin Write & Own/BootstrappedAdmin Read)
     match /teacher_accounts/{accountId} {
-      allow get: if isValidId(accountId) && isVerified() && (isAdmin() || (resource != null && existing().email.lower() == request.auth.token.email.lower()));
-      allow list: if isVerified() && (isBootstrappedAdmin() || existing().email.lower() == request.auth.token.email.lower());
+      allow get: if isValidId(accountId) && isVerified() && (isAdmin() || (resource != null && existing().email == request.auth.token.email.lower()));
+      allow list: if isVerified() && (isBootstrappedAdmin() || existing().email == request.auth.token.email.lower());
 
       allow create: if isValidId(accountId)
         && isAdmin()

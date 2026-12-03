@@ -42,6 +42,7 @@ import { LoginScreen } from './components/LoginScreen';
 import { MasterPtkView } from './components/MasterPtkView';
 import { MasterStudentsView } from './components/MasterStudentsView';
 import { Model8355View } from './components/Model8355View';
+import { ModulKuView } from './components/ModulKuView';
 import { OfflineIndicator } from './components/OfflineIndicator';
 import { PrintProvider } from './components/PrintProvider';
 import { PWAInstallButton } from './components/PWAInstallButton';
@@ -986,14 +987,19 @@ export default function App() {
   };
 
   const handleLogout = async () => {
-    await signOut(auth);
-    setActiveTab('home');
-    setDataMasterOpen(false);
-    setAdministrasiSekolahOpen(false);
-    setAdministrasiKelasOpen(false);
-    setAbsensiMenuOpen(false);
-    setRombelOpen(false);
-    showToast('Anda telah keluar dari sesi aplikasi.', 'info');
+    try {
+      await signOut(auth);
+      setActiveTab('home');
+      setDataMasterOpen(false);
+      setAdministrasiSekolahOpen(false);
+      setAdministrasiKelasOpen(false);
+      setAbsensiMenuOpen(false);
+      setRombelOpen(false);
+      showToast('Anda telah keluar dari sesi aplikasi.', 'info');
+    } catch (err) {
+      console.error('Logout error:', err);
+      showToast('Gagal keluar dari sesi aplikasi. Silakan coba lagi.', 'error');
+    }
   };
 
   // Sinkronisasi Wali Kelas otomatis dari Data PTK (Rombel Tugas), dengan fallback data homeroom_teachers lama
@@ -1358,7 +1364,8 @@ export default function App() {
                 activeTab === 'daily' ||
                 activeTab === 'recap' ||
                 activeTab === 'students' ||
-                activeTab === 'cases'
+                activeTab === 'cases' ||
+                activeTab === 'modulku'
                   ? 'bg-white/10 text-white'
                   : 'text-blue-100/90 hover:bg-white/10 hover:text-white'
               }`}
@@ -1445,6 +1452,7 @@ export default function App() {
                                 isSelectedClass &&
                                 activeTab !== 'settings' &&
                                 activeTab !== 'cases' &&
+                                activeTab !== 'modulku' &&
                                 activeTab !== 'model8355' &&
                                 activeTab !== 'schedules' &&
                                 activeTab !== 'sarpras' &&
@@ -1465,6 +1473,7 @@ export default function App() {
                                     if (
                                       activeTab === 'settings' ||
                                       activeTab === 'cases' ||
+                                      activeTab === 'modulku' ||
                                       activeTab === 'model8355' ||
                                       activeTab === 'schedules' ||
                                       activeTab === 'sarpras' ||
@@ -1512,6 +1521,23 @@ export default function App() {
                 >
                   <BookOpen className="h-4 w-4 shrink-0" />
                   <span className="truncate">Buku Kasus Siswa</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    setActiveTab('modulku');
+                    setActiveCustomMenuId(null);
+                    setMobileSidebarOpen(false);
+                  }}
+                  className={`flex w-full items-center gap-2.5 rounded-lg px-3 py-2 text-left text-sm font-medium transition-colors ${
+                    activeTab === 'modulku'
+                      ? 'bg-white text-navy-900 shadow-sm'
+                      : 'text-blue-100/90 hover:bg-white/10 hover:text-white'
+                  }`}
+                >
+                  <GraduationCap className="h-4 w-4 shrink-0" />
+                  <span className="truncate">ModulKu</span>
                 </button>
               </div>
             )}
@@ -1708,6 +1734,8 @@ export default function App() {
                   ? appConfig.settingsLabel
                   : activeTab === 'cases'
                   ? 'Buku Kasus Siswa'
+                  : activeTab === 'modulku'
+                  ? 'ModulKu'
                   : activeTab === 'model8355'
                   ? 'Model 8355'
                   : activeTab === 'schedules'
@@ -1733,6 +1761,8 @@ export default function App() {
                   ? `Pendidik & Tenaga Kependidikan (Guru / Staf) · ${settings.schoolName}`
                   : activeTab === 'master-students'
                   ? `Database Induk Siswa Lintas Kelas · ${settings.schoolName}`
+                  : activeTab === 'modulku'
+                  ? `Kurikulum Merdeka Sekolah Dasar (Fase A, B, dan C) · ${settings.schoolName}`
                   : activeTab === 'home' ||
                     activeTab === 'announcements' ||
                     activeTab === 'settings' ||
@@ -1755,6 +1785,7 @@ export default function App() {
             activeTab !== 'master-students' &&
             activeTab !== 'settings' &&
             activeTab !== 'cases' &&
+            activeTab !== 'modulku' &&
             activeTab !== 'model8355' &&
             activeTab !== 'schedules' &&
             activeTab !== 'sarpras' &&
@@ -1934,7 +1965,7 @@ export default function App() {
                 teacherAccounts={teacherAccounts}
                 registeredUsers={registeredUsers}
                 allStudents={allStudents}
-                attendanceRecords={monthlyRecords}
+                attendanceRecords={allAttendanceRecords}
                 customHolidays={customHolidays}
                 uid={uid}
               />
@@ -2007,6 +2038,10 @@ export default function App() {
                 archivedByName={userProfile?.displayName || firebaseUser.displayName || 'Guru / Admin'}
                 uid={uid}
               />
+            )}
+
+            {activeTab === 'modulku' && (
+              <ModulKuView settings={settings} hasExistingSettings={hasExistingSettings} />
             )}
           </div>
         </main>

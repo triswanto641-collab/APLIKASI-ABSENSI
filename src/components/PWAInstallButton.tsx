@@ -45,12 +45,16 @@ export const PWAInstallButton: React.FC = () => {
 
   const handleInstall = async () => {
     if (!deferredPrompt) return;
-    await deferredPrompt.prompt();
-    const { outcome } = await deferredPrompt.userChoice;
-    if (outcome === 'accepted') {
-      setIsInstalled(true);
-      setDeferredPrompt(null);
-      showToast('Aplikasi berhasil dipasang di perangkat Anda.', 'success');
+    try {
+      await deferredPrompt.prompt();
+      const { outcome } = await deferredPrompt.userChoice;
+      if (outcome === 'accepted') {
+        setIsInstalled(true);
+        setDeferredPrompt(null);
+        showToast('Aplikasi berhasil dipasang di perangkat Anda.', 'success');
+      }
+    } catch {
+      showToast('Pemasangan aplikasi dibatalkan atau tidak tersedia pada browser ini.', 'info');
     }
   };
 

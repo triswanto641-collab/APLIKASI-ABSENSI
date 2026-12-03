@@ -982,6 +982,10 @@ export const MasterStudentsView: React.FC<MasterStudentsViewProps> = ({
                     className="h-10 w-full rounded-lg border border-slate-200 bg-white px-3 text-sm text-slate-900 outline-none focus:border-navy-900"
                   >
                     <option value="">Pilih</option>
+                    {formReligion.trim() &&
+                      !(RELIGION_OPTIONS as readonly string[]).includes(formReligion.trim()) && (
+                        <option value={formReligion.trim()}>{formReligion.trim()}</option>
+                      )}
                     {RELIGION_OPTIONS.map((rel) => (
                       <option key={rel} value={rel}>
                         {rel}
@@ -1061,14 +1065,14 @@ export const MasterStudentsView: React.FC<MasterStudentsViewProps> = ({
                     Status Siswa
                   </label>
                   <select
-                    value={
-                      (STATUS_OPTIONS as readonly string[]).includes(formStatusNote)
-                        ? formStatusNote
-                        : 'Aktif'
-                    }
+                    value={formStatusNote.trim() || 'Aktif'}
                     onChange={(e) => setFormStatusNote(e.target.value)}
                     className="h-10 w-full rounded-lg border border-slate-200 bg-white px-3 text-sm text-slate-900 outline-none focus:border-navy-900"
                   >
+                    {formStatusNote.trim() &&
+                      !(STATUS_OPTIONS as readonly string[]).includes(formStatusNote.trim()) && (
+                        <option value={formStatusNote.trim()}>{formStatusNote.trim()}</option>
+                      )}
                     {STATUS_OPTIONS.map((st) => (
                       <option key={st} value={st}>
                         {st}

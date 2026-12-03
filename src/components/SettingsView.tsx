@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   CalendarOff,
   CloudUpload,
@@ -6,7 +6,6 @@ import {
   ExternalLink,
   Eye,
   EyeOff,
-  FileDown,
   KeyRound,
   Layers,
   Link2,
@@ -17,35 +16,27 @@ import {
   Search,
   ShieldCheck,
   Trash2,
-  Upload,
-  UserPlus,
   Users,
   X,
 } from 'lucide-react';
-import * as XLSX from 'xlsx';
 import {
   createCustomMenuInFirestore,
   createHolidayInFirestore,
   createTeacherAccountInFirestore,
-  createTeacherInFirestore,
   deleteCustomMenuInFirestore,
   deleteHolidayInFirestore,
   deleteTeacherAccountInFirestore,
-  deleteTeacherInFirestore,
-  importTeachersBatch,
   migrateLegacyLocalStorageToFirestore,
   saveSchoolSettingsOnly,
   updateCustomMenuInFirestore,
   updateSignedInUserRoleInFirestore,
   updateTeacherAccountInFirestore,
-  updateTeacherInFirestore,
 } from '../services/firestoreService';
 import {
   isValidCloudflareWebhookUrl,
   syncMenuChangeToNetlify,
 } from '../services/netlifySyncService';
 import {
-  CLASS_LIST,
   CLOUDFLARE_DASHBOARD_URL,
   getLocalDateISO,
   SCHOOL_LOGO_URL,
@@ -62,22 +53,11 @@ import {
   type TeacherItem,
   type UserProfile,
 } from '../types';
-import { parseTeacherExcelBuffer } from '../utils/excelTeacherParser';
 import { formatIndonesianDateWithDay, getHolidaysForYear } from '../utils/holidays';
 import { ConfirmModal, type ConfirmModalButton } from './ConfirmModal';
 import { useToast } from './Toast';
 
-type SettingsSectionTab = 'all' | 'school' | 'teachers' | 'accounts' | 'holidays' | 'menus';
-
-const TEACHER_POSITION_OPTIONS = [
-  'Guru Kelas',
-  'Guru Mata Pelajaran',
-  'Guru Pendidikan Agama Islam',
-  'Guru PJOK',
-  'Guru Bahasa Inggris',
-  'Kepala Sekolah',
-  'Operator / Tenaga Kependidikan',
-] as const;
+type SettingsSectionTab = 'all' | 'school' | 'accounts' | 'holidays' | 'menus';
 
 interface SettingsViewProps {
   settings: SchoolSettings;
@@ -119,19 +99,6 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   const [saving, setSaving] = useState(false);
   const [migrating, setMigrating] = useState(false);
   const [hasLegacyData, setHasLegacyData] = useState(false);
-
-  // Tambah Guru State
-  const teacherExcelInputRef = useRef<HTMLInputElement | null>(null);
-  const [importingTeachers, setImportingTeachers] = useState(false);
-  const [teacherSearch, setTeacherSearch] = useState('');
-  const [editingTeacherId, setEditingTeacherId] = useState<string | null>(null);
-  const [teacherNameInput, setTeacherNameInput] = useState('');
-  const [teacherNipInput, setTeacherNipInput] = useState('');
-  const [teacherPositionInput, setTeacherPositionInput] = useState<string>('Guru Kelas');
-  const [teacherSubjectInput, setTeacherSubjectInput] = useState('');
-  const [teacherAssignedClassInput, setTeacherAssignedClassInput] = useState<ClassName | ''>('');
-  const [teacherActiveInput, setTeacherActiveInput] = useState(true);
-  const [savingTeacher, setSavingTeacher] = useState(false);
 
   // Akun Guru State
   const [accountSearch, setAccountSearch] = useState('');
@@ -216,6 +183,11 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         uid,
       });
       showToast('Pengaturan Sekolah dan Kepala Sekolah tersimpan ke Cloud Firestore.', 'success');
+    } catch (err) {
+      showToast(
+        err instanceof Error ? `Gagal menyimpan pengaturan: ${err.message}` : 'Gagal menyimpan pengaturan sekolah.',
+        'error'
+      );
     } finally {
       setSaving(false);
     }
@@ -238,6 +210,11 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       if (!Number.isNaN(addedYear)) setHolidayYear(addedYear);
       setNewHolidayName('');
       showToast('Hari libur tambahan berhasil disimpan ke Cloud Firestore.', 'success');
+    } catch (err) {
+      showToast(
+        err instanceof Error ? `Gagal menyimpan hari libur: ${err.message}` : 'Gagal menyimpan hari libur tambahan.',
+        'error'
+      );
     } finally {
       setSavingHoliday(false);
     }
@@ -248,6 +225,11 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     try {
       await deleteHolidayInFirestore(id);
       showToast('Hari libur tambahan telah dihapus.', 'info');
+    } catch (err) {
+      showToast(
+        err instanceof Error ? `Gagal menghapus hari libur: ${err.message}` : 'Gagal menghapus hari libur tambahan.',
+        'error'
+      );
     } finally {
       setDeletingHolidayId(null);
     }
@@ -270,7 +252,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     document.body.appendChild(a);
     a.click();
     a.remove();
-    URL.revokeObjectURL(url);
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
     showToast('File backup JSON berhasil diunduh.', 'success');
   };
 
@@ -293,6 +275,11 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       showToast(
         `Berhasil mengunggah ${res.studentCount} siswa dan ${res.attendanceCount} catatan absensi ke Cloud Firestore.`,
         'success'
+      );
+    } catch (err) {
+      showToast(
+        err instanceof Error ? `Gagal memigrasikan data lama: ${err.message}` : 'Gagal memigrasikan data lokal lama.',
+        'error'
       );
     } finally {
       setMigrating(false);
@@ -336,6 +323,11 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           : 'Pembaruan menu & konfigurasi tersimpan dan disinkronkan ke Cloudflare & Web SI-NYIUR.',
         'success'
       );
+    } catch (err) {
+      showToast(
+        err instanceof Error ? `Gagal menyimpan konfigurasi: ${err.message}` : 'Gagal menyimpan konfigurasi menu.',
+        'error'
+      );
     } finally {
       setSavingAppConfig(false);
     }
@@ -357,6 +349,11 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           ? 'Sinyal muat ulang dikirim ke semua perangkat & deploy webhook Cloudflare / Web SI-NYIUR dipicu.'
           : 'Sinyal muat ulang versi terbaru dikirim ke seluruh aplikasi Cloudflare, Web SI-NYIUR, Firebase, dan PWA yang aktif.',
         'success'
+      );
+    } catch (err) {
+      showToast(
+        err instanceof Error ? `Gagal mengirim sinyal muat ulang: ${err.message}` : 'Gagal mengirim sinyal muat ulang global.',
+        'error'
       );
     } finally {
       setBroadcastingReload(false);
@@ -388,6 +385,11 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           ? 'Koneksi & webhook Cloudflare / Web SI-NYIUR berhasil dipicu!'
           : 'Konfigurasi koneksi Cloudflare & Web SI-NYIUR tersimpan & tersinkron real-time via Cloud Firestore.',
         'success'
+      );
+    } catch (err) {
+      showToast(
+        err instanceof Error ? `Gagal menyinkronkan ke Cloudflare: ${err.message}` : 'Gagal menyinkronkan konfigurasi.',
+        'error'
       );
     } finally {
       setSyncingNetlify(false);
@@ -474,26 +476,33 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
 
   const handleToggleMenuVisibility = async (item: CustomMenuItem) => {
     if (!isAdmin) return;
-    await updateCustomMenuInFirestore({
-      menuId: item.id,
-      title: item.title,
-      menuType: item.menuType,
-      content: item.content,
-      url: item.url,
-      orderIndex: item.orderIndex,
-      isVisible: !item.isVisible,
-      uid,
-    });
-    await syncMenuChangeToNetlify({
-      config: menuConfigForm,
-      hasExistingAppConfig,
-      eventSummary: `${!item.isVisible ? 'Tampilkan' : 'Sembunyikan'} menu: ${item.title}`,
-      uid,
-    });
-    showToast(
-      `Menu "${item.title}" ${!item.isVisible ? 'ditampilkan' : 'disembunyikan'} di semua aplikasi tertaut.`,
-      'info'
-    );
+    try {
+      await updateCustomMenuInFirestore({
+        menuId: item.id,
+        title: item.title,
+        menuType: item.menuType,
+        content: item.content,
+        url: item.url,
+        orderIndex: item.orderIndex,
+        isVisible: !item.isVisible,
+        uid,
+      });
+      await syncMenuChangeToNetlify({
+        config: menuConfigForm,
+        hasExistingAppConfig,
+        eventSummary: `${!item.isVisible ? 'Tampilkan' : 'Sembunyikan'} menu: ${item.title}`,
+        uid,
+      });
+      showToast(
+        `Menu "${item.title}" ${!item.isVisible ? 'ditampilkan' : 'disembunyikan'} di semua aplikasi tertaut.`,
+        'info'
+      );
+    } catch (err) {
+      showToast(
+        err instanceof Error ? `Gagal mengubah visibilitas menu: ${err.message}` : 'Gagal mengubah status tampil menu.',
+        'error'
+      );
+    }
   };
 
   const handleDeleteCustomMenu = async (menuId: string) => {
@@ -510,23 +519,15 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       });
       if (editingMenuId === menuId) resetCustomMenuForm();
       showToast('Menu tambahan berhasil dihapus dari semua aplikasi tertaut.', 'info');
+    } catch (err) {
+      showToast(
+        err instanceof Error ? `Gagal menghapus menu tambahan: ${err.message}` : 'Gagal menghapus menu tambahan.',
+        'error'
+      );
     } finally {
       setDeletingMenuId(null);
     }
   };
-
-  const filteredTeachersList = useMemo(() => {
-    const q = teacherSearch.trim().toLowerCase();
-    if (!q) return teachersList;
-    return teachersList.filter(
-      (t) =>
-        t.name.toLowerCase().includes(q) ||
-        t.nip.toLowerCase().includes(q) ||
-        t.position.toLowerCase().includes(q) ||
-        t.subject.toLowerCase().includes(q) ||
-        t.assignedClass.toLowerCase().includes(q)
-    );
-  }, [teachersList, teacherSearch]);
 
   const filteredTeacherAccounts = useMemo(() => {
     const q = accountSearch.trim().toLowerCase();
@@ -538,204 +539,6 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         a.notes.toLowerCase().includes(q)
     );
   }, [teacherAccounts, accountSearch]);
-
-  const resetTeacherForm = () => {
-    setEditingTeacherId(null);
-    setTeacherNameInput('');
-    setTeacherNipInput('');
-    setTeacherPositionInput('Guru Kelas');
-    setTeacherSubjectInput('');
-    setTeacherAssignedClassInput('');
-    setTeacherActiveInput(true);
-  };
-
-  const handleDownloadTeacherTemplate = () => {
-    const aoa: Array<Array<string | number>> = [
-      ['No', 'Nama Guru', 'NIP / NUPTK', 'Jabatan', 'Mata Pelajaran', 'Rombel Tugas', 'Status'],
-      [1, 'Siti Aminah, S.Pd.', '198504122010012014', 'Guru Kelas', 'Guru Kelas', 'Kelas 1 A', 'Aktif'],
-      [2, 'Ahmad Fauzi, S.Pd.I.', '198807152014021003', 'Guru Pendidikan Agama Islam', 'Pendidikan Agama Islam', 'Lintas Kelas', 'Aktif'],
-      [3, 'Budi Santoso, S.Pd.', '', 'Guru PJOK', 'PJOK', 'Lintas Kelas', 'Aktif'],
-    ];
-    const wb = XLSX.utils.book_new();
-    const ws = XLSX.utils.aoa_to_sheet(aoa);
-    ws['!cols'] = [
-      { wch: 6 },
-      { wch: 28 },
-      { wch: 22 },
-      { wch: 26 },
-      { wch: 24 },
-      { wch: 16 },
-      { wch: 12 },
-    ];
-    XLSX.utils.book_append_sheet(wb, ws, 'Template Guru');
-    XLSX.writeFile(wb, 'Template_Import_Guru_SD.xlsx');
-    showToast('Template Excel daftar guru berhasil diunduh.', 'success');
-  };
-
-  const handleTeacherExcelFile = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    e.target.value = '';
-    if (!file || !isAdmin) return;
-
-    const reader = new FileReader();
-    reader.onerror = () => {
-      showToast('Gagal membaca file Excel dari perangkat.', 'error');
-    };
-    reader.onload = async (ev) => {
-      try {
-        const buffer = ev.target?.result;
-        if (!(buffer instanceof ArrayBuffer)) {
-          showToast('File Excel tidak dapat dibaca.', 'error');
-          return;
-        }
-
-        const { rows: parsedRows } = parseTeacherExcelBuffer(buffer, file.name);
-
-        const executeImport = async (mode: 'append' | 'replace') => {
-          setImportingTeachers(true);
-          try {
-            const res = await importTeachersBatch({
-              rows: parsedRows,
-              mode,
-              existingTeachers: teachersList,
-              uid,
-            });
-            if (mode === 'replace') {
-              showToast(
-                `${res.createdCount} data guru dari Excel berhasil menggantikan daftar guru sebelumnya.`,
-                'success'
-              );
-            } else {
-              showToast(
-                `Impor guru selesai: ${res.createdCount} ditambahkan, ${res.updatedCount} diperbarui.`,
-                'success'
-              );
-            }
-          } catch (err) {
-            showToast(
-              err instanceof Error ? err.message : 'Gagal menyimpan hasil impor Excel guru.',
-              'error'
-            );
-          } finally {
-            setImportingTeachers(false);
-          }
-        };
-
-        if (teachersList.length === 0) {
-          await executeImport('append');
-          return;
-        }
-
-        setConfirmState({
-          open: true,
-          title: 'Impor Data Guru dari Excel',
-          message: (
-            <>
-              Ditemukan <strong>{parsedRows.length} data guru</strong> dari file{' '}
-              <strong>{file.name}</strong>. Saat ini sudah ada{' '}
-              <strong>{teachersList.length} guru</strong> tersimpan. Pilih metode impor:
-            </>
-          ),
-          buttons: [
-            { label: 'Batal', variant: 'secondary' },
-            {
-              label: 'Tambahkan / Perbarui',
-              variant: 'primary',
-              onClick: () => executeImport('append'),
-            },
-            {
-              label: 'Ganti Semua Data Guru',
-              variant: 'danger',
-              onClick: () => executeImport('replace'),
-            },
-          ],
-        });
-      } catch (err) {
-        showToast(
-          err instanceof Error ? err.message : 'Gagal membaca isi file Excel guru.',
-          'error'
-        );
-      }
-    };
-    reader.readAsArrayBuffer(file);
-  };
-
-  const handleSaveTeacher = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!isAdmin) return;
-    const cleanName = teacherNameInput.trim();
-    if (!cleanName) {
-      showToast('Nama lengkap guru wajib diisi.', 'error');
-      return;
-    }
-    setSavingTeacher(true);
-    try {
-      if (editingTeacherId) {
-        await updateTeacherInFirestore({
-          teacherId: editingTeacherId,
-          name: cleanName,
-          nip: teacherNipInput.trim(),
-          position: teacherPositionInput.trim() || 'Guru Kelas',
-          subject: teacherSubjectInput.trim(),
-          assignedClass: teacherAssignedClassInput,
-          isActive: teacherActiveInput,
-          uid,
-        });
-        showToast(`Data guru "${cleanName}" berhasil diperbarui.`, 'success');
-      } else {
-        await createTeacherInFirestore({
-          name: cleanName,
-          nip: teacherNipInput.trim(),
-          position: teacherPositionInput.trim() || 'Guru Kelas',
-          subject: teacherSubjectInput.trim(),
-          assignedClass: teacherAssignedClassInput,
-          isActive: teacherActiveInput,
-          uid,
-        });
-        showToast(`Guru "${cleanName}" berhasil ditambahkan ke daftar sekolah.`, 'success');
-      }
-      resetTeacherForm();
-    } catch (err) {
-      showToast(err instanceof Error ? err.message : 'Gagal menyimpan data guru.', 'error');
-    } finally {
-      setSavingTeacher(false);
-    }
-  };
-
-  const handleStartEditTeacher = (item: TeacherItem) => {
-    setEditingTeacherId(item.id);
-    setTeacherNameInput(item.name);
-    setTeacherNipInput(item.nip);
-    setTeacherPositionInput(item.position || 'Guru Kelas');
-    setTeacherSubjectInput(item.subject);
-    setTeacherAssignedClassInput(item.assignedClass);
-    setTeacherActiveInput(item.isActive);
-  };
-
-  const handleDeleteTeacher = (item: TeacherItem) => {
-    if (!isAdmin) return;
-    setConfirmState({
-      open: true,
-      title: 'Hapus Data Guru',
-      message: (
-        <>
-          Hapus data guru <strong>{item.name}</strong> dari daftar guru sekolah?
-        </>
-      ),
-      buttons: [
-        { label: 'Batal', variant: 'secondary' },
-        {
-          label: 'Ya, Hapus',
-          variant: 'danger',
-          onClick: async () => {
-            await deleteTeacherInFirestore(item.id);
-            if (editingTeacherId === item.id) resetTeacherForm();
-            showToast(`Data guru "${item.name}" berhasil dihapus.`, 'info');
-          },
-        },
-      ],
-    });
-  };
 
   const resetAccountForm = () => {
     setEditingAccountId(null);
@@ -803,19 +606,26 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
 
   const handleToggleAccountActive = async (item: TeacherAccountItem) => {
     if (!isAdmin) return;
-    await updateTeacherAccountInFirestore({
-      accountId: item.id,
-      teacherName: item.teacherName,
-      email: item.email,
-      role: item.role,
-      isActive: !item.isActive,
-      notes: item.notes,
-      uid,
-    });
-    showToast(
-      `Status akun "${item.teacherName}" diubah menjadi ${!item.isActive ? 'Aktif' : 'Nonaktif'}.`,
-      'info'
-    );
+    try {
+      await updateTeacherAccountInFirestore({
+        accountId: item.id,
+        teacherName: item.teacherName,
+        email: item.email,
+        role: item.role,
+        isActive: !item.isActive,
+        notes: item.notes,
+        uid,
+      });
+      showToast(
+        `Status akun "${item.teacherName}" diubah menjadi ${!item.isActive ? 'Aktif' : 'Nonaktif'}.`,
+        'info'
+      );
+    } catch (err) {
+      showToast(
+        err instanceof Error ? `Gagal mengubah status akun: ${err.message}` : 'Gagal mengubah status akun guru.',
+        'error'
+      );
+    }
   };
 
   const handleDeleteTeacherAccount = (item: TeacherAccountItem) => {
@@ -834,9 +644,16 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           label: 'Ya, Hapus',
           variant: 'danger',
           onClick: async () => {
-            await deleteTeacherAccountInFirestore(item.id);
-            if (editingAccountId === item.id) resetAccountForm();
-            showToast(`Akun guru "${item.teacherName}" dihapus.`, 'info');
+            try {
+              await deleteTeacherAccountInFirestore(item.id);
+              if (editingAccountId === item.id) resetAccountForm();
+              showToast(`Akun guru "${item.teacherName}" dihapus.`, 'info');
+            } catch (err) {
+              showToast(
+                err instanceof Error ? `Gagal menghapus akun guru: ${err.message}` : 'Gagal menghapus akun guru.',
+                'error'
+              );
+            }
           },
         },
       ],
@@ -879,7 +696,6 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             [
               { id: 'all', label: 'Semua Pengaturan', Icon: Layers },
               { id: 'school', label: 'Identitas Sekolah', Icon: ShieldCheck },
-              { id: 'teachers', label: 'Tambah Guru & Tendik', Icon: UserPlus },
               { id: 'accounts', label: 'Akun Guru', Icon: KeyRound },
               { id: 'holidays', label: 'Kalender Libur', Icon: CalendarOff },
               { id: 'menus', label: 'Menu & Cloudflare', Icon: Link2 },
@@ -949,7 +765,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 maxLength={150}
                 value={formSettings.schoolName}
                 onChange={(e) => setFormSettings((p) => ({ ...p, schoolName: e.target.value }))}
-                placeholder="Contoh: SD Negeri 01 Nusantara"
+                placeholder="Contoh: SD Negeri 06 Nyiur Melambai"
                 className="h-10 w-full rounded-lg border border-slate-200 px-3 text-sm text-slate-900 focus:border-navy-700 focus:outline-none focus:ring-2 focus:ring-navy-700/15"
               />
             </div>
@@ -1052,270 +868,6 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       </form>
       )}
 
-      {/* Menu Tambah Guru (Direktori Tenaga Pendidik & Kependidikan) */}
-      {(activeSection === 'all' || activeSection === 'teachers') && (
-        <div className="rounded-xl border border-slate-200 bg-white p-5 sm:p-6">
-          <div className="mb-5 flex flex-wrap items-start justify-between gap-3 border-b border-slate-100 pb-4">
-            <div className="flex items-start gap-3">
-              <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-navy-900 text-white">
-                <UserPlus className="h-5 w-5" />
-              </div>
-              <div>
-                <h2 className="text-base font-bold text-navy-900">Tambah Guru &amp; Tendik</h2>
-                <p className="mt-0.5 text-xs text-slate-500">
-                  Kelola daftar guru dan tenaga kependidikan (Tendik) {settings.schoolName} yang tersimpan di Cloud Firestore.
-                </p>
-              </div>
-            </div>
-            <div className="flex flex-wrap items-center gap-2">
-              {isAdmin && (
-                <>
-                  <button
-                    type="button"
-                    disabled={importingTeachers}
-                    onClick={handleDownloadTeacherTemplate}
-                    className="inline-flex h-9 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg border border-slate-200 bg-white px-3 text-xs font-semibold text-slate-700 transition-colors hover:bg-slate-50 disabled:opacity-60"
-                  >
-                    <FileDown className="h-4 w-4 text-navy-700" />
-                    <span>Download Template Excel</span>
-                  </button>
-                  <button
-                    type="button"
-                    disabled={importingTeachers}
-                    onClick={() => teacherExcelInputRef.current?.click()}
-                    className="inline-flex h-9 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg bg-emerald-600 px-3 text-xs font-semibold text-white transition-colors hover:bg-emerald-700 disabled:opacity-60"
-                  >
-                    <Upload className="h-4 w-4" />
-                    <span>{importingTeachers ? 'Mengimpor...' : 'Impor Excel'}</span>
-                  </button>
-                  <input
-                    ref={teacherExcelInputRef}
-                    type="file"
-                    accept=".xlsx,.xls,.csv"
-                    onChange={handleTeacherExcelFile}
-                    className="hidden"
-                    aria-label="Pilih file Excel data guru"
-                  />
-                </>
-              )}
-              {editingTeacherId && (
-                <button
-                  type="button"
-                  onClick={resetTeacherForm}
-                  className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 text-xs font-semibold text-slate-700 hover:bg-slate-50"
-                >
-                  <X className="h-3.5 w-3.5" />
-                  <span>Batal Edit</span>
-                </button>
-              )}
-            </div>
-          </div>
-
-          {!isAdmin ? (
-            <div className="mb-5 flex items-start gap-3 rounded-lg border border-slate-200 bg-slate-50 p-4 text-xs text-slate-700">
-              <ShieldCheck className="mt-0.5 h-4 w-4 shrink-0 text-navy-700" />
-              <p>
-                Penambahan, pengeditan, dan penghapusan data guru hanya dapat dilakukan oleh akun <strong>Admin Sekolah</strong>.
-              </p>
-            </div>
-          ) : (
-            <form
-              onSubmit={handleSaveTeacher}
-              className="mb-5 grid grid-cols-1 gap-3 rounded-lg border border-slate-200 bg-slate-50/70 p-4 sm:grid-cols-12"
-            >
-              <div className="sm:col-span-4">
-                <label htmlFor="tch-name" className="mb-1 block text-xs font-semibold text-slate-700">
-                  Nama Lengkap Guru (Beserta Gelar)
-                </label>
-                <input
-                  id="tch-name"
-                  type="text"
-                  required
-                  maxLength={120}
-                  value={teacherNameInput}
-                  onChange={(e) => setTeacherNameInput(e.target.value)}
-                  placeholder="Contoh: Siti Aminah, S.Pd."
-                  className="h-9 w-full rounded-md border border-slate-200 bg-white px-3 text-sm text-slate-900 focus:border-navy-700 focus:outline-none focus:ring-1 focus:ring-navy-700"
-                />
-              </div>
-              <div className="sm:col-span-3">
-                <label htmlFor="tch-nip" className="mb-1 block text-xs font-semibold text-slate-700">
-                  NIP / NUPTK (Opsional)
-                </label>
-                <input
-                  id="tch-nip"
-                  type="text"
-                  maxLength={40}
-                  value={teacherNipInput}
-                  onChange={(e) => setTeacherNipInput(e.target.value)}
-                  placeholder="Contoh: 198504122010012014"
-                  className="h-9 w-full rounded-md border border-slate-200 bg-white px-3 font-mono text-xs tabular-nums text-slate-900 focus:border-navy-700 focus:outline-none focus:ring-1 focus:ring-navy-700"
-                />
-              </div>
-              <div className="sm:col-span-3">
-                <label htmlFor="tch-position" className="mb-1 block text-xs font-semibold text-slate-700">
-                  Jabatan / Tugas
-                </label>
-                <select
-                  id="tch-position"
-                  value={teacherPositionInput}
-                  onChange={(e) => setTeacherPositionInput(e.target.value)}
-                  className="h-9 w-full rounded-md border border-slate-200 bg-white px-3 text-sm text-slate-900 focus:border-navy-700 focus:outline-none"
-                >
-                  {TEACHER_POSITION_OPTIONS.map((pos) => (
-                    <option key={pos} value={pos}>
-                      {pos}
-                    </option>
-                  ))}
-                </select>
-              </div>
-              <div className="sm:col-span-2">
-                <label htmlFor="tch-class" className="mb-1 block text-xs font-semibold text-slate-700">
-                  Rombel Tugas
-                </label>
-                <select
-                  id="tch-class"
-                  value={teacherAssignedClassInput}
-                  onChange={(e) => setTeacherAssignedClassInput(e.target.value as ClassName | '')}
-                  className="h-9 w-full rounded-md border border-slate-200 bg-white px-3 text-sm text-slate-900 focus:border-navy-700 focus:outline-none"
-                >
-                  <option value="">Lintas Kelas / Mapel</option>
-                  {CLASS_LIST.map((cls) => (
-                    <option key={cls} value={cls}>
-                      {cls}
-                    </option>
-                  ))}
-                </select>
-              </div>
-
-              <div className="sm:col-span-6">
-                <label htmlFor="tch-subject" className="mb-1 block text-xs font-semibold text-slate-700">
-                  Mata Pelajaran / Bidang Diampu (Opsional)
-                </label>
-                <input
-                  id="tch-subject"
-                  type="text"
-                  maxLength={100}
-                  value={teacherSubjectInput}
-                  onChange={(e) => setTeacherSubjectInput(e.target.value)}
-                  placeholder="Contoh: Guru Kelas, PAI, PJOK, Bahasa Inggris"
-                  className="h-9 w-full rounded-md border border-slate-200 bg-white px-3 text-sm text-slate-900 focus:border-navy-700 focus:outline-none focus:ring-1 focus:ring-navy-700"
-                />
-              </div>
-
-              <div className="flex items-end sm:col-span-3">
-                <label className="flex h-9 w-full cursor-pointer items-center gap-2 rounded-md border border-slate-200 bg-white px-3 text-xs font-medium text-slate-700">
-                  <input
-                    type="checkbox"
-                    checked={teacherActiveInput}
-                    onChange={(e) => setTeacherActiveInput(e.target.checked)}
-                    className="h-4 w-4 rounded border-slate-300 text-navy-900"
-                  />
-                  <span>Status Aktif Mengajar</span>
-                </label>
-              </div>
-
-              <div className="flex items-end sm:col-span-3">
-                <button
-                  type="submit"
-                  disabled={savingTeacher}
-                  className="inline-flex h-9 w-full items-center justify-center gap-1.5 whitespace-nowrap rounded-md bg-navy-900 px-3 text-xs font-semibold text-white transition-colors hover:bg-navy-800 disabled:opacity-60"
-                >
-                  <Plus className="h-4 w-4" />
-                  <span>
-                    {savingTeacher
-                      ? 'Menyimpan...'
-                      : editingTeacherId
-                      ? 'Perbarui Data Guru & Tendik'
-                      : 'Simpan Tambah Guru & Tendik'}
-                  </span>
-                </button>
-              </div>
-            </form>
-          )}
-
-          {/* Filter & Tabel Daftar Guru */}
-          <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-            <div className="relative w-full sm:w-72">
-              <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
-              <input
-                type="text"
-                value={teacherSearch}
-                onChange={(e) => setTeacherSearch(e.target.value)}
-                placeholder="Cari nama guru, NIP, atau mapel..."
-                className="h-9 w-full rounded-lg border border-slate-200 bg-white pl-9 pr-3 text-xs text-slate-900 placeholder:text-slate-400 focus:border-navy-700 focus:outline-none"
-              />
-            </div>
-          </div>
-
-          {filteredTeachersList.length === 0 ? (
-            <div className="rounded-lg border border-dashed border-slate-200 bg-slate-50/60 px-4 py-8 text-center text-xs text-slate-500">
-              {teachersList.length === 0
-                ? 'Belum ada data guru & tendik yang ditambahkan pada menu Tambah Guru & Tendik.'
-                : 'Tidak ada data guru & tendik yang cocok dengan pencarian.'}
-            </div>
-          ) : (
-            <div className="overflow-x-auto rounded-lg border border-slate-200">
-              <table className="w-full min-w-[680px] border-collapse text-left text-xs">
-                <thead className="border-b border-slate-200 bg-slate-50 font-semibold text-slate-700">
-                  <tr>
-                    <th className="w-10 px-3 py-2.5 text-center">No</th>
-                    <th className="px-3 py-2.5">Nama Guru</th>
-                    <th className="w-40 px-3 py-2.5">NIP / NUPTK</th>
-                    <th className="w-44 px-3 py-2.5">Jabatan</th>
-                    <th className="w-40 px-3 py-2.5">Mapel / Rombel</th>
-                    <th className="w-24 px-3 py-2.5">Status</th>
-                    {isAdmin && <th className="w-28 px-3 py-2.5 text-center">Aksi</th>}
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-100">
-                  {filteredTeachersList.map((t, idx) => (
-                    <tr key={t.id} className="hover:bg-slate-50/70">
-                      <td className="px-3 py-2.5 text-center font-mono tabular-nums text-slate-500">
-                        {idx + 1}
-                      </td>
-                      <td className="px-3 py-2.5 font-semibold text-slate-900">{t.name}</td>
-                      <td className="px-3 py-2.5 font-mono tabular-nums text-slate-600">
-                        {t.nip || '-'}
-                      </td>
-                      <td className="px-3 py-2.5 text-slate-700">{t.position}</td>
-                      <td className="px-3 py-2.5 text-slate-600">
-                        {[t.subject, t.assignedClass].filter(Boolean).join(' · ') || '-'}
-                      </td>
-                      <td className="px-3 py-2.5 font-medium text-slate-700">
-                        {t.isActive ? 'Aktif' : 'Nonaktif'}
-                      </td>
-                      {isAdmin && (
-                        <td className="px-3 py-2.5">
-                          <div className="flex items-center justify-center gap-1.5">
-                            <button
-                              type="button"
-                              onClick={() => handleStartEditTeacher(t)}
-                              title="Edit data guru"
-                              className="inline-flex h-7 w-7 items-center justify-center rounded border border-slate-200 bg-white text-navy-700 hover:bg-slate-100"
-                            >
-                              <Pencil className="h-3.5 w-3.5" />
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => handleDeleteTeacher(t)}
-                              title="Hapus data guru"
-                              className="inline-flex h-7 w-7 items-center justify-center rounded border border-rose-200 bg-rose-50 text-rose-700 hover:bg-rose-100"
-                            >
-                              <Trash2 className="h-3.5 w-3.5" />
-                            </button>
-                          </div>
-                        </td>
-                      )}
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          )}
-        </div>
-      )}
-
       {/* Menu Akun Guru (Pendaftaran Email Google Guru & Kelola Peran Akses) */}
       {(activeSection === 'all' || activeSection === 'accounts') && (
         <div className="rounded-xl border border-slate-200 bg-white p-5 sm:p-6">
@@ -1359,7 +911,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 {teachersList.length > 0 && (
                   <div className="sm:col-span-4">
                     <label htmlFor="acc-pick-teacher" className="mb-1 block text-xs font-semibold text-slate-700">
-                      Ambil dari Daftar Guru &amp; Tendik (Opsional)
+                      Ambil dari Data Master PTK (Opsional)
                     </label>
                     <select
                       id="acc-pick-teacher"

@@ -463,8 +463,15 @@ export const LessonSchedulesView: React.FC<LessonSchedulesViewProps> = ({
           label: 'Ya, Hapus',
           variant: 'danger',
           onClick: async () => {
-            await deleteLessonScheduleInFirestore(item.id);
-            showToast('Slot jadwal pelajaran berhasil dihapus.', 'info');
+            try {
+              await deleteLessonScheduleInFirestore(item.id);
+              showToast('Slot jadwal pelajaran berhasil dihapus.', 'info');
+            } catch (err) {
+              showToast(
+                err instanceof Error ? `Gagal menghapus slot jadwal: ${err.message}` : 'Gagal menghapus slot jadwal.',
+                'error'
+              );
+            }
           },
         },
       ],
@@ -496,15 +503,22 @@ export const LessonSchedulesView: React.FC<LessonSchedulesViewProps> = ({
           label: 'Terapkan Template',
           variant: 'primary',
           onClick: async () => {
-            const rows = buildStandardSdTemplate(activeClass, activeTeacher?.name || '');
-            const count = await replaceOrAppendClassSchedulesInFirestore({
-              targetClass: activeClass,
-              rows,
-              existingTargetItems: activeClassItems,
-              replaceExisting: true,
-              uid,
-            });
-            showToast(`${count} jam pelajaran template SD berhasil diterapkan ke ${activeClass}.`, 'success');
+            try {
+              const rows = buildStandardSdTemplate(activeClass, activeTeacher?.name || '');
+              const count = await replaceOrAppendClassSchedulesInFirestore({
+                targetClass: activeClass,
+                rows,
+                existingTargetItems: activeClassItems,
+                replaceExisting: true,
+                uid,
+              });
+              showToast(`${count} jam pelajaran template SD berhasil diterapkan ke ${activeClass}.`, 'success');
+            } catch (err) {
+              showToast(
+                err instanceof Error ? `Gagal menerapkan template jadwal: ${err.message}` : 'Gagal menerapkan template jadwal SD.',
+                'error'
+              );
+            }
           },
         },
       ],

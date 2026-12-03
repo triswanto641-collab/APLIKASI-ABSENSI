@@ -87,7 +87,16 @@ export function buildNextAgendaNumber(
   const sameBucket = letters.filter(
     (l) => l.letterType === letterType && (l.archiveDate || l.letterDate || '').startsWith(year)
   );
-  const nextSeq = sameBucket.length + 1;
+  const seqPattern = new RegExp(`^${prefix}-(\\d+)\\/${year}$`, 'i');
+  let maxSeq = sameBucket.length;
+  for (const item of sameBucket) {
+    const m = String(item.agendaNumber || '').trim().match(seqPattern);
+    if (m) {
+      const n = Number(m[1]);
+      if (Number.isFinite(n) && n > maxSeq) maxSeq = n;
+    }
+  }
+  const nextSeq = maxSeq + 1;
   return `${prefix}-${String(nextSeq).padStart(3, '0')}/${year}`.slice(0, 40);
 }
 
@@ -101,9 +110,19 @@ export function buildAutoLetterNumber(
     ? Math.max(0, Math.min(11, Number(isoDate.slice(5, 7)) - 1))
     : new Date().getMonth();
   const romanMonth = ROMAN_MONTHS[monthIdx] || 'I';
-  const sameYearCount = letters.filter((l) => (l.letterDate || '').startsWith(year)).length + 1;
+  const sameYearLetters = letters.filter((l) => (l.letterDate || '').startsWith(year));
   const code = letterType === 'Surat Keluar' ? '421.2' : letterType === 'Surat Masuk' ? '421.1' : '421';
-  return `${code}/${String(sameYearCount).padStart(3, '0')}/SD/${romanMonth}/${year}`.slice(0, 80);
+  const autoPattern = /^421(?:\.\d+)?\/(\d+)\/SD\/[IVX]+\/\d{4}$/i;
+  let maxSeq = sameYearLetters.length;
+  for (const item of sameYearLetters) {
+    const m = String(item.letterNumber || '').trim().match(autoPattern);
+    if (m) {
+      const n = Number(m[1]);
+      if (Number.isFinite(n) && n > maxSeq) maxSeq = n;
+    }
+  }
+  const nextSeq = maxSeq + 1;
+  return `${code}/${String(nextSeq).padStart(3, '0')}/SD/${romanMonth}/${year}`.slice(0, 80);
 }
 
 export function defaultPartyForType(letterType: LetterType, schoolName: string): string {

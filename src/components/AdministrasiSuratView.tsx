@@ -235,7 +235,7 @@ export const AdministrasiSuratView: React.FC<AdministrasiSuratViewProps> = ({
     try {
       const commaIdx = viewingLetter.fileDataUrl.indexOf(',');
       if (commaIdx !== -1) {
-        const base64 = viewingLetter.fileDataUrl.slice(commaIdx + 1);
+        const base64 = viewingLetter.fileDataUrl.slice(commaIdx + 1).replace(/\s+/g, '');
         const binaryStr = atob(base64);
         const len = binaryStr.length;
         const bytes = new Uint8Array(len);
@@ -400,6 +400,11 @@ export const AdministrasiSuratView: React.FC<AdministrasiSuratViewProps> = ({
         );
       } else {
         showToast('Data surat terisi otomatis dari file yang dilampirkan.', 'success');
+      }
+    } catch (err) {
+      console.error('Deep letter extraction error:', err);
+      if (extractReqIdRef.current === reqId) {
+        showToast('Sebagian data terisi dari nama file. Lengkapi kolom lain bila perlu.', 'info');
       }
     } finally {
       if (extractReqIdRef.current === reqId) {
@@ -647,8 +652,17 @@ export const AdministrasiSuratView: React.FC<AdministrasiSuratViewProps> = ({
           label: 'Hapus Arsip',
           variant: 'danger',
           onClick: async () => {
-            await deleteSchoolLetterInFirestore(letter.id);
-            showToast('Arsip surat berhasil dihapus dari aplikasi.', 'success');
+            try {
+              await deleteSchoolLetterInFirestore(letter.id);
+              showToast('Arsip surat berhasil dihapus dari aplikasi.', 'success');
+            } catch (err) {
+              showToast(
+                err instanceof Error
+                  ? `Gagal menghapus arsip surat: ${err.message}`
+                  : 'Gagal menghapus arsip surat.',
+                'error'
+              );
+            }
           },
         },
       ],
@@ -682,7 +696,7 @@ export const AdministrasiSuratView: React.FC<AdministrasiSuratViewProps> = ({
       document.body.appendChild(link);
       link.click();
       document.body.removeChild(link);
-      URL.revokeObjectURL(url);
+      window.setTimeout(() => URL.revokeObjectURL(url), 1000);
     } catch {
       showToast('Gagal membuat file PDF lembar arsip surat.', 'error');
     }
@@ -690,12 +704,35 @@ export const AdministrasiSuratView: React.FC<AdministrasiSuratViewProps> = ({
 
   const handleDownloadAttachedOrPdf = async (letter: SchoolLetter) => {
     if (letter.fileDataUrl) {
+      let blobUrl: string | null = null;
+      try {
+        const commaIdx = letter.fileDataUrl.indexOf(',');
+        if (commaIdx !== -1) {
+          const header = letter.fileDataUrl.slice(0, commaIdx);
+          const mimeMatch = header.match(/data:([^;]+)/i);
+          const mime = letter.fileMimeType || mimeMatch?.[1] || 'application/octet-stream';
+          const base64 = letter.fileDataUrl.slice(commaIdx + 1).replace(/\s+/g, '');
+          const binaryStr = atob(base64);
+          const bytes = new Uint8Array(binaryStr.length);
+          for (let i = 0; i < binaryStr.length; i++) {
+            bytes[i] = binaryStr.charCodeAt(i);
+          }
+          const blob = new Blob([bytes], { type: mime });
+          blobUrl = URL.createObjectURL(blob);
+        }
+      } catch {
+        blobUrl = null;
+      }
+
       const link = document.createElement('a');
-      link.href = letter.fileDataUrl;
+      link.href = blobUrl || letter.fileDataUrl;
       link.download = letter.fileName || `${letter.agendaNumber}.pdf`;
       document.body.appendChild(link);
       link.click();
       document.body.removeChild(link);
+      if (blobUrl) {
+        window.setTimeout(() => URL.revokeObjectURL(blobUrl as string), 1000);
+      }
       return;
     }
 

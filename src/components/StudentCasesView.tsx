@@ -48,8 +48,17 @@ const MANUAL_TEACHER_VALUE = '__MANUAL_TEACHER__';
 const LEGACY_STUDENT_VALUE = '__LEGACY_STUDENT__';
 
 function getNextCaseNumber(cases: StudentCase[]): string {
-  const nextNum = cases.length + 1;
-  return String(nextNum).padStart(3, '0');
+  let maxNum = cases.length;
+  for (const item of cases) {
+    const match = String(item.caseNumber || '').trim().match(/(\d+)\s*$/);
+    if (match) {
+      const parsed = Number(match[1]);
+      if (Number.isFinite(parsed) && parsed > maxNum) {
+        maxNum = parsed;
+      }
+    }
+  }
+  return String(maxNum + 1).padStart(3, '0');
 }
 
 export const StudentCasesView: React.FC<StudentCasesViewProps> = ({
@@ -66,6 +75,7 @@ export const StudentCasesView: React.FC<StudentCasesViewProps> = ({
 
   const [editingId, setEditingId] = useState<string | null>(null);
   const [caseNumber, setCaseNumber] = useState<string>(() => getNextCaseNumber(cases));
+  const [isCaseNumberDirty, setIsCaseNumberDirty] = useState(false);
   const [caseDate, setCaseDate] = useState<string>(getLocalDateISO());
   const [dutyTeacherSelect, setDutyTeacherSelect] = useState<string>('');
   const [dutyTeacherManual, setDutyTeacherManual] = useState<string>('');
@@ -74,6 +84,12 @@ export const StudentCasesView: React.FC<StudentCasesViewProps> = ({
   const [studentName, setStudentName] = useState('');
   const [caseNote, setCaseNote] = useState('');
   const [saving, setSaving] = useState(false);
+
+  React.useEffect(() => {
+    if (!editingId && !isCaseNumberDirty) {
+      setCaseNumber(getNextCaseNumber(cases));
+    }
+  }, [cases, editingId, isCaseNumberDirty]);
 
   // Table search & filter state
   const [searchQuery, setSearchQuery] = useState('');
@@ -129,7 +145,7 @@ export const StudentCasesView: React.FC<StudentCasesViewProps> = ({
     return calculateAgeDetail(selectedStudent8355.birthDate, getLocalDateISO());
   }, [selectedStudent8355]);
 
-  // Daftar Guru & Tendik aktif dari Pengaturan Sekolah (Menu Tambah Guru & Tendik) serta Kepala Sekolah
+  // Daftar Guru & Tendik aktif dari Data Master PTK serta Kepala Sekolah
   const schoolTeacherChoices = useMemo(() => {
     const directoryTeachers = [...teachersList]
       .filter((t) => t.isActive !== false && String(t.name || '').trim())
@@ -164,9 +180,10 @@ export const StudentCasesView: React.FC<StudentCasesViewProps> = ({
       ? dutyTeacherManual.trim()
       : dutyTeacherSelect.trim();
 
-  const resetForm = (nextCasesCount: number = cases.length) => {
+  const resetForm = (nextCases: StudentCase[] = cases) => {
     setEditingId(null);
-    setCaseNumber(String(nextCasesCount + 1).padStart(3, '0'));
+    setIsCaseNumberDirty(false);
+    setCaseNumber(getNextCaseNumber(nextCases));
     setCaseDate(getLocalDateISO());
     setDutyTeacherSelect('');
     setDutyTeacherManual('');
@@ -247,7 +264,7 @@ export const StudentCasesView: React.FC<StudentCasesViewProps> = ({
           uid,
         });
         showToast('Catatan kasus siswa berhasil diperbarui.', 'success');
-        resetForm(cases.length);
+        resetForm(cases);
       } else {
         await createStudentCaseInFirestore({
           caseNumber: cleanNumber,
@@ -260,7 +277,22 @@ export const StudentCasesView: React.FC<StudentCasesViewProps> = ({
           uid,
         });
         showToast('Catatan Buku Kasus Siswa berhasil disimpan ke Cloud Firestore.', 'success');
-        resetForm(cases.length + 1);
+        resetForm([
+          ...cases,
+          {
+            id: 'temp',
+            schoolId: '',
+            caseNumber: cleanNumber,
+            studentName: cleanName,
+            className,
+            caseNote: cleanNote,
+            caseDate: cleanDate,
+            dutyTeacher: cleanDutyTeacher,
+            reporterName,
+            createdAtMs: Date.now(),
+            updatedAtMs: Date.now(),
+          },
+        ]);
       }
     } catch (err) {
       showToast(
@@ -274,6 +306,7 @@ export const StudentCasesView: React.FC<StudentCasesViewProps> = ({
 
   const handleStartEdit = (item: StudentCase) => {
     setEditingId(item.id);
+    setIsCaseNumberDirty(true);
     setCaseNumber(item.caseNumber);
     setCaseDate(item.caseDate);
 
@@ -317,11 +350,18 @@ export const StudentCasesView: React.FC<StudentCasesViewProps> = ({
           label: 'Ya, Hapus',
           variant: 'danger',
           onClick: async () => {
-            await deleteStudentCaseInFirestore(item.id);
-            if (editingId === item.id) {
-              resetForm(Math.max(0, cases.length - 1));
+            try {
+              await deleteStudentCaseInFirestore(item.id);
+              if (editingId === item.id) {
+                resetForm(cases.filter((c) => c.id !== item.id));
+              }
+              showToast('Catatan kasus siswa berhasil dihapus.', 'info');
+            } catch (err) {
+              showToast(
+                err instanceof Error ? `Gagal menghapus catatan kasus: ${err.message}` : 'Gagal menghapus catatan kasus.',
+                'error'
+              );
             }
-            showToast('Catatan kasus siswa berhasil dihapus.', 'info');
           },
         },
       ],
@@ -493,7 +533,7 @@ export const StudentCasesView: React.FC<StudentCasesViewProps> = ({
           {editingId && (
             <button
               type="button"
-              onClick={() => resetForm(cases.length)}
+              onClick={() => resetForm(cases)}
               className="inline-flex h-8 items-center gap-1 rounded-md border border-slate-200 bg-white px-2.5 text-xs font-medium text-slate-600 hover:bg-slate-50"
             >
               <X className="h-3.5 w-3.5" />
@@ -514,7 +554,10 @@ export const StudentCasesView: React.FC<StudentCasesViewProps> = ({
               required
               maxLength={40}
               value={caseNumber}
-              onChange={(e) => setCaseNumber(e.target.value)}
+              onChange={(e) => {
+                setCaseNumber(e.target.value);
+                setIsCaseNumberDirty(true);
+              }}
               placeholder="Contoh: 001 atau BK-001"
               className="h-10 w-full rounded-lg border border-slate-200 px-3 font-mono text-sm tabular-nums text-slate-900 focus:border-navy-700 focus:outline-none focus:ring-2 focus:ring-navy-700/15"
             />
@@ -551,10 +594,10 @@ export const StudentCasesView: React.FC<StudentCasesViewProps> = ({
               <option value="">
                 {hasConfiguredTeachers
                   ? '-- Pilih Guru / Tendik --'
-                  : '-- Belum ada data di Menu Tambah Guru & Tendik --'}
+                  : '-- Belum ada data di Data Master → PTK --'}
               </option>
               {schoolTeacherChoices.directoryTeachers.length > 0 && (
-                <optgroup label="Daftar Guru &amp; Tendik (Pengaturan Sekolah)">
+                <optgroup label="Daftar Guru &amp; Tendik (Data Master PTK)">
                   {schoolTeacherChoices.directoryTeachers.map((t) => (
                     <option key={t.id} value={t.name}>
                       {t.name}

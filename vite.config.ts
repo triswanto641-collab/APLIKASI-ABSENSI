@@ -19,6 +19,10 @@ export default defineConfig(() => {
         registerType: 'autoUpdate',
         includeAssets: [
           'assets/aistudio/logo_baru_sd_2_e4a73bd9.png',
+          'assets/aistudio/LOGO_SEKOLAH_VERSI_3_730b6b19.png',
+          'assets/aistudio/Logo-Tut-Wuri-Handayani-PNG-Warna_89d0e38f.png',
+          'assets/aistudio/LOGO-KABUPATEN-SAMBAS_c319ab6e.png',
+          'assets/aistudio/Gemini_Generated_Image_1keufl1keufl1keu_19490dd8.jpeg',
           'assets/aistudio/Gemini_Generated_Image_8jror08jror08jro_fca0fa24.jpeg',
           'assets/aistudio/11111111111111_2b5757cb.png',
           'assets/aistudio/WhatsApp_Image_2026-11-06_at_10.44.17_e048538d.jpeg',

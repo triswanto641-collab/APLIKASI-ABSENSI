@@ -137,6 +137,11 @@ export const StudentsView: React.FC<StudentsViewProps> = ({
         showToast(`Siswa "${cleanName}" ditambahkan ke ${activeClass}.`, 'success');
       }
       setModalOpen(false);
+    } catch (err) {
+      showToast(
+        err instanceof Error ? `Gagal menyimpan data siswa: ${err.message}` : 'Gagal menyimpan data siswa.',
+        'error'
+      );
     } finally {
       setBusy(false);
     }
@@ -162,6 +167,11 @@ export const StudentsView: React.FC<StudentsViewProps> = ({
             try {
               await deleteStudentAndAttendance(stu.id);
               showToast(`Siswa "${stu.name}" berhasil dihapus.`, 'success');
+            } catch (err) {
+              showToast(
+                err instanceof Error ? `Gagal menghapus siswa: ${err.message}` : 'Gagal menghapus data siswa.',
+                'error'
+              );
             } finally {
               setBusy(false);
             }
@@ -196,6 +206,11 @@ export const StudentsView: React.FC<StudentsViewProps> = ({
             try {
               await clearClassStudentsAndAttendance(activeClass, students);
               showToast(`Seluruh data siswa di ${activeClass} berhasil dikosongkan.`, 'success');
+            } catch (err) {
+              showToast(
+                err instanceof Error ? `Gagal mengosongkan kelas: ${err.message}` : 'Gagal menghapus siswa di kelas.',
+                'error'
+              );
             } finally {
               setBusy(false);
             }
@@ -223,6 +238,11 @@ export const StudentsView: React.FC<StudentsViewProps> = ({
         uid,
       });
       showToast(`5 siswa contoh berhasil ditambahkan ke ${activeClass}.`, 'success');
+    } catch (err) {
+      showToast(
+        err instanceof Error ? `Gagal menambahkan siswa contoh: ${err.message}` : 'Gagal menambahkan siswa contoh.',
+        'error'
+      );
     } finally {
       setBusy(false);
     }

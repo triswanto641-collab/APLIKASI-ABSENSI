@@ -44,15 +44,18 @@ export const STATUS_META: Record<
 export const SCHOOL_ID = 'sd_utama';
 export const ADMIN_EMAIL = 'triswanto641@admin.sd.belajar.id';
 export const SCHOOL_LOGO_URL = '/assets/aistudio/logo_baru_sd_2_e4a73bd9.png';
-export const APP_LOGO_URL = '/assets/aistudio/Gemini_Generated_Image_8jror08jror08jro_fca0fa24.jpeg';
-export const APP_VERSION = 'v1.0.0';
+export const LOGIN_SCHOOL_LOGO_URL = '/assets/aistudio/LOGO_SEKOLAH_VERSI_3_730b6b19.png';
+export const TUT_WURI_LOGO_URL = '/assets/aistudio/Logo-Tut-Wuri-Handayani-PNG-Warna_89d0e38f.png';
+export const PEMDA_SAMBAS_LOGO_URL = '/assets/aistudio/LOGO-KABUPATEN-SAMBAS_c319ab6e.png';
+export const APP_LOGO_URL = '/assets/aistudio/Gemini_Generated_Image_1keufl1keufl1keu_19490dd8.jpeg';
+export const APP_VERSION = 'v1.1.0';
 export const DEVELOPER_PHOTO_URL = '/assets/aistudio/11111111111111_2b5757cb.png';
 export const SCHOOL_VISION_IMAGE_URL = '/assets/aistudio/WhatsApp_Image_2026-11-06_at_10.44.17_e048538d.jpeg';
 export const CLOUDFLARE_DASHBOARD_URL = 'https://dash.cloudflare.com/';
 export const SI_NYIUR_WEB_URL = 'https://si-nyiur.triswanto641.workers.dev/';
 export const NETLIFY_PROJECT_URL = CLOUDFLARE_DASHBOARD_URL;
 
-export type AppTab = 'home' | 'announcements' | 'ptk' | 'master-students' | 'daily' | 'recap' | 'students' | 'settings' | 'homeroom' | 'cases' | 'model8355' | 'schedules' | 'sarpras' | 'letters' | 'custom';
+export type AppTab = 'home' | 'announcements' | 'ptk' | 'master-students' | 'daily' | 'recap' | 'students' | 'settings' | 'homeroom' | 'cases' | 'model8355' | 'schedules' | 'sarpras' | 'letters' | 'modulku' | 'custom';
 
 export const LETTER_TYPES = ['Surat Masuk', 'Surat Keluar', 'Surat Lainnya'] as const;
 export type LetterType = (typeof LETTER_TYPES)[number];
@@ -385,7 +388,7 @@ export function generateSafeId(prefix: string = 'stu'): string {
 
 export const DEFAULT_SCHOOL_SETTINGS: SchoolSettings = {
   schoolId: SCHOOL_ID,
-  schoolName: 'SD Negeri 01 Nusantara',
+  schoolName: 'SD Negeri 06 Nyiur Melambai',
   schoolAddress: 'Jl. Pendidikan No. 1, Kec. Merdeka',
   city: 'Jakarta',
   academicYear: '2026/2027',

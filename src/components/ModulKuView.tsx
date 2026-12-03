@@ -1,0 +1,478 @@
+import React, { useEffect, useRef, useState } from 'react';
+import { RotateCcw, ClipboardPen } from 'lucide-react';
+import {
+  DEFAULT_SCHOOL_SETTINGS,
+  SCHOOL_LOGO_URL,
+  type SchoolSettings,
+} from '../types';
+import {
+  DEFAULT_FORM_DATA,
+  FASE_KELAS_OPTIONS,
+  MODEL_PEMBELAJARAN_OPTIONS,
+  SEMESTER_OPTIONS,
+  type ModulFormData,
+} from '../types/modul';
+import { TeacherFormPanel } from './TeacherFormPanel';
+import { ModulPreviewPanel } from './ModulPreviewPanel';
+
+const STORAGE_KEY = 'modul_ajar_sd_draft_v1';
+
+const SAMPLE_FORM_DATA: ModulFormData = {
+  namaPenyusun: 'Budi, S.Pd.',
+  nipPenyusun: '19850412 201001 1 015',
+  namaSekolah: 'SDN 06 Nyiur Melambai',
+  namaKepalaSekolah: 'Drs. Ahmad Suryadi, M.Pd.',
+  nipKepalaSekolah: '19680915 199403 1 008',
+  tahunPenyusunan: '2026/2027',
+  semester: 'Ganjil',
+  faseKelas: 'Fase B - Kelas 4',
+  mataPelajaran: 'IPAS (Ilmu Pengetahuan Alam dan Sosial)',
+  bab: 'Bab 4 — Mengenal Siklus Air',
+  topikMateri: 'Siklus Air dan Pentingnya Menjaga Kelestarian Air Bersih',
+  alokasiWaktu: '2 x 35 Menit (1 Pertemuan)',
+  modelPembelajaran: 'Problem-Based Learning (PBL)',
+  profilPancasila: ['Bernalar Kritis', 'Bergotong Royong', 'Kreatif'],
+  tujuanPembelajaran:
+    'Melalui pengamatan model siklus air dan diskusi kelompok, peserta didik mampu menguraikan tahapan siklus air (evaporasi, kondensasi, presipitasi) serta merancang tindakan nyata menghemat air di lingkungan sekolah dan rumah.',
+  catatanTambahan:
+    'Tersedia LCD proyektor, papan tulis, dan alat peraga sederhana (toples kaca, air hangat, es batu). Jumlah siswa 28 anak dengan gaya belajar beragam.',
+};
+
+function buildDefaultsWithSettings(settings?: SchoolSettings): ModulFormData {
+  return {
+    ...DEFAULT_FORM_DATA,
+    namaSekolah: settings?.schoolName?.trim() || DEFAULT_FORM_DATA.namaSekolah,
+    namaKepalaSekolah: settings?.principalName?.trim() || DEFAULT_FORM_DATA.namaKepalaSekolah,
+    nipKepalaSekolah: settings?.principalNip?.trim() || DEFAULT_FORM_DATA.nipKepalaSekolah,
+    tahunPenyusunan: settings?.academicYear?.trim() || DEFAULT_FORM_DATA.tahunPenyusunan,
+    semester: settings?.semester || DEFAULT_FORM_DATA.semester,
+  };
+}
+
+function loadInitialDraft(settings?: SchoolSettings): {
+  formData: ModulFormData;
+  markdown: string;
+} {
+  const baseDefaults = buildDefaultsWithSettings(settings);
+  try {
+    const raw = window.localStorage.getItem(STORAGE_KEY);
+    if (!raw) return { formData: baseDefaults, markdown: '' };
+    const parsed = JSON.parse(raw) as {
+      formData?: Record<string, unknown>;
+      markdown?: unknown;
+    };
+    const fd = parsed.formData && typeof parsed.formData === 'object' ? parsed.formData : {};
+    const str = (key: keyof ModulFormData, fallback: string) =>
+      typeof fd[key] === 'string' ? (fd[key] as string) : fallback;
+
+    const faseKelas = FASE_KELAS_OPTIONS.includes(fd.faseKelas as ModulFormData['faseKelas'])
+      ? (fd.faseKelas as ModulFormData['faseKelas'])
+      : baseDefaults.faseKelas;
+
+    const semester = SEMESTER_OPTIONS.includes(fd.semester as ModulFormData['semester'])
+      ? (fd.semester as ModulFormData['semester'])
+      : baseDefaults.semester;
+
+    const modelPembelajaran = MODEL_PEMBELAJARAN_OPTIONS.includes(
+      fd.modelPembelajaran as ModulFormData['modelPembelajaran']
+    )
+      ? (fd.modelPembelajaran as ModulFormData['modelPembelajaran'])
+      : baseDefaults.modelPembelajaran;
+
+    const profilPancasila = Array.isArray(fd.profilPancasila)
+      ? fd.profilPancasila.filter((item): item is string => typeof item === 'string')
+      : baseDefaults.profilPancasila;
+
+    return {
+      formData: {
+        namaPenyusun: str('namaPenyusun', baseDefaults.namaPenyusun),
+        nipPenyusun: str('nipPenyusun', baseDefaults.nipPenyusun),
+        namaSekolah: str('namaSekolah', baseDefaults.namaSekolah) || baseDefaults.namaSekolah,
+        namaKepalaSekolah: str('namaKepalaSekolah', baseDefaults.namaKepalaSekolah),
+        nipKepalaSekolah: str('nipKepalaSekolah', baseDefaults.nipKepalaSekolah),
+        tahunPenyusunan: str('tahunPenyusunan', baseDefaults.tahunPenyusunan) || baseDefaults.tahunPenyusunan,
+        semester,
+        faseKelas,
+        mataPelajaran: str('mataPelajaran', baseDefaults.mataPelajaran),
+        bab: str('bab', baseDefaults.bab),
+        topikMateri: str('topikMateri', baseDefaults.topikMateri),
+        alokasiWaktu: str('alokasiWaktu', baseDefaults.alokasiWaktu) || baseDefaults.alokasiWaktu,
+        modelPembelajaran,
+        profilPancasila,
+        tujuanPembelajaran: str('tujuanPembelajaran', baseDefaults.tujuanPembelajaran),
+        catatanTambahan: str('catatanTambahan', baseDefaults.catatanTambahan),
+      },
+      markdown: typeof parsed.markdown === 'string' ? parsed.markdown : '',
+    };
+  } catch {
+    return { formData: baseDefaults, markdown: '' };
+  }
+}
+
+function isAbortError(err: unknown): boolean {
+  return (
+    typeof err === 'object' &&
+    err !== null &&
+    'name' in err &&
+    (err as { name?: unknown }).name === 'AbortError'
+  );
+}
+
+interface ModulKuViewProps {
+  settings?: SchoolSettings;
+  hasExistingSettings?: boolean;
+}
+
+export const ModulKuView: React.FC<ModulKuViewProps> = ({
+  settings,
+  hasExistingSettings = false,
+}) => {
+  const initialDraft = useRef(loadInitialDraft(settings));
+  const [formData, setFormData] = useState<ModulFormData>(initialDraft.current.formData);
+  const [markdown, setMarkdown] = useState<string>(initialDraft.current.markdown);
+  const [isGenerating, setIsGenerating] = useState<boolean>(false);
+  const [validationError, setValidationError] = useState<string | null>(null);
+  const [apiError, setApiError] = useState<string | null>(null);
+  const [resetNonce, setResetNonce] = useState<number>(0);
+
+  const abortControllerRef = useRef<AbortController | null>(null);
+  const previewContainerRef = useRef<HTMLDivElement>(null);
+
+  // Sinkronkan identitas sekolah saat pengaturan cloud masuk dan nilai saat ini masih kosong atau bawaan default
+  useEffect(() => {
+    if (!settings) return;
+    setFormData((prev) => {
+      const next = { ...prev };
+      let changed = false;
+      const incomingSchool = settings.schoolName?.trim();
+      if (
+        incomingSchool &&
+        (!prev.namaSekolah.trim() ||
+          (hasExistingSettings && prev.namaSekolah.trim() === DEFAULT_SCHOOL_SETTINGS.schoolName))
+      ) {
+        if (prev.namaSekolah !== incomingSchool) {
+          next.namaSekolah = incomingSchool;
+          changed = true;
+        }
+      }
+      if (!prev.namaKepalaSekolah.trim() && settings.principalName?.trim()) {
+        next.namaKepalaSekolah = settings.principalName.trim();
+        changed = true;
+      }
+      if (!prev.nipKepalaSekolah.trim() && settings.principalNip?.trim()) {
+        next.nipKepalaSekolah = settings.principalNip.trim();
+        changed = true;
+      }
+      if (
+        settings.academicYear?.trim() &&
+        (!prev.tahunPenyusunan.trim() ||
+          (hasExistingSettings && prev.tahunPenyusunan.trim() === DEFAULT_FORM_DATA.tahunPenyusunan))
+      ) {
+        if (prev.tahunPenyusunan !== settings.academicYear.trim()) {
+          next.tahunPenyusunan = settings.academicYear.trim();
+          changed = true;
+        }
+      }
+      return changed ? next : prev;
+    });
+  }, [settings, hasExistingSettings]);
+
+  // Debounced localStorage draft save so high-frequency streaming stays smooth
+  useEffect(() => {
+    const delay = isGenerating ? 450 : 120;
+    const timer = window.setTimeout(() => {
+      try {
+        window.localStorage.setItem(
+          STORAGE_KEY,
+          JSON.stringify({ formData, markdown })
+        );
+      } catch {
+        // Ignore storage quota or private mode errors
+      }
+    }, delay);
+    return () => window.clearTimeout(timer);
+  }, [formData, markdown, isGenerating]);
+
+  useEffect(() => {
+    return () => {
+      abortControllerRef.current?.abort();
+    };
+  }, []);
+
+  const handleUseSampleData = () => {
+    setFormData({
+      ...SAMPLE_FORM_DATA,
+      namaSekolah: settings?.schoolName?.trim() || SAMPLE_FORM_DATA.namaSekolah,
+      namaKepalaSekolah: settings?.principalName?.trim() || SAMPLE_FORM_DATA.namaKepalaSekolah,
+      nipKepalaSekolah: settings?.principalNip?.trim() || SAMPLE_FORM_DATA.nipKepalaSekolah,
+    });
+    setValidationError(null);
+    setApiError(null);
+    setResetNonce((n) => n + 1);
+  };
+
+  const handleReset = () => {
+    if (isGenerating && abortControllerRef.current) {
+      abortControllerRef.current.abort();
+    }
+    setFormData(buildDefaultsWithSettings(settings));
+    setMarkdown('');
+    setValidationError(null);
+    setApiError(null);
+    setIsGenerating(false);
+    setResetNonce((n) => n + 1);
+    try {
+      window.localStorage.removeItem(STORAGE_KEY);
+    } catch {
+      // Ignore storage errors
+    }
+  };
+
+  const handleCancelStream = () => {
+    if (abortControllerRef.current) {
+      abortControllerRef.current.abort();
+      abortControllerRef.current = null;
+    }
+    setIsGenerating(false);
+  };
+
+  const validateForm = (data: ModulFormData): string | null => {
+    if (!data.namaPenyusun.trim()) return 'Nama Penyusun wajib diisi.';
+    if (!data.namaSekolah.trim()) return 'Nama Sekolah (SD) wajib diisi.';
+    if (!data.mataPelajaran.trim()) return 'Mata Pelajaran wajib dipilih atau diisi.';
+    if (!data.topikMateri.trim()) return 'Topik / Materi Pokok wajib diisi.';
+    if (!data.alokasiWaktu.trim()) return 'Alokasi Waktu wajib diisi.';
+    return null;
+  };
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (isGenerating) return;
+
+    const err = validateForm(formData);
+    if (err) {
+      setValidationError(err);
+      return;
+    }
+
+    setValidationError(null);
+    setApiError(null);
+    setMarkdown('');
+    setIsGenerating(true);
+
+    const controller = new AbortController();
+    abortControllerRef.current = controller;
+
+    if (window.innerWidth < 1024 && previewContainerRef.current) {
+      previewContainerRef.current.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }
+
+    let wasAborted = false;
+
+    try {
+      const response = await fetch('/api/generate-modul', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(formData),
+        signal: controller.signal,
+      });
+
+      if (!response.ok) {
+        let errMsg =
+          response.status === 504 || response.status === 502
+            ? 'Server membutuhkan waktu terlalu lama untuk merespons. Silakan coba kembali.'
+            : 'Gagal terhubung ke server untuk menyusun modul.';
+        try {
+          const errJson = (await response.json()) as { error?: string };
+          if (errJson.error) errMsg = errJson.error;
+        } catch {
+          // ignore non-JSON proxy errors
+        }
+        setApiError(errMsg);
+        setIsGenerating(false);
+        return;
+      }
+
+      const reader = response.body?.getReader();
+      if (!reader) {
+        setApiError('Browser tidak mendukung pembacaan respons streaming.');
+        setIsGenerating(false);
+        return;
+      }
+
+      const decoder = new TextDecoder('utf-8');
+      let buffer = '';
+      let receivedAnyChunk = false;
+      let receivedDone = false;
+      let receivedError = false;
+
+      const processSseEvent = (rawEvent: string) => {
+        const lines = rawEvent.split('\n');
+        for (const line of lines) {
+          if (!line.startsWith('data:')) continue;
+          const jsonStr = line.slice(5).trim();
+          if (!jsonStr) continue;
+
+          try {
+            const parsed = JSON.parse(jsonStr) as {
+              type: 'chunk' | 'done' | 'error' | 'reset';
+              text?: string;
+              message?: string;
+            };
+
+            if (parsed.type === 'reset') {
+              receivedAnyChunk = false;
+              setMarkdown('');
+            } else if (parsed.type === 'chunk' && parsed.text) {
+              receivedAnyChunk = true;
+              setMarkdown((prev) => prev + parsed.text);
+            } else if (parsed.type === 'done') {
+              receivedDone = true;
+            } else if (parsed.type === 'error') {
+              receivedError = true;
+              setApiError(
+                parsed.message || 'Terjadi kesalahan saat menyusun Modul Ajar.'
+              );
+            }
+          } catch {
+            // ignore malformed SSE fragment
+          }
+        }
+      };
+
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+
+        buffer += decoder.decode(value, { stream: true });
+        buffer = buffer.replace(/\r\n/g, '\n');
+        const events = buffer.split('\n\n');
+        buffer = events.pop() ?? '';
+
+        for (const rawEvent of events) {
+          processSseEvent(rawEvent);
+        }
+      }
+
+      const trailing = decoder.decode();
+      if (trailing) {
+        buffer += trailing;
+      }
+      if (buffer.trim()) {
+        processSseEvent(buffer);
+      }
+
+      if (!wasAborted && !controller.signal.aborted && !receivedError && !receivedDone) {
+        if (!receivedAnyChunk) {
+          setApiError(
+            'Tidak ada respons yang diterima dari server. Silakan coba klik "Buat Modul Ajar Sekarang" kembali.'
+          );
+        } else {
+          setApiError(
+            'Koneksi terputus sebelum modul selesai ditulis sepenuhnya. Sebagian teks sudah tersimpan; Anda dapat menyalin, menyuntingnya di tab Edit Teks, atau klik "Buat Modul Ajar Sekarang" untuk mengulang.'
+          );
+        }
+      }
+    } catch (error) {
+      if (isAbortError(error) || controller.signal.aborted) {
+        wasAborted = true;
+      } else {
+        setApiError(
+          'Koneksi ke server terputus. Pastikan koneksi internet stabil lalu coba kembali.'
+        );
+      }
+    } finally {
+      abortControllerRef.current = null;
+      setIsGenerating(false);
+    }
+  };
+
+  return (
+    <div className="bg-slate-50 text-slate-900 flex flex-col rounded-xl overflow-hidden border border-slate-200">
+      {/* Header Aplikasi dengan Logo Sekolah */}
+      <header className="no-print bg-white border-b border-slate-200">
+        <div className="max-w-[1440px] mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between gap-4">
+          <div className="flex items-center gap-3 min-w-0">
+            <div className="h-10 w-10 rounded-lg bg-white border border-slate-200 p-1 flex items-center justify-center shrink-0 shadow-xs">
+              <img
+                src={SCHOOL_LOGO_URL}
+                alt="Logo Sekolah"
+                className="h-full w-full object-contain"
+              />
+            </div>
+            <div className="min-w-0">
+              <h1 className="font-display text-base sm:text-lg font-bold tracking-tight text-slate-900 truncate">
+                ModulKu
+              </h1>
+              <p className="text-[11px] text-slate-500 truncate">
+                {formData.namaSekolah || settings?.schoolName || 'Sekolah Dasar'}
+              </p>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              disabled={isGenerating}
+              onClick={handleUseSampleData}
+              className="min-h-[38px] inline-flex items-center gap-1.5 rounded-lg border border-blue-200 bg-blue-50 px-3 py-1.5 text-xs font-semibold text-blue-800 hover:bg-blue-100 transition-colors disabled:opacity-50 cursor-pointer whitespace-nowrap shrink-0"
+            >
+              <ClipboardPen className="h-3.5 w-3.5 shrink-0" />
+              <span>Isi Contoh</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={handleReset}
+              className="min-h-[38px] inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 transition-colors cursor-pointer whitespace-nowrap shrink-0"
+            >
+              <RotateCcw className="h-3.5 w-3.5 shrink-0" />
+              <span>Reset</span>
+            </button>
+          </div>
+        </div>
+      </header>
+
+      {/* Sub-header Konteks Singkat (Desktop & Mobile) */}
+      <div className="no-print bg-blue-900 text-white border-b border-blue-950">
+        <div className="max-w-[1440px] mx-auto px-4 sm:px-6 lg:px-8 py-3.5 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-1.5 text-xs sm:text-sm">
+          <p className="font-medium text-blue-50">
+            Kurikulum Merdeka Sekolah Dasar (Fase A, B, dan C) · Penyusunan Perangkat Ajar Lengkap &amp; Siap Cetak
+          </p>
+          <p className="text-blue-200 text-xs whitespace-nowrap">
+            Informasi Umum · Komponen Inti · LKPD &amp; Lampiran
+          </p>
+        </div>
+      </div>
+
+      {/* Konten Utama Dua Kolom */}
+      <main className="print-container flex-1 max-w-[1440px] w-full mx-auto px-4 sm:px-6 lg:px-8 py-6">
+        <div className="grid grid-cols-1 lg:grid-cols-[430px_1fr] xl:grid-cols-[470px_1fr] gap-6 items-start">
+          <TeacherFormPanel
+            formData={formData}
+            onChange={(updated) => {
+              setFormData(updated);
+              if (validationError) setValidationError(null);
+            }}
+            onSubmit={handleSubmit}
+            onCancelStream={handleCancelStream}
+            isGenerating={isGenerating}
+            validationError={validationError}
+            resetNonce={resetNonce}
+          />
+
+          <div ref={previewContainerRef} className="min-w-0">
+            <ModulPreviewPanel
+              markdown={markdown}
+              onMarkdownChange={setMarkdown}
+              isGenerating={isGenerating}
+              errorMessage={apiError}
+              formData={formData}
+              onUseSampleData={handleUseSampleData}
+            />
+          </div>
+        </div>
+      </main>
+    </div>
+  );
+};

@@ -955,6 +955,10 @@ export const Model8355View: React.FC<Model8355ViewProps> = ({
                     className="h-10 w-full rounded-lg border border-slate-200 bg-white px-3 text-sm text-slate-900 focus:border-navy-700 focus:outline-none focus:ring-2 focus:ring-navy-700/15"
                   >
                     <option value="">-- Pilih Agama --</option>
+                    {religion.trim() &&
+                      !(RELIGION_OPTIONS as readonly string[]).includes(religion.trim()) && (
+                        <option value={religion.trim()}>{religion.trim()}</option>
+                      )}
                     {RELIGION_OPTIONS.map((rel) => (
                       <option key={rel} value={rel}>
                         {rel}
