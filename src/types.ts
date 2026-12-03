@@ -188,6 +188,10 @@ export interface AnnouncementItem {
   priority: 'normal' | 'penting';
   isPinned: boolean;
   authorName: string;
+  attachmentName?: string;
+  attachmentMimeType?: string;
+  attachmentSizeBytes?: number;
+  attachmentDataUrl?: string;
   createdBy: string;
   createdAtMs: number;
   updatedAtMs: number;

@@ -115,7 +115,6 @@ export default function App() {
   const [administrasiSekolahOpen, setAdministrasiSekolahOpen] = useState(false);
   const [administrasiKelasOpen, setAdministrasiKelasOpen] = useState(false);
   const [absensiMenuOpen, setAbsensiMenuOpen] = useState(false);
-  const [rombelOpen, setRombelOpen] = useState(false);
   const [extraMenusOpen, setExtraMenusOpen] = useState(false);
   const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
   const [isFullscreen, setIsFullscreen] = useState(false);
@@ -550,6 +549,11 @@ export default function App() {
             priority: d.priority === 'penting' ? 'penting' : 'normal',
             isPinned: Boolean(d.isPinned),
             authorName: String(d.authorName || 'Admin Sekolah'),
+            attachmentName: typeof d.attachmentName === 'string' ? d.attachmentName : '',
+            attachmentMimeType: typeof d.attachmentMimeType === 'string' ? d.attachmentMimeType : '',
+            attachmentSizeBytes:
+              typeof d.attachmentSizeBytes === 'number' ? d.attachmentSizeBytes : 0,
+            attachmentDataUrl: typeof d.attachmentDataUrl === 'string' ? d.attachmentDataUrl : '',
             createdBy: String(d.createdBy || ''),
             createdAtMs,
             updatedAtMs,
@@ -958,7 +962,6 @@ export default function App() {
       setAdministrasiSekolahOpen(false);
       setAdministrasiKelasOpen(false);
       setAbsensiMenuOpen(false);
-      setRombelOpen(false);
       showToast('Berhasil masuk dan menyinkronkan data dari Cloud Firestore.', 'success');
     } catch (err: unknown) {
       const code = (err as { code?: string })?.code || '';
@@ -994,7 +997,6 @@ export default function App() {
       setAdministrasiSekolahOpen(false);
       setAdministrasiKelasOpen(false);
       setAbsensiMenuOpen(false);
-      setRombelOpen(false);
       showToast('Anda telah keluar dari sesi aplikasi.', 'info');
     } catch (err) {
       console.error('Logout error:', err);
@@ -1413,96 +1415,64 @@ export default function App() {
                   </button>
 
                   {absensiMenuOpen && (
-                    <div className="mt-1.5 ml-2 space-y-1.5 border-l border-white/15 pl-2.5">
-                      <div>
-                        <button
-                          type="button"
-                          onClick={() => setRombelOpen((prev) => !prev)}
-                          aria-expanded={rombelOpen}
-                          className={`flex w-full items-center justify-between rounded-lg px-3 py-2 text-left text-sm font-medium transition-colors ${
-                            rombelOpen ||
-                            activeTab === 'daily' ||
-                            activeTab === 'recap' ||
-                            activeTab === 'students'
-                              ? 'bg-white/10 text-white'
-                              : 'text-blue-100/90 hover:bg-white/10 hover:text-white'
-                          }`}
-                        >
-                          <span className="flex items-center gap-2.5 truncate">
-                            <GraduationCap className="h-4 w-4 shrink-0" />
-                            <span className="truncate">{appConfig.rombelLabel}</span>
-                          </span>
-                          <span className="ml-2 flex shrink-0 items-center text-blue-200/80">
-                            {rombelOpen ? (
-                              <ChevronDown className="h-4 w-4" />
-                            ) : (
-                              <ChevronRight className="h-4 w-4" />
-                            )}
-                          </span>
-                        </button>
-
-                        {rombelOpen && (
-                          <nav
-                            className="mt-1.5 ml-2 space-y-1 border-l border-white/15 pl-2.5"
-                            aria-label="Daftar Kelas 1 A sampai 6 B"
+                    <nav
+                      className="mt-1.5 ml-2 space-y-1 border-l border-white/15 pl-2.5"
+                      aria-label="Daftar Kelas 1 A sampai 6 B"
+                    >
+                      {CLASS_LIST.map((cls) => {
+                        const isSelectedClass = cls === activeClass;
+                        const isHighlighted =
+                          isSelectedClass &&
+                          activeTab !== 'settings' &&
+                          activeTab !== 'cases' &&
+                          activeTab !== 'modulku' &&
+                          activeTab !== 'model8355' &&
+                          activeTab !== 'schedules' &&
+                          activeTab !== 'sarpras' &&
+                          activeTab !== 'letters' &&
+                          activeTab !== 'homeroom' &&
+                          activeTab !== 'home' &&
+                          activeTab !== 'announcements' &&
+                          activeTab !== 'ptk' &&
+                          activeTab !== 'master-students' &&
+                          activeTab !== 'custom';
+                        return (
+                          <button
+                            key={cls}
+                            type="button"
+                            onClick={() => {
+                              setActiveClass(cls);
+                              setActiveCustomMenuId(null);
+                              if (
+                                activeTab === 'settings' ||
+                                activeTab === 'cases' ||
+                                activeTab === 'modulku' ||
+                                activeTab === 'model8355' ||
+                                activeTab === 'schedules' ||
+                                activeTab === 'sarpras' ||
+                                activeTab === 'letters' ||
+                                activeTab === 'homeroom' ||
+                                activeTab === 'home' ||
+                                activeTab === 'announcements' ||
+                                activeTab === 'ptk' ||
+                                activeTab === 'master-students' ||
+                                activeTab === 'custom'
+                              ) {
+                                setActiveTab('daily');
+                              }
+                              setMobileSidebarOpen(false);
+                            }}
+                            className={`flex w-full items-center rounded-lg px-3 py-2 text-left text-sm font-medium transition-colors ${
+                              isHighlighted
+                                ? 'bg-white text-navy-900 shadow-sm'
+                                : 'text-blue-100/85 hover:bg-white/10 hover:text-white'
+                            }`}
                           >
-                            {CLASS_LIST.map((cls) => {
-                              const isSelectedClass = cls === activeClass;
-                              const isHighlighted =
-                                isSelectedClass &&
-                                activeTab !== 'settings' &&
-                                activeTab !== 'cases' &&
-                                activeTab !== 'modulku' &&
-                                activeTab !== 'model8355' &&
-                                activeTab !== 'schedules' &&
-                                activeTab !== 'sarpras' &&
-                                activeTab !== 'letters' &&
-                                activeTab !== 'homeroom' &&
-                                activeTab !== 'home' &&
-                                activeTab !== 'announcements' &&
-                                activeTab !== 'ptk' &&
-                                activeTab !== 'master-students' &&
-                                activeTab !== 'custom';
-                              return (
-                                <button
-                                  key={cls}
-                                  type="button"
-                                  onClick={() => {
-                                    setActiveClass(cls);
-                                    setActiveCustomMenuId(null);
-                                    if (
-                                      activeTab === 'settings' ||
-                                      activeTab === 'cases' ||
-                                      activeTab === 'modulku' ||
-                                      activeTab === 'model8355' ||
-                                      activeTab === 'schedules' ||
-                                      activeTab === 'sarpras' ||
-                                      activeTab === 'letters' ||
-                                      activeTab === 'homeroom' ||
-                                      activeTab === 'home' ||
-                                      activeTab === 'announcements' ||
-                                      activeTab === 'ptk' ||
-                                      activeTab === 'master-students' ||
-                                      activeTab === 'custom'
-                                    ) {
-                                      setActiveTab('daily');
-                                    }
-                                    setMobileSidebarOpen(false);
-                                  }}
-                                  className={`flex w-full items-center rounded-lg px-3 py-2 text-left text-sm font-medium transition-colors ${
-                                    isHighlighted
-                                      ? 'bg-white text-navy-900 shadow-sm'
-                                      : 'text-blue-100/85 hover:bg-white/10 hover:text-white'
-                                  }`}
-                                >
-                                  <span className="truncate">{cls}</span>
-                                </button>
-                              );
-                            })}
-                          </nav>
-                        )}
-                      </div>
-                    </div>
+                            <span className="truncate">{cls}</span>
+                          </button>
+                        );
+                      })}
+                    </nav>
                   )}
                 </div>
 
@@ -2041,7 +2011,12 @@ export default function App() {
             )}
 
             {activeTab === 'modulku' && (
-              <ModulKuView settings={settings} hasExistingSettings={hasExistingSettings} />
+              <ModulKuView
+                settings={settings}
+                hasExistingSettings={hasExistingSettings}
+                teachersList={teachersList}
+                defaultTeacherName={userProfile?.displayName || firebaseUser.displayName || ''}
+              />
             )}
           </div>
         </main>

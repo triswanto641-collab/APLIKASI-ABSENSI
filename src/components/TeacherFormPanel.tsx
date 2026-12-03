@@ -18,6 +18,7 @@ import {
   SEMESTER_OPTIONS,
   type ModulFormData,
 } from '../types/modul';
+import type { TeacherItem } from '../types';
 
 interface TeacherFormPanelProps {
   formData: ModulFormData;
@@ -27,9 +28,21 @@ interface TeacherFormPanelProps {
   isGenerating: boolean;
   validationError: string | null;
   resetNonce?: number;
+  teachersList?: TeacherItem[];
 }
 
 const CUSTOM_MAPEL_VALUE = '__CUSTOM_MAPEL__';
+
+function mapClassNameToFase(assignedClass?: string): ModulFormData['faseKelas'] | null {
+  if (!assignedClass) return null;
+  if (assignedClass.startsWith('Kelas 1')) return 'Fase A - Kelas 1';
+  if (assignedClass.startsWith('Kelas 2')) return 'Fase A - Kelas 2';
+  if (assignedClass.startsWith('Kelas 3')) return 'Fase B - Kelas 3';
+  if (assignedClass.startsWith('Kelas 4')) return 'Fase B - Kelas 4';
+  if (assignedClass.startsWith('Kelas 5')) return 'Fase C - Kelas 5';
+  if (assignedClass.startsWith('Kelas 6')) return 'Fase C - Kelas 6';
+  return null;
+}
 
 export const TeacherFormPanel: React.FC<TeacherFormPanelProps> = ({
   formData,
@@ -39,6 +52,7 @@ export const TeacherFormPanel: React.FC<TeacherFormPanelProps> = ({
   isGenerating,
   validationError,
   resetNonce = 0,
+  teachersList = [],
 }) => {
   const isKnownPreset = (val: string) =>
     (MAPEL_SD_OPTIONS as readonly string[]).includes(val);
@@ -76,6 +90,21 @@ export const TeacherFormPanel: React.FC<TeacherFormPanelProps> = ({
       ? formData.profilPancasila.filter((d) => d !== dimensi)
       : [...formData.profilPancasila, dimensi];
     updateField('profilPancasila', next);
+  };
+
+  const activeTeachers = teachersList.filter((t) => t.isActive && t.name.trim());
+
+  const handleSelectPtk = (ptkId: string) => {
+    if (!ptkId) return;
+    const found = activeTeachers.find((t) => t.id === ptkId);
+    if (!found) return;
+    const mappedFase = mapClassNameToFase(found.assignedClass);
+    onChange({
+      ...formData,
+      namaPenyusun: found.name.trim(),
+      nipPenyusun: found.nip.trim(),
+      faseKelas: mappedFase || formData.faseKelas,
+    });
   };
 
   const mapelSelectValue = isCustomMapelMode
@@ -135,6 +164,33 @@ export const TeacherFormPanel: React.FC<TeacherFormPanelProps> = ({
             <UserCheck className="h-3.5 w-3.5" />
             <span>1. Identitas Penyusun &amp; Sekolah</span>
           </div>
+
+          {activeTeachers.length > 0 && (
+            <div>
+              <label htmlFor="mk-ptk-picker" className="block text-xs font-semibold text-slate-700 mb-1">
+                Pilih Cepat dari Data Master PTK (Opsional)
+              </label>
+              <select
+                id="mk-ptk-picker"
+                value={
+                  activeTeachers.find(
+                    (t) =>
+                      t.name.trim().toLowerCase() === formData.namaPenyusun.trim().toLowerCase()
+                  )?.id || ''
+                }
+                onChange={(e) => handleSelectPtk(e.target.value)}
+                className="w-full h-9 rounded-lg border border-blue-200 bg-blue-50/40 px-3 text-xs text-slate-900 focus:border-blue-600 focus:bg-white focus:outline-none focus:ring-2 focus:ring-blue-600/15 cursor-pointer"
+              >
+                <option value="">-- Pilih Guru dari Data PTK atau Ketik Manual --</option>
+                {activeTeachers.map((t) => (
+                  <option key={t.id} value={t.id}>
+                    {t.name}
+                    {t.assignedClass ? ` (${t.assignedClass})` : t.position ? ` · ${t.position}` : ''}
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
 
           {/* Identitas Penyusun */}
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">

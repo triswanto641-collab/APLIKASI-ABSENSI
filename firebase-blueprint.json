@@ -568,7 +568,7 @@
     },
     "Announcement": {
       "title": "Announcement",
-      "description": "School announcement created and managed exclusively by Admins.",
+      "description": "School announcement created and managed exclusively by Admins, optionally with an attached photo or document.",
       "type": "object",
       "properties": {
         "schoolId": {
@@ -597,6 +597,23 @@
           "type": "string",
           "minLength": 1,
           "maxLength": 120
+        },
+        "attachmentName": {
+          "type": "string",
+          "maxLength": 200
+        },
+        "attachmentMimeType": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "attachmentSizeBytes": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 10485760
+        },
+        "attachmentDataUrl": {
+          "type": "string",
+          "maxLength": 620000
         },
         "createdBy": {
           "type": "string",

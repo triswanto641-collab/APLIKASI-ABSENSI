@@ -102,15 +102,45 @@ export function handleFirestoreError(
 }
 
 export async function testConnection(): Promise<void> {
-  try {
-    await getDocFromServer(doc(db, 'test', 'connection'));
-  } catch (error) {
-    if (error instanceof Error && error.message.includes('the client is offline')) {
-      console.error('Please check your Firebase configuration.');
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+    return;
+  }
+
+  const hasValidConfig = Boolean(
+    firebaseConfig?.projectId &&
+      firebaseConfig?.apiKey &&
+      FIRESTORE_DATABASE_ID
+  );
+
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      await getDocFromServer(doc(db, 'test', 'connection'));
+      return;
+    } catch (error) {
+      const msg = error instanceof Error ? error.message : String(error);
+      if (!msg.includes('the client is offline')) {
+        // Connected to Firestore server (e.g., permission-denied on /test/connection)
+        return;
+      }
+
+      if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+        return;
+      }
+
+      if (attempt === 0) {
+        await new Promise((resolve) => setTimeout(resolve, 2500));
+        continue;
+      }
+
+      if (!hasValidConfig) {
+        console.error('Please check your Firebase configuration.');
+      } else {
+        console.warn('Koneksi ke server Firestore tertunda; aplikasi berjalan menggunakan cache lokal.');
+      }
     }
   }
 }
 
-testConnection();
+void testConnection();
 
 export { firebaseConfig };

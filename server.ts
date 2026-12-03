@@ -25,25 +25,41 @@ interface ModulRequestBody {
   profilPancasila?: string[];
   tujuanPembelajaran?: string;
   catatanTambahan?: string;
+  stream?: boolean;
 }
 
-function formatGeminiErrorMessage(err: unknown): string {
+function formatGeminiErrorMessage(err: unknown): { message: string; statusCode: number } {
   const raw = err instanceof Error ? err.message : String(err);
   const lower = raw.toLowerCase();
 
   if (lower.includes('api_key_invalid') || lower.includes('permission_denied') || lower.includes('403')) {
-    return 'Kunci API Gemini tidak valid atau belum memiliki izin. Periksa pengaturan Secrets aplikasi.';
+    return {
+      message: 'Kunci API Gemini tidak valid atau belum memiliki izin. Periksa pengaturan Secrets aplikasi.',
+      statusCode: 403,
+    };
   }
   if (lower.includes('429') || lower.includes('resource_exhausted') || lower.includes('quota')) {
-    return 'Kuota layanan penyusunan modul sedang penuh sementara. Silakan coba kembali beberapa saat lagi.';
+    return {
+      message: 'Kuota layanan penyusunan modul sedang penuh sementara. Silakan coba kembali beberapa saat lagi.',
+      statusCode: 429,
+    };
   }
   if (lower.includes('503') || lower.includes('unavailable') || lower.includes('overloaded') || lower.includes('high demand')) {
-    return 'Server AI sedang mengalami permintaan tinggi. Silakan coba klik "Buat Modul Ajar Sekarang" kembali.';
+    return {
+      message: 'Server AI sedang mengalami permintaan tinggi. Silakan coba klik "Buat Modul Ajar Sekarang" kembali.',
+      statusCode: 503,
+    };
   }
   if (lower.includes('404') || lower.includes('not_found')) {
-    return 'Model AI yang diminta tidak tersedia saat ini. Silakan coba kembali.';
+    return {
+      message: 'Model AI yang diminta tidak tersedia saat ini. Silakan coba kembali.',
+      statusCode: 404,
+    };
   }
-  return 'Terjadi kendala saat menyusun Modul Ajar. Silakan periksa koneksi dan coba kembali.';
+  return {
+    message: 'Terjadi kendala saat menyusun Modul Ajar. Silakan periksa koneksi dan coba kembali.',
+    statusCode: 502,
+  };
 }
 
 const PRIMARY_MODEL = 'gemini-4-hydrogen';
@@ -72,7 +88,8 @@ function isTransientUpstreamError(err: unknown): boolean {
     lower.includes('high demand') ||
     lower.includes('resource_exhausted') ||
     lower.includes('econnreset') ||
-    lower.includes('etimedout')
+    lower.includes('etimedout') ||
+    lower.includes('fetch failed')
   );
 }
 
@@ -180,7 +197,25 @@ Cantumkan referensi buku teks Kurikulum Merdeka (Kemendikbudristek) dan sumber b
 
 async function createApp() {
   const app = express();
-  app.use(express.json({ limit: '1mb' }));
+
+  app.use('/api', (req, res, next) => {
+    res.setHeader('Access-Control-Allow-Origin', '*');
+    res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
+    res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Accept');
+    if (req.method === 'OPTIONS') {
+      res.status(204).end();
+      return;
+    }
+    next();
+  });
+
+  app.use(
+    express.json({
+      limit: '1mb',
+      type: ['application/json', 'text/plain'],
+    })
+  );
+
   app.use(
     (
       err: unknown,
@@ -203,8 +238,20 @@ async function createApp() {
     }
   );
 
+  app.get('/api/health', (_req, res) => {
+    res.json({
+      ok: true,
+      status: 'ready',
+      hasGeminiKey: Boolean(process.env.GEMINI_API_KEY?.trim()),
+    });
+  });
+
   app.post('/api/generate-modul', async (req, res) => {
+    req.setTimeout?.(0);
+    res.socket?.setTimeout?.(0);
+
     const body = (req.body ?? {}) as ModulRequestBody;
+    const useStreaming = body.stream !== false;
 
     if (
       !body.namaPenyusun?.trim() ||
@@ -238,12 +285,6 @@ async function createApp() {
 
     const { systemInstruction, userPrompt } = buildModulPrompt(body);
 
-    res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
-    res.setHeader('Cache-Control', 'no-cache, no-transform');
-    res.setHeader('Connection', 'keep-alive');
-    res.setHeader('X-Accel-Buffering', 'no');
-    res.flushHeaders?.();
-
     let clientDisconnected = false;
     res.on('close', () => {
       if (!res.writableFinished) {
@@ -251,56 +292,46 @@ async function createApp() {
       }
     });
 
-    // Keep-alive comment heartbeat prevents proxy idle timeouts before/between chunks
-    const heartbeat = setInterval(() => {
-      if (!clientDisconnected && !res.writableEnded) {
-        res.write(': keep-alive\n\n');
-      }
-    }, 4000);
-
-    const sendEvent = (payload: Record<string, unknown>) => {
-      if (clientDisconnected || res.writableEnded) return;
-      res.write(`data: ${JSON.stringify(payload)}\n\n`);
-    };
-
-    const runStreamWithModel = async (
-      model: string,
-      thinkingLevel: ThinkingLevel,
-      promptText: string,
-      onChunk: (text: string) => void
-    ): Promise<void> => {
-      const stream = await ai.models.generateContentStream({
-        model,
-        contents: promptText,
-        config: {
-          systemInstruction,
-          thinkingConfig: {
-            thinkingLevel,
-          },
-        },
-      });
-
-      for await (const chunk of stream) {
-        if (clientDisconnected) {
-          break;
-        }
-        const text = chunk.text;
-        if (typeof text === 'string' && text.length > 0) {
-          onChunk(text);
-          sendEvent({ type: 'chunk', text });
-        }
-      }
-    };
-
-    try {
+    const executeGeneration = async (
+      emitChunk?: (text: string) => void,
+      emitReset?: () => void
+    ): Promise<string> => {
       let accumulatedText = '';
       let lastErr: unknown = null;
+
+      const streamWithModel = async (
+        model: string,
+        thinkingLevel: ThinkingLevel,
+        promptText: string
+      ): Promise<void> => {
+        const stream = await ai.models.generateContentStream({
+          model,
+          contents: promptText,
+          config: {
+            systemInstruction,
+            thinkingConfig: {
+              thinkingLevel,
+            },
+          },
+        });
+
+        for await (const chunk of stream) {
+          if (clientDisconnected) {
+            break;
+          }
+          const text = chunk.text;
+          if (typeof text === 'string' && text.length > 0) {
+            accumulatedText += text;
+            emitChunk?.(text);
+          }
+        }
+      };
 
       const runFallback = async () => {
         for (let attempt = 0; attempt < 2; attempt++) {
           const isContinuation = accumulatedText.length >= 600;
           if (!isContinuation && accumulatedText.length > 0) {
-            sendEvent({ type: 'reset' });
+            emitReset?.();
             accumulatedText = '';
           }
           const promptText = isContinuation
@@ -308,19 +339,16 @@ async function createApp() {
             : userPrompt;
 
           try {
-            await runStreamWithModel(
-              FALLBACK_MODEL,
-              ThinkingLevel.MINIMAL,
-              promptText,
-              (t) => {
-                accumulatedText += t;
-              }
-            );
+            await streamWithModel(FALLBACK_MODEL, ThinkingLevel.MINIMAL, promptText);
             lastErr = null;
             return;
           } catch (fbErr) {
-            if (attempt === 0 && !clientDisconnected && isTransientUpstreamError(fbErr)) {
-              await new Promise((resolve) => setTimeout(resolve, 1000));
+            if (
+              attempt === 0 &&
+              !clientDisconnected &&
+              isTransientUpstreamError(fbErr)
+            ) {
+              await new Promise((resolve) => setTimeout(resolve, 900));
               continue;
             }
             throw fbErr;
@@ -332,14 +360,7 @@ async function createApp() {
         await runFallback();
       } else {
         try {
-          await runStreamWithModel(
-            PRIMARY_MODEL,
-            ThinkingLevel.LOW,
-            userPrompt,
-            (t) => {
-              accumulatedText += t;
-            }
-          );
+          await streamWithModel(PRIMARY_MODEL, ThinkingLevel.LOW, userPrompt);
         } catch (err) {
           lastErr = err;
           if (isQuotaLimitError(err)) {
@@ -354,7 +375,7 @@ async function createApp() {
 
           if (!clientDisconnected && isTransientUpstreamError(err)) {
             await new Promise((resolve) =>
-              setTimeout(resolve, isQuotaLimitError(err) ? 200 : 900)
+              setTimeout(resolve, isQuotaLimitError(err) ? 200 : 700)
             );
             if (!clientDisconnected) {
               await runFallback();
@@ -369,8 +390,55 @@ async function createApp() {
         throw lastErr;
       }
 
+      return accumulatedText;
+    };
+
+    if (!useStreaming) {
+      try {
+        const markdownText = await executeGeneration();
+        if (clientDisconnected) return;
+        if (!markdownText.trim()) {
+          res.status(502).json({
+            error: 'Model tidak menghasilkan teks modul. Silakan coba kembali.',
+          });
+          return;
+        }
+        res.json({ markdown: markdownText });
+      } catch (err) {
+        if (!clientDisconnected) {
+          console.error('[generate-modul] error:', err);
+          const { message, statusCode } = formatGeminiErrorMessage(err);
+          res.status(statusCode).json({ error: message });
+        }
+      }
+      return;
+    }
+
+    res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
+    res.setHeader('Cache-Control', 'no-cache, no-transform');
+    res.setHeader('Connection', 'keep-alive');
+    res.setHeader('X-Accel-Buffering', 'no');
+    res.flushHeaders?.();
+
+    const heartbeat = setInterval(() => {
+      if (!clientDisconnected && !res.writableEnded) {
+        res.write(': keep-alive\n\n');
+      }
+    }, 4000);
+
+    const sendEvent = (payload: Record<string, unknown>) => {
+      if (clientDisconnected || res.writableEnded) return;
+      res.write(`data: ${JSON.stringify(payload)}\n\n`);
+    };
+
+    try {
+      const generatedText = await executeGeneration(
+        (text) => sendEvent({ type: 'chunk', text }),
+        () => sendEvent({ type: 'reset' })
+      );
+
       if (!clientDisconnected) {
-        if (!accumulatedText) {
+        if (!generatedText.trim()) {
           sendEvent({
             type: 'error',
             message: 'Model tidak menghasilkan teks modul. Silakan coba kembali.',
@@ -382,9 +450,10 @@ async function createApp() {
     } catch (err) {
       if (!clientDisconnected) {
         console.error('[generate-modul] error:', err);
+        const { message } = formatGeminiErrorMessage(err);
         sendEvent({
           type: 'error',
-          message: formatGeminiErrorMessage(err),
+          message,
         });
       }
     } finally {
@@ -399,7 +468,14 @@ async function createApp() {
     res.status(404).json({ error: 'Endpoint API tidak ditemukan.' });
   });
 
-  const isProd = process.env.NODE_ENV === 'production';
+  const distDir = path.resolve(__dirname, 'dist');
+  const isDevScript =
+    process.env.npm_lifecycle_event === 'dev' ||
+    process.argv.some((arg) => arg.includes('tsx'));
+  const isProd =
+    process.env.NODE_ENV === 'production' ||
+    (!isDevScript && fs.existsSync(path.join(distDir, 'index.html')));
+
   if (!isProd) {
     const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
@@ -407,14 +483,11 @@ async function createApp() {
       appType: 'spa',
     });
     app.use(vite.middlewares);
-  } else {
-    const distDir = path.resolve(__dirname, 'dist');
-    if (fs.existsSync(distDir)) {
-      app.use(express.static(distDir));
-      app.get('*', (_req, res) => {
-        res.sendFile(path.join(distDir, 'index.html'));
-      });
-    }
+  } else if (fs.existsSync(distDir)) {
+    app.use(express.static(distDir));
+    app.get('*', (_req, res) => {
+      res.sendFile(path.join(distDir, 'index.html'));
+    });
   }
 
   const port = Number(process.env.PORT) || 3000;

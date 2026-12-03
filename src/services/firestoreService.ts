@@ -808,16 +808,38 @@ export async function deleteCustomMenuInFirestore(menuId: string): Promise<void>
   }
 }
 
+function normalizeAnnouncementDataUrl(raw?: string): string {
+  const trimmed = String(raw || '').trim();
+  if (!trimmed || trimmed.length > 620000) return '';
+  return /^data:[a-zA-Z0-9.+/-]*(;[a-zA-Z0-9.=_+-]+)*;base64,[A-Za-z0-9+/=]+$/.test(trimmed)
+    ? trimmed
+    : '';
+}
+
 export async function createAnnouncementInFirestore(params: {
   title: string;
   content: string;
   priority: 'normal' | 'penting';
   isPinned: boolean;
   authorName: string;
+  attachmentName?: string;
+  attachmentMimeType?: string;
+  attachmentSizeBytes?: number;
+  attachmentDataUrl?: string;
   uid: string;
 }): Promise<string> {
   const id = generateSafeId('ann');
   const path = `announcements/${id}`;
+  const safeDataUrl = normalizeAnnouncementDataUrl(params.attachmentDataUrl);
+  const safeAttachmentName = safeDataUrl ? clampStr(params.attachmentName, 200) : '';
+  const safeAttachmentMime = safeDataUrl ? clampStr(params.attachmentMimeType, 120) : '';
+  const safeAttachmentSize =
+    safeDataUrl &&
+    typeof params.attachmentSizeBytes === 'number' &&
+    Number.isFinite(params.attachmentSizeBytes)
+      ? Math.max(0, Math.min(10485760, Math.round(params.attachmentSizeBytes)))
+      : 0;
+
   try {
     await setDoc(doc(db, 'announcements', id), {
       schoolId: SCHOOL_ID,
@@ -826,6 +848,10 @@ export async function createAnnouncementInFirestore(params: {
       priority: params.priority === 'penting' ? 'penting' : 'normal',
       isPinned: Boolean(params.isPinned),
       authorName: clampStr(params.authorName, 120) || 'Admin Sekolah',
+      attachmentName: safeAttachmentName,
+      attachmentMimeType: safeAttachmentMime,
+      attachmentSizeBytes: safeAttachmentSize,
+      attachmentDataUrl: safeDataUrl,
       createdBy: params.uid,
       createdAt: serverTimestamp(),
       updatedBy: params.uid,
@@ -844,9 +870,23 @@ export async function updateAnnouncementInFirestore(params: {
   priority: 'normal' | 'penting';
   isPinned: boolean;
   authorName: string;
+  attachmentName?: string;
+  attachmentMimeType?: string;
+  attachmentSizeBytes?: number;
+  attachmentDataUrl?: string;
   uid: string;
 }): Promise<void> {
   const path = `announcements/${params.announcementId}`;
+  const safeDataUrl = normalizeAnnouncementDataUrl(params.attachmentDataUrl);
+  const safeAttachmentName = safeDataUrl ? clampStr(params.attachmentName, 200) : '';
+  const safeAttachmentMime = safeDataUrl ? clampStr(params.attachmentMimeType, 120) : '';
+  const safeAttachmentSize =
+    safeDataUrl &&
+    typeof params.attachmentSizeBytes === 'number' &&
+    Number.isFinite(params.attachmentSizeBytes)
+      ? Math.max(0, Math.min(10485760, Math.round(params.attachmentSizeBytes)))
+      : 0;
+
   try {
     await updateDoc(doc(db, 'announcements', params.announcementId), {
       title: clampStr(params.title, 120) || 'Pengumuman Sekolah',
@@ -854,6 +894,10 @@ export async function updateAnnouncementInFirestore(params: {
       priority: params.priority === 'penting' ? 'penting' : 'normal',
       isPinned: Boolean(params.isPinned),
       authorName: clampStr(params.authorName, 120) || 'Admin Sekolah',
+      attachmentName: safeAttachmentName,
+      attachmentMimeType: safeAttachmentMime,
+      attachmentSizeBytes: safeAttachmentSize,
+      attachmentDataUrl: safeDataUrl,
       updatedBy: params.uid,
       updatedAt: serverTimestamp(),
     });

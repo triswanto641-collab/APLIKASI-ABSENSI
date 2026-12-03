@@ -245,7 +245,8 @@ service cloud.firestore {
         ])
         && data.keys().hasOnly([
           'schoolId', 'title', 'content', 'priority', 'isPinned',
-          'authorName', 'createdBy', 'createdAt', 'updatedBy', 'updatedAt'
+          'authorName', 'attachmentName', 'attachmentMimeType', 'attachmentSizeBytes', 'attachmentDataUrl',
+          'createdBy', 'createdAt', 'updatedBy', 'updatedAt'
         ])
         && isValidSchoolId(data.schoolId)
         && data.title is string && data.title.size() >= 1 && data.title.size() <= 120
@@ -253,6 +254,10 @@ service cloud.firestore {
         && data.priority is string && data.priority in ['normal', 'penting']
         && data.isPinned is bool
         && data.authorName is string && data.authorName.size() >= 1 && data.authorName.size() <= 120
+        && (!('attachmentName' in data) || (data.attachmentName is string && data.attachmentName.size() <= 200))
+        && (!('attachmentMimeType' in data) || (data.attachmentMimeType is string && data.attachmentMimeType.size() <= 120))
+        && (!('attachmentSizeBytes' in data) || (data.attachmentSizeBytes is number && data.attachmentSizeBytes >= 0 && data.attachmentSizeBytes <= 10485760))
+        && (!('attachmentDataUrl' in data) || (data.attachmentDataUrl is string && data.attachmentDataUrl.size() <= 620000 && (data.attachmentDataUrl == '' || data.attachmentDataUrl.matches('^data:[a-zA-Z0-9.+/-]*(;[a-zA-Z0-9.=_+-]+)*;base64,[A-Za-z0-9+/=]+$'))))
         && isValidId(data.createdBy)
         && data.createdAt is timestamp
         && isValidId(data.updatedBy)

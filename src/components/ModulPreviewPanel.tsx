@@ -600,7 +600,7 @@ export const ModulPreviewPanel: React.FC<ModulPreviewPanelProps> = ({
   };
 
   return (
-    <div className="bg-white rounded-xl border border-slate-200 shadow-sm overflow-hidden">
+    <div className="print-card bg-white rounded-xl border border-slate-200 shadow-sm overflow-hidden print:border-0 print:rounded-none print:shadow-none print:overflow-visible">
       {/* Toolbar Pratinjau & Aksi */}
       <div className="no-print px-5 py-3.5 border-b border-slate-200 bg-slate-50/70 flex flex-wrap items-center justify-between gap-3">
         <div className="flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white p-1">
@@ -692,7 +692,7 @@ export const ModulPreviewPanel: React.FC<ModulPreviewPanelProps> = ({
       )}
 
       {/* Konten Dokumen */}
-      <div className="p-5 sm:p-7">
+      <div className="p-5 sm:p-7 print:p-0">
         {!hasContent && !isGenerating ? (
           <div className="no-print rounded-xl border border-dashed border-slate-300 bg-slate-50/70 px-6 py-14 text-center">
             <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-xl bg-white border border-slate-200 p-1.5 shadow-sm">
