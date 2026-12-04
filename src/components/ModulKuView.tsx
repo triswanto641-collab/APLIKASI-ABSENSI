@@ -755,7 +755,7 @@ export const ModulKuView: React.FC<ModulKuViewProps> = ({
       <div className="no-print bg-blue-900 text-white border-b border-blue-950">
         <div className="max-w-[1440px] mx-auto px-4 sm:px-6 lg:px-8 py-3.5 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-1.5 text-xs sm:text-sm">
           <p className="font-medium text-blue-50">
-            Kurikulum Merdeka Sekolah Dasar (Fase A, B, dan C) · Penyusunan Perangkat Ajar Lengkap &amp; Siap Cetak
+            Kurikulum Merdeka Sekolah Dasar (Fase A, B, dan C)
           </p>
           <div className="flex flex-col sm:items-end gap-1">
             <p className="text-blue-200 text-xs sm:whitespace-nowrap">
