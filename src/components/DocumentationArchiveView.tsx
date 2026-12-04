@@ -11,6 +11,7 @@ import {
   Image as ImageIcon,
   LayoutGrid,
   Loader2,
+  Pencil,
   Plus,
   Search,
   Sparkles,
@@ -23,6 +24,7 @@ import {
   createSchoolDocumentationInFirestore,
   deleteSchoolDocumentationInFirestore,
   fetchDocumentationFilesFromFirestore,
+  updateSchoolDocumentationInFirestore,
 } from '../services/firestoreService';
 import {
   DOCUMENTATION_CATEGORIES,
@@ -99,8 +101,11 @@ export const DocumentationArchiveView: React.FC<DocumentationArchiveViewProps> =
   const [formState, setFormState] = useState<DocumentationFormState>(createInitialFormState);
   const [isDragging, setIsDragging] = useState(false);
   const [compressingFiles, setCompressingFiles] = useState(false);
+  const [compressProgressText, setCompressProgressText] = useState('');
   const [saving, setSaving] = useState(false);
+  const [saveProgressText, setSaveProgressText] = useState('');
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const titleInputRef = useRef<HTMLInputElement | null>(null);
 
   // Archive Filter & Search State
   const [searchQuery, setSearchQuery] = useState('');
@@ -113,6 +118,14 @@ export const DocumentationArchiveView: React.FC<DocumentationArchiveViewProps> =
   const [detailFiles, setDetailFiles] = useState<DocumentationFileItem[]>([]);
   const [loadingDetail, setLoadingDetail] = useState(false);
   const [downloadingDocId, setDownloadingDocId] = useState<string | null>(null);
+
+  // Edit Metadata Modal State
+  const [editingDoc, setEditingDoc] = useState<SchoolDocumentation | null>(null);
+  const [editTitle, setEditTitle] = useState('');
+  const [editDate, setEditDate] = useState('');
+  const [editCategory, setEditCategory] = useState<DocumentationCategory>('Akademik');
+  const [editDescription, setEditDescription] = useState('');
+  const [savingEdit, setSavingEdit] = useState(false);
 
   // Photo Lightbox & Inline PDF Blob Preview
   const [lightboxIndex, setLightboxIndex] = useState<number | null>(null);
@@ -209,14 +222,37 @@ export const DocumentationArchiveView: React.FC<DocumentationArchiveViewProps> =
     [detailFiles]
   );
 
+  const detailPhotosLength = detailPhotos.length;
+
+  useEffect(() => {
+    if (lightboxIndex === null) return;
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setLightboxIndex(null);
+      } else if (e.key === 'ArrowLeft' && detailPhotosLength > 1) {
+        setLightboxIndex((prev) =>
+          prev === null ? 0 : (prev - 1 + detailPhotosLength) % detailPhotosLength
+        );
+      } else if (e.key === 'ArrowRight' && detailPhotosLength > 1) {
+        setLightboxIndex((prev) => (prev === null ? 0 : (prev + 1) % detailPhotosLength));
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [lightboxIndex, detailPhotosLength]);
+
   const handleFilesSelected = async (incomingFiles: FileList | File[] | null) => {
     if (!incomingFiles || incomingFiles.length === 0) return;
     setCompressingFiles(true);
+    setCompressProgressText(`Memproses ${incomingFiles.length} file...`);
     try {
       const { accepted, errors } = await processDocumentationFiles(
         incomingFiles,
         formState.files.length,
-        20
+        20,
+        (processed, total) => {
+          setCompressProgressText(`Mengompresi ${processed}/${total} file...`);
+        }
       );
       if (accepted.length > 0) {
         setFormState((prev) => ({
@@ -238,6 +274,7 @@ export const DocumentationArchiveView: React.FC<DocumentationArchiveViewProps> =
       }
     } finally {
       setCompressingFiles(false);
+      setCompressProgressText('');
       if (fileInputRef.current) {
         fileInputRef.current.value = '';
       }
@@ -258,9 +295,22 @@ export const DocumentationArchiveView: React.FC<DocumentationArchiveViewProps> =
 
   const handleSubmitForm = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (saving) return;
+
+    if (compressingFiles) {
+      showToast('Tunggu sebentar hingga proses kompresi foto selesai.', 'info');
+      return;
+    }
+
     const cleanTitle = formState.title.trim();
     if (!cleanTitle) {
       showToast('Judul kegiatan wajib diisi.', 'error');
+      titleInputRef.current?.focus();
+      titleInputRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      return;
+    }
+    if (!formState.activityDate) {
+      showToast('Tanggal kegiatan wajib diisi.', 'error');
       return;
     }
     if (formState.files.length === 0) {
@@ -269,8 +319,9 @@ export const DocumentationArchiveView: React.FC<DocumentationArchiveViewProps> =
     }
 
     setSaving(true);
+    setSaveProgressText('Menyimpan dokumentasi...');
     try {
-      await createSchoolDocumentationInFirestore({
+      const result = await createSchoolDocumentationInFirestore({
         title: cleanTitle,
         activityDate: formState.activityDate || getLocalDateISO(),
         category: formState.category,
@@ -278,7 +329,12 @@ export const DocumentationArchiveView: React.FC<DocumentationArchiveViewProps> =
         files: formState.files,
         archivedByName,
         uid,
+        onProgress: setSaveProgressText,
       });
+      setFilesCache((prev) => ({
+        ...prev,
+        [result.id]: result.files,
+      }));
       showToast(`Dokumentasi "${cleanTitle}" berhasil diarsipkan.`, 'success');
       handleResetForm();
       setActiveView('archive');
@@ -290,6 +346,55 @@ export const DocumentationArchiveView: React.FC<DocumentationArchiveViewProps> =
       );
     } finally {
       setSaving(false);
+      setSaveProgressText('');
+    }
+  };
+
+  const handleOpenEdit = (item: SchoolDocumentation) => {
+    setEditingDoc(item);
+    setEditTitle(item.title);
+    setEditDate(item.activityDate || getLocalDateISO());
+    setEditCategory(item.category);
+    setEditDescription(item.description || '');
+  };
+
+  const handleSaveEdit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editingDoc || savingEdit) return;
+    const cleanTitle = editTitle.trim();
+    if (!cleanTitle) {
+      showToast('Judul kegiatan wajib diisi.', 'error');
+      return;
+    }
+    setSavingEdit(true);
+    try {
+      await updateSchoolDocumentationInFirestore({
+        documentationId: editingDoc.id,
+        title: cleanTitle,
+        activityDate: editDate || getLocalDateISO(),
+        category: editCategory,
+        description: editDescription.trim(),
+        uid,
+      });
+      if (detailDoc?.id === editingDoc.id) {
+        setDetailDoc({
+          ...detailDoc,
+          title: cleanTitle,
+          activityDate: editDate || getLocalDateISO(),
+          category: editCategory,
+          description: editDescription.trim(),
+        });
+      }
+      showToast(`Perubahan pada "${cleanTitle}" berhasil disimpan.`, 'success');
+      setEditingDoc(null);
+    } catch (err) {
+      console.error(err);
+      showToast(
+        err instanceof Error ? err.message : 'Gagal memperbarui metadata dokumentasi.',
+        'error'
+      );
+    } finally {
+      setSavingEdit(false);
     }
   };
 
@@ -506,6 +611,7 @@ export const DocumentationArchiveView: React.FC<DocumentationArchiveViewProps> =
       {/* VIEW 1: FORM UNGGAH DOKUMENTASI */}
       {activeView === 'upload' && (
         <form
+          noValidate
           onSubmit={handleSubmitForm}
           className="rounded-xl border border-slate-200 bg-white p-5 sm:p-6"
         >
@@ -532,9 +638,9 @@ export const DocumentationArchiveView: React.FC<DocumentationArchiveViewProps> =
                 Judul Kegiatan <span className="text-rose-600">*</span>
               </label>
               <input
+                ref={titleInputRef}
                 id="doc-title"
                 type="text"
-                required
                 maxLength={160}
                 value={formState.title}
                 onChange={(e) => setFormState((prev) => ({ ...prev, title: e.target.value }))}
@@ -615,7 +721,7 @@ export const DocumentationArchiveView: React.FC<DocumentationArchiveViewProps> =
                   Unggah Foto &amp; Dokumen PDF <span className="text-rose-600">*</span>
                 </label>
                 <span className="text-[11px] text-slate-500">
-                  Maksimal 20 file per kegiatan · Foto otomatis dikompresi · PDF maks 600 KB/file
+                  Maksimal 20 file per kegiatan · Foto otomatis dikompresi · PDF maks 680 KB/file
                 </span>
               </div>
 
@@ -657,7 +763,7 @@ export const DocumentationArchiveView: React.FC<DocumentationArchiveViewProps> =
                   <div className="flex flex-col items-center gap-2">
                     <Loader2 className="h-7 w-7 animate-spin text-navy-700" />
                     <p className="text-xs font-semibold text-navy-900">
-                      Mengompresi foto &amp; menyiapkan lampiran...
+                      {compressProgressText || 'Mengompresi foto & menyiapkan lampiran...'}
                     </p>
                   </div>
                 ) : (
@@ -783,13 +889,13 @@ export const DocumentationArchiveView: React.FC<DocumentationArchiveViewProps> =
             </button>
             <button
               type="submit"
-              disabled={saving || compressingFiles}
+              disabled={saving}
               className="inline-flex h-10 items-center gap-2 rounded-lg bg-navy-900 px-5 text-xs font-semibold text-white hover:bg-navy-800 disabled:opacity-60"
             >
               {saving ? (
                 <>
                   <Loader2 className="h-4 w-4 animate-spin" />
-                  <span>Menyimpan Arsip...</span>
+                  <span>{saveProgressText || 'Menyimpan Arsip...'}</span>
                 </>
               ) : (
                 <>
@@ -886,6 +992,26 @@ export const DocumentationArchiveView: React.FC<DocumentationArchiveViewProps> =
                 </div>
               </div>
             </div>
+
+            {(searchQuery.trim() !== '' || categoryFilter !== 'Semua' || yearFilter !== 'Semua') && (
+              <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 pt-3 text-xs text-slate-600">
+                <span className="tabular-nums">
+                  Menampilkan <strong className="text-slate-900">{filteredDocumentations.length}</strong>{' '}
+                  dari {documentations.length} kegiatan
+                </span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSearchQuery('');
+                    setCategoryFilter('Semua');
+                    setYearFilter('Semua');
+                  }}
+                  className="font-semibold text-navy-700 hover:text-navy-900"
+                >
+                  Reset Filter
+                </button>
+              </div>
+            )}
           </div>
 
           {/* Empty State */}
@@ -996,7 +1122,7 @@ export const DocumentationArchiveView: React.FC<DocumentationArchiveViewProps> =
                           Oleh {item.archivedByName}
                         </span>
 
-                        <div className="flex shrink-0 items-center gap-1.5">
+                        <div className="flex shrink-0 items-center gap-1">
                           <button
                             type="button"
                             onClick={() => void handleOpenDetail(item)}
@@ -1020,9 +1146,19 @@ export const DocumentationArchiveView: React.FC<DocumentationArchiveViewProps> =
                           </button>
                           <button
                             type="button"
+                            onClick={() => handleOpenEdit(item)}
+                            className="flex h-8 w-8 items-center justify-center rounded-md border border-slate-200 text-slate-500 hover:bg-slate-50 hover:text-navy-900"
+                            aria-label={`Edit ${item.title}`}
+                            title="Edit info kegiatan"
+                          >
+                            <Pencil className="h-3.5 w-3.5" />
+                          </button>
+                          <button
+                            type="button"
                             onClick={() => handleConfirmDelete(item)}
                             className="flex h-8 w-8 items-center justify-center rounded-md border border-slate-200 text-slate-500 hover:border-rose-200 hover:bg-rose-50 hover:text-rose-600"
                             aria-label={`Hapus ${item.title}`}
+                            title="Hapus arsip"
                           >
                             <Trash2 className="h-3.5 w-3.5" />
                           </button>
@@ -1100,7 +1236,7 @@ export const DocumentationArchiveView: React.FC<DocumentationArchiveViewProps> =
                             {item.archivedByName}
                           </td>
                           <td className="whitespace-nowrap px-4 py-3 text-right">
-                            <div className="inline-flex items-center gap-1.5">
+                            <div className="inline-flex items-center gap-1">
                               <button
                                 type="button"
                                 onClick={() => void handleOpenDetail(item)}
@@ -1124,9 +1260,19 @@ export const DocumentationArchiveView: React.FC<DocumentationArchiveViewProps> =
                               </button>
                               <button
                                 type="button"
+                                onClick={() => handleOpenEdit(item)}
+                                className="flex h-8 w-8 items-center justify-center rounded-md border border-slate-200 text-slate-500 hover:bg-slate-50 hover:text-navy-900"
+                                aria-label={`Edit ${item.title}`}
+                                title="Edit info kegiatan"
+                              >
+                                <Pencil className="h-3.5 w-3.5" />
+                              </button>
+                              <button
+                                type="button"
                                 onClick={() => handleConfirmDelete(item)}
                                 className="flex h-8 w-8 items-center justify-center rounded-md border border-slate-200 text-slate-500 hover:border-rose-200 hover:bg-rose-50 hover:text-rose-600"
                                 aria-label={`Hapus ${item.title}`}
+                                title="Hapus arsip"
                               >
                                 <Trash2 className="h-3.5 w-3.5" />
                               </button>
@@ -1351,14 +1497,24 @@ export const DocumentationArchiveView: React.FC<DocumentationArchiveViewProps> =
             </div>
 
             <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 bg-slate-50 px-5 py-3">
-              <button
-                type="button"
-                onClick={() => handleConfirmDelete(detailDoc)}
-                className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-rose-200 bg-white px-3 text-xs font-semibold text-rose-700 hover:bg-rose-50"
-              >
-                <Trash2 className="h-3.5 w-3.5" />
-                <span>Hapus Arsip</span>
-              </button>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => handleOpenEdit(detailDoc)}
+                  className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 text-xs font-semibold text-slate-700 hover:bg-slate-100"
+                >
+                  <Pencil className="h-3.5 w-3.5" />
+                  <span>Edit Info</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleConfirmDelete(detailDoc)}
+                  className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-rose-200 bg-white px-3 text-xs font-semibold text-rose-700 hover:bg-rose-50"
+                >
+                  <Trash2 className="h-3.5 w-3.5" />
+                  <span>Hapus Arsip</span>
+                </button>
+              </div>
               <div className="flex items-center gap-2">
                 <button
                   type="button"
@@ -1379,6 +1535,120 @@ export const DocumentationArchiveView: React.FC<DocumentationArchiveViewProps> =
               </div>
             </div>
           </div>
+        </div>
+      )}
+
+      {/* EDIT METADATA MODAL */}
+      {editingDoc && (
+        <div
+          className="no-print fixed inset-0 z-[55] flex items-center justify-center bg-slate-950/55 p-4 backdrop-blur-[1px]"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="edit-doc-title"
+        >
+          <form
+            noValidate
+            onSubmit={handleSaveEdit}
+            className="w-full max-w-lg rounded-xl border border-slate-200 bg-white shadow-2xl"
+          >
+            <div className="flex items-center justify-between border-b border-slate-100 px-5 py-4">
+              <div className="flex items-center gap-2">
+                <Pencil className="h-4 w-4 text-navy-900" />
+                <h3 id="edit-doc-title" className="text-base font-bold text-slate-900">
+                  Edit Informasi Dokumentasi
+                </h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setEditingDoc(null)}
+                className="flex h-8 w-8 items-center justify-center rounded-lg text-slate-500 hover:bg-slate-100 hover:text-slate-800"
+                aria-label="Tutup dialog edit"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <div className="space-y-4 p-5">
+              <div>
+                <label htmlFor="edit-doc-judul" className="mb-1.5 block text-xs font-semibold text-slate-700">
+                  Judul Kegiatan <span className="text-rose-600">*</span>
+                </label>
+                <input
+                  id="edit-doc-judul"
+                  type="text"
+                  maxLength={160}
+                  value={editTitle}
+                  onChange={(e) => setEditTitle(e.target.value)}
+                  className="h-10 w-full rounded-lg border border-slate-200 px-3 text-sm text-slate-900 focus:border-navy-700 focus:outline-none focus:ring-2 focus:ring-navy-700/15"
+                />
+              </div>
+
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                <div>
+                  <label htmlFor="edit-doc-tgl" className="mb-1.5 block text-xs font-semibold text-slate-700">
+                    Tanggal Kegiatan
+                  </label>
+                  <input
+                    id="edit-doc-tgl"
+                    type="date"
+                    value={editDate}
+                    onChange={(e) => setEditDate(e.target.value)}
+                    className="h-10 w-full rounded-lg border border-slate-200 px-3 text-sm tabular-nums text-slate-900 focus:border-navy-700 focus:outline-none focus:ring-2 focus:ring-navy-700/15"
+                  />
+                </div>
+                <div>
+                  <label htmlFor="edit-doc-kat" className="mb-1.5 block text-xs font-semibold text-slate-700">
+                    Kategori
+                  </label>
+                  <select
+                    id="edit-doc-kat"
+                    value={editCategory}
+                    onChange={(e) => setEditCategory(e.target.value as DocumentationCategory)}
+                    className="h-10 w-full rounded-lg border border-slate-200 bg-white px-3 text-sm text-slate-900 focus:border-navy-700 focus:outline-none focus:ring-2 focus:ring-navy-700/15"
+                  >
+                    {DOCUMENTATION_CATEGORIES.map((cat) => (
+                      <option key={cat} value={cat}>
+                        {cat}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+
+              <div>
+                <label htmlFor="edit-doc-desc" className="mb-1.5 block text-xs font-semibold text-slate-700">
+                  Deskripsi Singkat
+                </label>
+                <textarea
+                  id="edit-doc-desc"
+                  rows={3}
+                  maxLength={2000}
+                  value={editDescription}
+                  onChange={(e) => setEditDescription(e.target.value)}
+                  className="w-full rounded-lg border border-slate-200 p-3 text-sm text-slate-900 focus:border-navy-700 focus:outline-none focus:ring-2 focus:ring-navy-700/15"
+                />
+              </div>
+            </div>
+
+            <div className="flex items-center justify-end gap-2 border-t border-slate-100 bg-slate-50 px-5 py-3">
+              <button
+                type="button"
+                disabled={savingEdit}
+                onClick={() => setEditingDoc(null)}
+                className="h-9 rounded-lg border border-slate-200 bg-white px-3.5 text-xs font-semibold text-slate-700 hover:bg-slate-100 disabled:opacity-50"
+              >
+                Batal
+              </button>
+              <button
+                type="submit"
+                disabled={savingEdit}
+                className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-navy-900 px-4 text-xs font-semibold text-white hover:bg-navy-800 disabled:opacity-60"
+              >
+                {savingEdit && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+                <span>Simpan Perubahan</span>
+              </button>
+            </div>
+          </form>
         </div>
       )}
 

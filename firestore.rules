@@ -461,7 +461,7 @@ service cloud.firestore {
         && isValidSchoolId(data.schoolId)
         && data.title is string && data.title.size() >= 1 && data.title.size() <= 160
         && data.activityDate is string && data.activityDate.size() == 10 && data.activityDate.matches('^\\d{4}-\\d{2}-\\d{2}$')
-        && data.category is string && data.category in ['Akademik', 'Kesiswaan', 'Humas', 'Rapat']
+        && data.category is string && data.category in ['Akademik', 'Kesiswaan', 'Humas', 'Rapat', 'Lainnya']
         && data.description is string && data.description.size() <= 2000
         && data.coverThumbnailDataUrl is string && data.coverThumbnailDataUrl.size() <= 85000
         && (data.coverThumbnailDataUrl == '' || data.coverThumbnailDataUrl.matches('^data:image/[a-zA-Z0-9.+/-]+;base64,[A-Za-z0-9+/=]+$'))
@@ -495,12 +495,28 @@ service cloud.firestore {
         && data.fileMimeType is string && data.fileMimeType.size() >= 1 && data.fileMimeType.size() <= 120
         && data.originalSizeBytes is number && data.originalSizeBytes >= 0 && data.originalSizeBytes <= 104857600
         && data.compressedSizeBytes is number && data.compressedSizeBytes >= 0 && data.compressedSizeBytes <= 1048576
-        && data.fileDataUrl is string && data.fileDataUrl.size() >= 1 && data.fileDataUrl.size() <= 850000
+        && data.fileDataUrl is string && data.fileDataUrl.size() >= 1 && data.fileDataUrl.size() <= 950000
         && data.fileDataUrl.matches('^data:[a-zA-Z0-9.+/-]*(;[a-zA-Z0-9.=_+-]+)*;base64,[A-Za-z0-9+/=]+$')
         && data.storageUrl is string && data.storageUrl.size() <= 500
         && data.orderIndex is number && data.orderIndex >= 0 && data.orderIndex <= 30
         && isValidId(data.createdBy)
         && data.createdAt is timestamp;
+    }
+
+    function isValidModulQuota(data) {
+      return data.keys().hasAll([
+          'schoolId', 'uid', 'date', 'usedCount', 'dailyLimit', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'schoolId', 'uid', 'date', 'usedCount', 'dailyLimit', 'createdAt', 'updatedAt'
+        ])
+        && isValidSchoolId(data.schoolId)
+        && isValidId(data.uid)
+        && data.date is string && data.date.size() == 10 && data.date.matches('^\\d{4}-\\d{2}-\\d{2}$')
+        && data.usedCount is number && data.usedCount >= 0 && data.usedCount <= 50
+        && data.dailyLimit is number && data.dailyLimit >= 1 && data.dailyLimit <= 50
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
     }
 
     // ==================== COLLECTION RULES ====================
@@ -1033,6 +1049,33 @@ service cloud.firestore {
       allow update: if false;
 
       allow delete: if isValidId(fileId) && isVerified() && (resource == null || isValidSchoolId(existing().schoolId));
+    }
+
+    // 20. Daily ModulKu Generation Quota per User
+    match /modul_quotas/{quotaId} {
+      allow get: if isValidId(quotaId) && isVerified() && (resource == null || existing().uid == request.auth.uid);
+      allow list: if isVerified() && existing().uid == request.auth.uid;
+
+      allow create: if isValidId(quotaId)
+        && isOwner(incoming().uid)
+        && isValidModulQuota(incoming())
+        && quotaId == incoming().uid + '_' + incoming().date
+        && incoming().usedCount >= 0
+        && incoming().usedCount <= 5
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isValidId(quotaId)
+        && isOwner(existing().uid)
+        && isValidModulQuota(incoming())
+        && incoming().uid == existing().uid
+        && incoming().date == existing().date
+        && incoming().dailyLimit == existing().dailyLimit
+        && incoming().usedCount >= existing().usedCount
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time;
+
+      allow delete: if false;
     }
   }
 }

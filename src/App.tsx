@@ -2152,6 +2152,7 @@ export default function App() {
                 hasExistingSettings={hasExistingSettings}
                 teachersList={teachersList}
                 defaultTeacherName={userProfile?.displayName || firebaseUser.displayName || ''}
+                uid={uid}
               />
             )}
           </div>

@@ -8,7 +8,6 @@ import {
   Sparkles,
   Square,
   UserCheck,
-  Wand2,
 } from 'lucide-react';
 import {
   FASE_KELAS_OPTIONS,
@@ -20,8 +19,6 @@ import {
   type ModulFormData,
 } from '../types/modul';
 import type { TeacherItem } from '../types';
-import { callModulAssist } from '../utils/modulApi';
-import { useToast } from './Toast';
 
 interface TeacherFormPanelProps {
   formData: ModulFormData;
@@ -32,6 +29,8 @@ interface TeacherFormPanelProps {
   validationError: string | null;
   resetNonce?: number;
   teachersList?: TeacherItem[];
+  remainingQuota?: number;
+  dailyQuotaLimit?: number;
 }
 
 const CUSTOM_MAPEL_VALUE = '__CUSTOM_MAPEL__';
@@ -56,15 +55,16 @@ export const TeacherFormPanel: React.FC<TeacherFormPanelProps> = ({
   validationError,
   resetNonce = 0,
   teachersList = [],
+  remainingQuota = 5,
+  dailyQuotaLimit = 5,
 }) => {
+  const isQuotaExhausted = remainingQuota <= 0;
   const isKnownPreset = (val: string) =>
     (MAPEL_SD_OPTIONS as readonly string[]).includes(val);
 
-  const { showToast } = useToast();
   const [isCustomMapelMode, setIsCustomMapelMode] = useState<boolean>(
     () => Boolean(formData.mataPelajaran.trim()) && !isKnownPreset(formData.mataPelajaran)
   );
-  const [assistingField, setAssistingField] = useState<'tujuan' | 'catatan' | null>(null);
   const customMapelInputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
@@ -112,72 +112,6 @@ export const TeacherFormPanel: React.FC<TeacherFormPanelProps> = ({
       nipPenyusun: (found.nip || '').trim(),
       faseKelas: mappedFase || formData.faseKelas,
     });
-  };
-
-  const handleAssistTujuan = async () => {
-    if (isGenerating || assistingField) return;
-    const hasExistingText = formData.tujuanPembelajaran.trim().length > 0;
-    if (!hasExistingText && !formData.topikMateri.trim() && !formData.mataPelajaran.trim()) {
-      showToast('Isi Mata Pelajaran & Topik terlebih dahulu atau tulis draf kalimat tujuan.', 'error');
-      return;
-    }
-
-    setAssistingField('tujuan');
-    try {
-      const result = await callModulAssist({
-        action: hasExistingText ? 'improve_text' : 'generate_tujuan',
-        targetField: 'tujuan',
-        text: formData.tujuanPembelajaran,
-        faseKelas: formData.faseKelas,
-        mataPelajaran: formData.mataPelajaran,
-        bab: formData.bab,
-        topikMateri: formData.topikMateri,
-        modelPembelajaran: formData.modelPembelajaran,
-      });
-      updateField('tujuanPembelajaran', result.text);
-      showToast(
-        hasExistingText
-          ? 'Kalimat Tujuan Pembelajaran berhasil diperbaiki.'
-          : 'Tujuan Pembelajaran berhasil dirumuskan.',
-        'success'
-      );
-    } catch (err) {
-      showToast(
-        err instanceof Error ? err.message : 'Gagal memperbaiki kalimat Tujuan Pembelajaran.',
-        'error'
-      );
-    } finally {
-      setAssistingField(null);
-    }
-  };
-
-  const handleAssistCatatan = async () => {
-    if (isGenerating || assistingField) return;
-    if (!formData.catatanTambahan.trim()) {
-      showToast('Tuliskan terlebih dahulu catatan kondisi kelas yang ingin dirapikan.', 'error');
-      return;
-    }
-
-    setAssistingField('catatan');
-    try {
-      const result = await callModulAssist({
-        action: 'improve_text',
-        targetField: 'catatan',
-        text: formData.catatanTambahan,
-        faseKelas: formData.faseKelas,
-        mataPelajaran: formData.mataPelajaran,
-        topikMateri: formData.topikMateri,
-      });
-      updateField('catatanTambahan', result.text);
-      showToast('Kalimat catatan kondisi kelas berhasil diperbaiki.', 'success');
-    } catch (err) {
-      showToast(
-        err instanceof Error ? err.message : 'Gagal memperbaiki catatan kelas.',
-        'error'
-      );
-    } finally {
-      setAssistingField(null);
-    }
   };
 
   const mapelSelectValue = isCustomMapelMode
@@ -580,55 +514,23 @@ export const TeacherFormPanel: React.FC<TeacherFormPanelProps> = ({
           </div>
 
           <div>
-            <div className="flex items-center justify-between gap-2 mb-1">
-              <label htmlFor="mk-tujuan" className="block text-xs font-semibold text-slate-700">
-                Tujuan Pembelajaran / Capaian Pembelajaran (Opsional)
-              </label>
-              <button
-                type="button"
-                disabled={isGenerating || assistingField !== null}
-                onClick={handleAssistTujuan}
-                className="inline-flex items-center gap-1 rounded-md border border-blue-200 bg-blue-50 px-2 py-0.5 text-[11px] font-semibold text-blue-700 hover:bg-blue-100 transition-colors disabled:opacity-50 cursor-pointer shrink-0"
-              >
-                {assistingField === 'tujuan' ? (
-                  <Loader2 className="h-3 w-3 animate-spin" />
-                ) : (
-                  <Wand2 className="h-3 w-3" />
-                )}
-                <span>
-                  {formData.tujuanPembelajaran.trim() ? 'Perbaiki Kalimat' : 'Rumuskan Tujuan'}
-                </span>
-              </button>
-            </div>
+            <label htmlFor="mk-tujuan" className="mb-1 block text-xs font-semibold text-slate-700">
+              Tujuan Pembelajaran / Capaian Pembelajaran (Opsional)
+            </label>
             <textarea
               id="mk-tujuan"
               rows={3}
               value={formData.tujuanPembelajaran}
               onChange={(e) => updateField('tujuanPembelajaran', e.target.value)}
-              placeholder="Isi spesifik jika ada, atau klik Rumuskan Tujuan untuk menyusun otomatis..."
+              placeholder="Tuliskan tujuan atau capaian pembelajaran spesifik jika ada..."
               className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs text-slate-900 placeholder:text-slate-400 focus:border-blue-600 focus:outline-none focus:ring-2 focus:ring-blue-600/15"
             />
           </div>
 
           <div>
-            <div className="flex items-center justify-between gap-2 mb-1">
-              <label htmlFor="mk-catatan" className="block text-xs font-semibold text-slate-700">
-                Catatan Tambahan / Kondisi Kelas (Opsional)
-              </label>
-              <button
-                type="button"
-                disabled={isGenerating || assistingField !== null || !formData.catatanTambahan.trim()}
-                onClick={handleAssistCatatan}
-                className="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-slate-50 px-2 py-0.5 text-[11px] font-semibold text-slate-700 hover:bg-slate-100 transition-colors disabled:opacity-45 cursor-pointer shrink-0"
-              >
-                {assistingField === 'catatan' ? (
-                  <Loader2 className="h-3 w-3 animate-spin" />
-                ) : (
-                  <Wand2 className="h-3 w-3" />
-                )}
-                <span>Perbaiki Kalimat</span>
-              </button>
-            </div>
+            <label htmlFor="mk-catatan" className="mb-1 block text-xs font-semibold text-slate-700">
+              Catatan Tambahan / Kondisi Kelas (Opsional)
+            </label>
             <textarea
               id="mk-catatan"
               rows={2}
@@ -642,15 +544,33 @@ export const TeacherFormPanel: React.FC<TeacherFormPanelProps> = ({
 
         {/* Tombol Submit / Hentikan */}
         <div className="pt-2 flex flex-col gap-2">
+          {isQuotaExhausted && (
+            <div
+              role="status"
+              className="flex items-start gap-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs font-medium text-amber-800"
+            >
+              <AlertCircle className="h-4 w-4 shrink-0 mt-0.5 text-amber-600" />
+              <span>
+                Kuota pembuatan modul ajar hari ini ({dailyQuotaLimit} modul per hari) telah habis.
+                Kuota akan otomatis diperbarui kembali besok.
+              </span>
+            </div>
+          )}
+
           <button
             type="submit"
-            disabled={isGenerating}
-            className="w-full h-11 inline-flex items-center justify-center gap-2 rounded-lg bg-blue-700 px-4 text-sm font-semibold text-white shadow-sm hover:bg-blue-800 transition-colors disabled:opacity-60 cursor-pointer"
+            disabled={isGenerating || isQuotaExhausted}
+            className="w-full h-11 inline-flex items-center justify-center gap-2 rounded-lg bg-blue-700 px-4 text-sm font-semibold text-white shadow-sm hover:bg-blue-800 transition-colors disabled:opacity-60 disabled:cursor-not-allowed cursor-pointer"
           >
             {isGenerating ? (
               <>
                 <Loader2 className="h-4 w-4 animate-spin" />
                 <span>Menyusun Modul Ajar...</span>
+              </>
+            ) : isQuotaExhausted ? (
+              <>
+                <Sparkles className="h-4 w-4" />
+                <span>Kuota Hari Ini Habis (0/{dailyQuotaLimit})</span>
               </>
             ) : (
               <>

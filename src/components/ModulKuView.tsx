@@ -1,7 +1,11 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { doc, onSnapshot } from 'firebase/firestore';
 import { RotateCcw, ClipboardPen } from 'lucide-react';
+import { db } from '../firebase';
+import { recordModulKuGenerationInFirestore } from '../services/firestoreService';
 import {
   DEFAULT_SCHOOL_SETTINGS,
+  getLocalDateISO,
   SCHOOL_LOGO_URL,
   type SchoolSettings,
   type TeacherItem,
@@ -18,6 +22,32 @@ import { ModulPreviewPanel } from './ModulPreviewPanel';
 import { getCandidateApiUrls } from '../utils/modulApi';
 
 const STORAGE_KEY = 'modul_ajar_sd_draft_v1';
+const MODUL_DAILY_QUOTA = 5;
+
+function getLocalQuotaKey(uid: string | undefined, date: string): string {
+  const safeUid = (uid || 'anon').replace(/[^a-zA-Z0-9_-]/g, '') || 'anon';
+  return `modulku_quota_${safeUid}_${date}`;
+}
+
+function readLocalQuotaCount(uid: string | undefined, date: string): number {
+  try {
+    const raw = window.localStorage.getItem(getLocalQuotaKey(uid, date));
+    const parsed = Number(raw);
+    if (!Number.isFinite(parsed) || parsed < 0) return 0;
+    return Math.min(MODUL_DAILY_QUOTA, Math.round(parsed));
+  } catch {
+    return 0;
+  }
+}
+
+function writeLocalQuotaCount(uid: string | undefined, date: string, count: number): void {
+  try {
+    const safeCount = Math.max(0, Math.min(MODUL_DAILY_QUOTA, Math.round(count)));
+    window.localStorage.setItem(getLocalQuotaKey(uid, date), String(safeCount));
+  } catch {
+    // Ignore storage quota or private mode errors
+  }
+}
 
 const SAMPLE_FORM_DATA: ModulFormData = {
   namaPenyusun: 'Budi, S.Pd.',
@@ -125,6 +155,7 @@ interface ModulKuViewProps {
   hasExistingSettings?: boolean;
   teachersList?: TeacherItem[];
   defaultTeacherName?: string;
+  uid?: string;
 }
 
 export const ModulKuView: React.FC<ModulKuViewProps> = ({
@@ -132,6 +163,7 @@ export const ModulKuView: React.FC<ModulKuViewProps> = ({
   hasExistingSettings = false,
   teachersList = [],
   defaultTeacherName = '',
+  uid,
 }) => {
   const initialDraft = useRef(loadInitialDraft(settings));
   const [formData, setFormData] = useState<ModulFormData>(initialDraft.current.formData);
@@ -140,9 +172,73 @@ export const ModulKuView: React.FC<ModulKuViewProps> = ({
   const [validationError, setValidationError] = useState<string | null>(null);
   const [apiError, setApiError] = useState<string | null>(null);
   const [resetNonce, setResetNonce] = useState<number>(0);
+  const [quotaDate, setQuotaDate] = useState<string>(() => getLocalDateISO());
+  const [usedCountToday, setUsedCountToday] = useState<number>(() =>
+    readLocalQuotaCount(uid, getLocalDateISO())
+  );
+
+  const remainingQuota = Math.max(0, MODUL_DAILY_QUOTA - usedCountToday);
 
   const abortControllerRef = useRef<AbortController | null>(null);
   const previewContainerRef = useRef<HTMLDivElement>(null);
+
+  // Deteksi otomatis pergantian hari agar kuota otomatis reset menjadi 5 saat berganti tanggal
+  useEffect(() => {
+    const syncDate = () => {
+      const today = getLocalDateISO();
+      setQuotaDate((prev) => (prev === today ? prev : today));
+    };
+
+    const intervalId = window.setInterval(syncDate, 60000);
+    const handleVisibility = () => {
+      if (document.visibilityState === 'visible') {
+        syncDate();
+      }
+    };
+    window.addEventListener('focus', syncDate);
+    document.addEventListener('visibilitychange', handleVisibility);
+
+    return () => {
+      window.clearInterval(intervalId);
+      window.removeEventListener('focus', syncDate);
+      document.removeEventListener('visibilitychange', handleVisibility);
+    };
+  }, []);
+
+  // Sinkronkan kuota harian ModulKu dengan Firestore + fallback localStorage
+  useEffect(() => {
+    const cached = readLocalQuotaCount(uid, quotaDate);
+    setUsedCountToday(cached);
+
+    const safeUid = (uid || '').trim().replace(/[^a-zA-Z0-9_-]/g, '');
+    if (!safeUid) return;
+
+    const quotaDocRef = doc(db, 'modul_quotas', `${safeUid}_${quotaDate}`);
+    const unsubscribe = onSnapshot(
+      quotaDocRef,
+      (snap) => {
+        if (snap.exists()) {
+          const data = snap.data();
+          const cloudUsed =
+            typeof data.usedCount === 'number' && Number.isFinite(data.usedCount)
+              ? Math.max(0, Math.min(MODUL_DAILY_QUOTA, Math.round(data.usedCount)))
+              : 0;
+          setUsedCountToday(cloudUsed);
+          writeLocalQuotaCount(safeUid, quotaDate, cloudUsed);
+        } else if (!snap.metadata.fromCache) {
+          setUsedCountToday(0);
+          writeLocalQuotaCount(safeUid, quotaDate, 0);
+        }
+      },
+      (err) => {
+        console.warn('Pemantauan kuota ModulKu menggunakan cache lokal:', err);
+      }
+    );
+
+    return () => {
+      unsubscribe();
+    };
+  }, [uid, quotaDate]);
 
   // Sinkronkan identitas sekolah saat pengaturan cloud masuk dan nilai saat ini masih kosong atau bawaan default
   useEffect(() => {
@@ -334,11 +430,41 @@ export const ModulKuView: React.FC<ModulKuViewProps> = ({
     e.preventDefault();
     if (isGenerating) return;
 
+    const activeDate = getLocalDateISO();
+    if (activeDate !== quotaDate) {
+      setQuotaDate(activeDate);
+    }
+    const currentUsed =
+      activeDate === quotaDate ? usedCountToday : readLocalQuotaCount(uid, activeDate);
+    if (MODUL_DAILY_QUOTA - currentUsed <= 0) {
+      setValidationError(
+        `Kuota pembuatan modul ajar hari ini (${MODUL_DAILY_QUOTA} modul per hari) telah habis. Silakan coba kembali besok.`
+      );
+      return;
+    }
+
     const err = validateForm(formData);
     if (err) {
       setValidationError(err);
       return;
     }
+
+    let quotaConsumedForRun = false;
+    const consumeQuotaOnce = () => {
+      if (quotaConsumedForRun) return;
+      quotaConsumedForRun = true;
+      const nextCount = Math.min(MODUL_DAILY_QUOTA, currentUsed + 1);
+      setUsedCountToday(nextCount);
+      writeLocalQuotaCount(uid, activeDate, nextCount);
+      if (uid) {
+        void recordModulKuGenerationInFirestore({
+          uid,
+          date: activeDate,
+          fallbackUsedCount: nextCount,
+          dailyLimit: MODUL_DAILY_QUOTA,
+        });
+      }
+    };
 
     setValidationError(null);
     setApiError(null);
@@ -416,6 +542,7 @@ export const ModulKuView: React.FC<ModulKuViewProps> = ({
                 lastErrorMessage = fallbackResult.error;
                 continue;
               }
+              consumeQuotaOnce();
               return;
             }
           } catch (fbErr) {
@@ -445,6 +572,7 @@ export const ModulKuView: React.FC<ModulKuViewProps> = ({
           }
           if (typeof payload.markdown === 'string' && payload.markdown.trim()) {
             setMarkdown(payload.markdown);
+            consumeQuotaOnce();
             return;
           }
           lastErrorMessage = 'Tidak ada teks modul yang diterima dari server.';
@@ -455,7 +583,11 @@ export const ModulKuView: React.FC<ModulKuViewProps> = ({
         if (!reader) {
           const fallbackResult = await requestJsonFallback(apiUrl, controller.signal);
           if (fallbackResult.handled) {
-            if (fallbackResult.error) setApiError(fallbackResult.error);
+            if (fallbackResult.error) {
+              setApiError(fallbackResult.error);
+            } else {
+              consumeQuotaOnce();
+            }
             return;
           }
           continue;
@@ -533,6 +665,7 @@ export const ModulKuView: React.FC<ModulKuViewProps> = ({
         }
 
         if (receivedDone) {
+          consumeQuotaOnce();
           return;
         }
 
@@ -542,6 +675,8 @@ export const ModulKuView: React.FC<ModulKuViewProps> = ({
           if (fallbackResult.handled) {
             if (fallbackResult.error) {
               setApiError(fallbackResult.error);
+            } else {
+              consumeQuotaOnce();
             }
             return;
           }
@@ -622,9 +757,19 @@ export const ModulKuView: React.FC<ModulKuViewProps> = ({
           <p className="font-medium text-blue-50">
             Kurikulum Merdeka Sekolah Dasar (Fase A, B, dan C) · Penyusunan Perangkat Ajar Lengkap &amp; Siap Cetak
           </p>
-          <p className="text-blue-200 text-xs whitespace-nowrap">
-            Informasi Umum · Komponen Inti · LKPD &amp; Lampiran
-          </p>
+          <div className="flex flex-col sm:items-end gap-1">
+            <p className="text-blue-200 text-xs sm:whitespace-nowrap">
+              Informasi Umum · Komponen Inti · LKPD &amp; Lampiran
+            </p>
+            <p
+              className={`text-xs font-medium sm:whitespace-nowrap ${
+                remainingQuota === 0 ? 'text-amber-200' : 'text-blue-100'
+              }`}
+            >
+              Kuota pembuatan modul ajar: {MODUL_DAILY_QUOTA} modul per hari (Sisa hari ini:{' '}
+              {remainingQuota} modul)
+            </p>
+          </div>
         </div>
       </div>
 
@@ -643,6 +788,8 @@ export const ModulKuView: React.FC<ModulKuViewProps> = ({
             validationError={validationError}
             resetNonce={resetNonce}
             teachersList={teachersList}
+            remainingQuota={remainingQuota}
+            dailyQuotaLimit={MODUL_DAILY_QUOTA}
           />
 
           <div ref={previewContainerRef} className="min-w-0">

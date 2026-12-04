@@ -5,6 +5,7 @@ import {
   getDoc,
   getDocs,
   query,
+  runTransaction,
   serverTimestamp,
   setDoc,
   updateDoc,
@@ -2010,7 +2011,7 @@ function normalizeDocumentationThumbnail(raw: string): string {
 
 function normalizeDocumentationFileDataUrl(raw: string): string {
   const trimmed = String(raw || '').trim();
-  if (!trimmed || trimmed.length > 850000) return '';
+  if (!trimmed || trimmed.length > 950000) return '';
   return /^data:[a-zA-Z0-9.+/-]*(;[a-zA-Z0-9.=_+-]+)*;base64,[A-Za-z0-9+/=]+$/.test(trimmed)
     ? trimmed
     : '';
@@ -2024,7 +2025,8 @@ export async function createSchoolDocumentationInFirestore(params: {
   files: DocumentationDraftFile[];
   archivedByName: string;
   uid: string;
-}): Promise<string> {
+  onProgress?: (statusText: string) => void;
+}): Promise<{ id: string; files: DocumentationFileItem[] }> {
   const validFiles = params.files
     .slice(0, 20)
     .filter((f) => Boolean(normalizeDocumentationFileDataUrl(f.fileDataUrl)));
@@ -2053,6 +2055,7 @@ export async function createSchoolDocumentationInFirestore(params: {
     0
   );
 
+  params.onProgress?.('Menyimpan informasi kegiatan...');
   try {
     await setDoc(doc(db, 'school_documentations', docId), {
       schoolId: SCHOOL_ID,
@@ -2076,34 +2079,106 @@ export async function createSchoolDocumentationInFirestore(params: {
     handleFirestoreError(error, OperationType.CREATE, docPath);
   }
 
-  // Commit files in chunks of 5 (each file create calls exists() in security rules)
-  const fileOps: Array<(batch: ReturnType<typeof writeBatch>) => void> = validFiles.map((file, idx) => {
+  // Prepare file payloads and commit batches of 4 files in parallel for maximum throughput
+  const savedFiles: DocumentationFileItem[] = [];
+  const filePayloads = validFiles.map((file, idx) => {
     const fileId = generateSafeId('dokf');
-    const fileRef = doc(db, 'school_documentation_files', fileId);
     const safeDataUrl = normalizeDocumentationFileDataUrl(file.fileDataUrl);
     const safeOrig = Math.max(0, Math.min(104857600, Math.round(file.originalSizeBytes || 0)));
     const safeComp = Math.max(0, Math.min(1048576, Math.round(file.compressedSizeBytes || 0)));
+    const fileKind: 'image' | 'pdf' = file.fileKind === 'pdf' ? 'pdf' : 'image';
+    const fileName = clampStr(file.fileName, 200) || `lampiran-${idx + 1}`;
+    const fileMimeType = clampStr(file.fileMimeType, 120) || 'application/octet-stream';
+    const storageUrl = clampStr(file.storageUrl, 500);
+    const orderIndex = Math.min(30, idx);
 
-    return (batch) => {
-      batch.set(fileRef, {
+    savedFiles.push({
+      id: fileId,
+      schoolId: SCHOOL_ID,
+      documentationId: docId,
+      fileKind,
+      fileName,
+      fileMimeType,
+      originalSizeBytes: safeOrig,
+      compressedSizeBytes: safeComp,
+      fileDataUrl: safeDataUrl,
+      storageUrl,
+      orderIndex,
+      createdBy: params.uid,
+      createdAtMs: Date.now(),
+    });
+
+    return {
+      fileId,
+      data: {
         schoolId: SCHOOL_ID,
         documentationId: docId,
-        fileKind: file.fileKind === 'pdf' ? 'pdf' : 'image',
-        fileName: clampStr(file.fileName, 200) || `lampiran-${idx + 1}`,
-        fileMimeType: clampStr(file.fileMimeType, 120) || 'application/octet-stream',
+        fileKind,
+        fileName,
+        fileMimeType,
         originalSizeBytes: safeOrig,
         compressedSizeBytes: safeComp,
         fileDataUrl: safeDataUrl,
-        storageUrl: clampStr(file.storageUrl, 500),
-        orderIndex: Math.min(30, idx),
+        storageUrl,
+        orderIndex,
         createdBy: params.uid,
         createdAt: serverTimestamp(),
-      });
+      },
     };
   });
 
-  await commitBatchedOperations(fileOps, `school_documentation_files`, 5);
-  return docId;
+  const CHUNK_SIZE = 4;
+  let uploadedCount = 0;
+  params.onProgress?.(`Mengunggah 0/${filePayloads.length} lampiran...`);
+
+  const chunkPromises: Promise<void>[] = [];
+  for (let i = 0; i < filePayloads.length; i += CHUNK_SIZE) {
+    const chunk = filePayloads.slice(i, i + CHUNK_SIZE);
+    const batch = writeBatch(db);
+    chunk.forEach((item) => {
+      batch.set(doc(db, 'school_documentation_files', item.fileId), item.data);
+    });
+    const commitPromise = batch
+      .commit()
+      .then(() => {
+        uploadedCount += chunk.length;
+        params.onProgress?.(`Mengunggah ${uploadedCount}/${filePayloads.length} lampiran...`);
+      })
+      .catch((error) => {
+        handleFirestoreError(error, OperationType.WRITE, 'school_documentation_files');
+      });
+    chunkPromises.push(commitPromise);
+  }
+
+  await Promise.all(chunkPromises);
+  return { id: docId, files: savedFiles };
+}
+
+export async function updateSchoolDocumentationInFirestore(params: {
+  documentationId: string;
+  title: string;
+  activityDate: string;
+  category: DocumentationCategory;
+  description: string;
+  uid: string;
+}): Promise<void> {
+  const path = `school_documentations/${params.documentationId}`;
+  const safeActivityDate = /^\d{4}-\d{2}-\d{2}$/.test(params.activityDate)
+    ? params.activityDate
+    : getLocalDateISO();
+
+  try {
+    await updateDoc(doc(db, 'school_documentations', params.documentationId), {
+      title: clampStr(params.title, 160) || 'Dokumentasi Kegiatan',
+      activityDate: safeActivityDate,
+      category: normalizeDocumentationCategory(params.category),
+      description: clampStr(params.description, 2000),
+      updatedBy: params.uid,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
 }
 
 export async function fetchDocumentationFilesFromFirestore(
@@ -2168,6 +2243,64 @@ export async function deleteSchoolDocumentationInFirestore(documentationId: stri
     await commitBatchedOperations(deleteOps, path, 200);
   } catch (error) {
     handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
+export async function recordModulKuGenerationInFirestore(params: {
+  uid: string;
+  date: string;
+  fallbackUsedCount: number;
+  dailyLimit?: number;
+}): Promise<number> {
+  const safeUid = clampStr(params.uid, 128).replace(/[^a-zA-Z0-9_-]/g, '');
+  const safeDate = /^\d{4}-\d{2}-\d{2}$/.test(params.date) ? params.date : getLocalDateISO();
+  const safeLimit = Math.max(1, Math.min(50, Math.round(params.dailyLimit ?? 5)));
+  const safeFallback = Math.max(1, Math.min(safeLimit, Math.round(params.fallbackUsedCount)));
+
+  if (!safeUid) {
+    return safeFallback;
+  }
+
+  const quotaId = `${safeUid}_${safeDate}`;
+  const quotaRef = doc(db, 'modul_quotas', quotaId);
+
+  try {
+    const updatedCount = await runTransaction(db, async (tx) => {
+      const snap = await tx.get(quotaRef);
+      if (!snap.exists()) {
+        const nextCount = Math.min(safeLimit, Math.max(1, safeFallback));
+        tx.set(quotaRef, {
+          schoolId: SCHOOL_ID,
+          uid: safeUid,
+          date: safeDate,
+          usedCount: nextCount,
+          dailyLimit: safeLimit,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+        return nextCount;
+      }
+
+      const data = snap.data();
+      const prevCount =
+        typeof data.usedCount === 'number' && Number.isFinite(data.usedCount)
+          ? Math.max(0, Math.round(data.usedCount))
+          : 0;
+      const existingLimit =
+        typeof data.dailyLimit === 'number' && Number.isFinite(data.dailyLimit)
+          ? Math.max(1, Math.min(50, Math.round(data.dailyLimit)))
+          : safeLimit;
+      const nextCount = Math.min(existingLimit, prevCount + 1);
+      tx.update(quotaRef, {
+        usedCount: nextCount,
+        updatedAt: serverTimestamp(),
+      });
+      return nextCount;
+    });
+    return updatedCount;
+  } catch (err) {
+    console.warn('Sinkronisasi kuota ModulKu ke Firestore tertunda, mencoba cache lokal:', err);
+    return safeFallback;
   }
 }
 

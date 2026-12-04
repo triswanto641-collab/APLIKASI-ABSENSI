@@ -1,9 +1,9 @@
 import type { DocumentationDraftFile } from '../types';
 
 const MAX_FULL_IMAGE_DATA_URL_CHARS = 760000;
-const TARGET_FULL_IMAGE_DATA_URL_CHARS = 320000;
-const MAX_COVER_THUMBNAIL_CHARS = 65000;
-const MAX_PDF_DATA_URL_CHARS = 820000;
+const TARGET_FULL_IMAGE_DATA_URL_CHARS = 220000;
+const MAX_COVER_THUMBNAIL_CHARS = 55000;
+const MAX_PDF_DATA_URL_CHARS = 920000;
 
 export function formatFileSize(bytes: number): string {
   if (!Number.isFinite(bytes) || bytes <= 0) return '0 B';
@@ -49,8 +49,8 @@ function renderScaledJpeg(
   qualities: number[],
   maxChars: number
 ): string {
-  let width = img.naturalWidth || 1200;
-  let height = img.naturalHeight || 900;
+  let width = img.naturalWidth || 1152;
+  let height = img.naturalHeight || 864;
   if (width > maxDim || height > maxDim) {
     const ratio = Math.min(maxDim / width, maxDim / height);
     width = Math.max(1, Math.round(width * ratio));
@@ -91,19 +91,19 @@ export async function compressDocumentationImage(file: File): Promise<{
 
   const img = await loadImageElement(rawDataUrl);
 
-  // Automatic multi-step Canvas compression for uploaded activity photos
+  // Automatic multi-step Canvas compression tuned for fast upload & clear preview
   let compressedDataUrl = renderScaledJpeg(
     img,
-    1280,
-    [0.8, 0.68, 0.56, 0.45],
+    1152,
+    [0.75, 0.58, 0.45],
     TARGET_FULL_IMAGE_DATA_URL_CHARS
   );
 
   if (!compressedDataUrl || compressedDataUrl.length > TARGET_FULL_IMAGE_DATA_URL_CHARS) {
     compressedDataUrl = renderScaledJpeg(
       img,
-      960,
-      [0.72, 0.58, 0.46],
+      880,
+      [0.64, 0.48],
       TARGET_FULL_IMAGE_DATA_URL_CHARS
     );
   }
@@ -111,8 +111,8 @@ export async function compressDocumentationImage(file: File): Promise<{
   if (compressedDataUrl.length > MAX_FULL_IMAGE_DATA_URL_CHARS) {
     compressedDataUrl = renderScaledJpeg(
       img,
-      720,
-      [0.62, 0.48, 0.36],
+      680,
+      [0.54, 0.4],
       MAX_FULL_IMAGE_DATA_URL_CHARS
     );
   }
@@ -121,15 +121,15 @@ export async function compressDocumentationImage(file: File): Promise<{
     throw new Error(`Foto "${file.name}" gagal dikompresi ke ukuran yang aman untuk penyimpanan.`);
   }
 
-  // Generate compact cover thumbnail (~400px) for Gallery cards
+  // Compact cover thumbnail (~380px) for instant Gallery card rendering
   let thumbnailDataUrl = renderScaledJpeg(
     img,
-    400,
-    [0.72, 0.58, 0.44],
+    380,
+    [0.68, 0.5],
     MAX_COVER_THUMBNAIL_CHARS
   );
   if (thumbnailDataUrl.length > MAX_COVER_THUMBNAIL_CHARS) {
-    thumbnailDataUrl = renderScaledJpeg(img, 280, [0.58, 0.42], MAX_COVER_THUMBNAIL_CHARS);
+    thumbnailDataUrl = renderScaledJpeg(img, 260, [0.54, 0.4], MAX_COVER_THUMBNAIL_CHARS);
   }
   if (thumbnailDataUrl.length > MAX_COVER_THUMBNAIL_CHARS) {
     thumbnailDataUrl = '';
@@ -158,21 +158,30 @@ function makeDraftLocalId(): string {
   return `docf_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
 }
 
+function yieldToMainThread(): Promise<void> {
+  return new Promise((resolve) => {
+    window.setTimeout(resolve, 0);
+  });
+}
+
 export async function processDocumentationFiles(
   fileList: FileList | File[],
   existingCount = 0,
-  maxTotalFiles = 20
+  maxTotalFiles = 20,
+  onFileProcessed?: (processed: number, total: number) => void
 ): Promise<{ accepted: DocumentationDraftFile[]; errors: string[] }> {
   const files = Array.from(fileList);
   const accepted: DocumentationDraftFile[] = [];
   const errors: string[] = [];
+  const allowedCount = Math.max(0, maxTotalFiles - existingCount);
+  const targetFiles = files.slice(0, allowedCount);
 
-  for (const file of files) {
-    if (existingCount + accepted.length >= maxTotalFiles) {
-      errors.push(`Maksimal ${maxTotalFiles} lampiran per kegiatan.`);
-      break;
-    }
+  if (files.length > allowedCount) {
+    errors.push(`Maksimal ${maxTotalFiles} lampiran per kegiatan.`);
+  }
 
+  for (let i = 0; i < targetFiles.length; i += 1) {
+    const file = targetFiles[i];
     const safeName = file.name.trim().slice(0, 200) || 'lampiran';
 
     if (isImageFile(file)) {
@@ -194,42 +203,43 @@ export async function processDocumentationFiles(
       } catch (err) {
         errors.push(err instanceof Error ? err.message : `Gagal memproses foto "${safeName}".`);
       }
-      continue;
-    }
-
-    if (isPdfFile(file)) {
+    } else if (isPdfFile(file)) {
       try {
         const pdfDataUrl = await readFileAsDataUrl(file);
         if (!pdfDataUrl.startsWith('data:application/pdf;base64,')) {
           errors.push(`File "${safeName}" bukan dokumen PDF yang valid.`);
-          continue;
-        }
-        if (pdfDataUrl.length > MAX_PDF_DATA_URL_CHARS) {
+        } else if (pdfDataUrl.length > MAX_PDF_DATA_URL_CHARS) {
           errors.push(
-            `PDF "${safeName}" (${formatFileSize(file.size)}) melebihi batas arsip 600 KB per file PDF.`
+            `PDF "${safeName}" (${formatFileSize(file.size)}) melebihi batas arsip 680 KB per file PDF.`
           );
-          continue;
+        } else {
+          const pdfBytes = estimateDataUrlBytes(pdfDataUrl) || file.size;
+          accepted.push({
+            localId: makeDraftLocalId(),
+            fileKind: 'pdf',
+            fileName: safeName,
+            fileMimeType: 'application/pdf',
+            originalSizeBytes: file.size,
+            compressedSizeBytes: pdfBytes,
+            fileDataUrl: pdfDataUrl,
+            thumbnailDataUrl: '',
+            storageUrl: '',
+            wasCompressed: false,
+          });
         }
-        const pdfBytes = estimateDataUrlBytes(pdfDataUrl) || file.size;
-        accepted.push({
-          localId: makeDraftLocalId(),
-          fileKind: 'pdf',
-          fileName: safeName,
-          fileMimeType: 'application/pdf',
-          originalSizeBytes: file.size,
-          compressedSizeBytes: pdfBytes,
-          fileDataUrl: pdfDataUrl,
-          thumbnailDataUrl: '',
-          storageUrl: '',
-          wasCompressed: false,
-        });
       } catch (err) {
         errors.push(err instanceof Error ? err.message : `Gagal membaca PDF "${safeName}".`);
       }
-      continue;
+    } else {
+      errors.push(
+        `Format "${safeName}" tidak didukung. Unggah foto (JPG/PNG/WebP) atau dokumen PDF.`
+      );
     }
 
-    errors.push(`Format "${safeName}" tidak didukung. Unggah foto (JPG/PNG/WebP) atau dokumen PDF.`);
+    onFileProcessed?.(i + 1, targetFiles.length);
+    if (i < targetFiles.length - 1) {
+      await yieldToMainThread();
+    }
   }
 
   return { accepted, errors };

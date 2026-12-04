@@ -1260,7 +1260,7 @@
         },
         "category": {
           "type": "string",
-          "enum": ["Akademik", "Kesiswaan", "Humas", "Rapat"]
+          "enum": ["Akademik", "Kesiswaan", "Humas", "Rapat", "Lainnya"]
         },
         "description": {
           "type": "string",
@@ -1383,7 +1383,7 @@
         "fileDataUrl": {
           "type": "string",
           "minLength": 1,
-          "maxLength": 850000
+          "maxLength": 950000
         },
         "storageUrl": {
           "type": "string",
@@ -1418,6 +1418,54 @@
         "orderIndex",
         "createdBy",
         "createdAt"
+      ]
+    },
+    "ModulQuota": {
+      "title": "ModulQuota",
+      "description": "Daily ModulKu lesson module generation quota tracker per authenticated user per date.",
+      "type": "object",
+      "properties": {
+        "schoolId": {
+          "type": "string",
+          "enum": ["sd_utama"]
+        },
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "date": {
+          "type": "string",
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+        },
+        "usedCount": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 50
+        },
+        "dailyLimit": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 50
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "schoolId",
+        "uid",
+        "date",
+        "usedCount",
+        "dailyLimit",
+        "createdAt",
+        "updatedAt"
       ]
     }
   },
@@ -1497,6 +1545,10 @@
     "/school_documentation_files/{fileId}": {
       "schema": { "$ref": "#/entities/SchoolDocumentationFile" },
       "description": "Compressed activity photos and PDF files linked to archived school documentation."
+    },
+    "/modul_quotas/{quotaId}": {
+      "schema": { "$ref": "#/entities/ModulQuota" },
+      "description": "Daily ModulKu module generation quota count per user per date."
     }
   }
 }
