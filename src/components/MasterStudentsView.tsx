@@ -1,9 +1,11 @@
 import React, { useMemo, useRef, useState } from 'react';
 import {
+  ArrowRight,
   BookOpenCheck,
   Eye,
   FileDown,
   FileSpreadsheet,
+  GraduationCap,
   Pencil,
   Plus,
   Printer,
@@ -19,6 +21,7 @@ import {
   createStudentInFirestore,
   deleteStudentAndAttendance,
   importModel8355Batch,
+  promoteStudentsBatchInFirestore,
   updateStudentInFirestore,
   upsertModel8355EntryInFirestore,
 } from '../services/firestoreService';
@@ -58,6 +61,35 @@ const RELIGION_OPTIONS = [
 ] as const;
 
 const STATUS_OPTIONS = ['Aktif', 'Mutasi Keluar', 'Lulus', 'Keluar'] as const;
+
+function getDefaultPromotionTarget(sourceClass: ClassName): {
+  mode: 'promote' | 'graduate';
+  targetClass: ClassName;
+} {
+  switch (sourceClass) {
+    case 'Kelas 1 A':
+      return { mode: 'promote', targetClass: 'Kelas 2 A' };
+    case 'Kelas 1 B':
+      return { mode: 'promote', targetClass: 'Kelas 2 B' };
+    case 'Kelas 2 A':
+      return { mode: 'promote', targetClass: 'Kelas 3 A' };
+    case 'Kelas 2 B':
+      return { mode: 'promote', targetClass: 'Kelas 3 B' };
+    case 'Kelas 3 A':
+      return { mode: 'promote', targetClass: 'Kelas 4 A' };
+    case 'Kelas 3 B':
+      return { mode: 'promote', targetClass: 'Kelas 4 B' };
+    case 'Kelas 4 A':
+    case 'Kelas 4 B':
+      return { mode: 'promote', targetClass: 'Kelas 5' };
+    case 'Kelas 5':
+      return { mode: 'promote', targetClass: 'Kelas 6 A' };
+    case 'Kelas 6 A':
+    case 'Kelas 6 B':
+    default:
+      return { mode: 'graduate', targetClass: sourceClass };
+  }
+}
 
 export const MasterStudentsView: React.FC<MasterStudentsViewProps> = ({
   allStudents,
@@ -99,6 +131,15 @@ export const MasterStudentsView: React.FC<MasterStudentsViewProps> = ({
   const [formAddress, setFormAddress] = useState('');
   const [formStatusNote, setFormStatusNote] = useState('Aktif');
   const [saving, setSaving] = useState(false);
+
+  // Naik Kelas (Student Promotion) Modal
+  const [promoOpen, setPromoOpen] = useState(false);
+  const [promoSourceClass, setPromoSourceClass] = useState<ClassName>('Kelas 6 A');
+  const [promoMode, setPromoMode] = useState<'promote' | 'graduate'>('graduate');
+  const [promoTargetClass, setPromoTargetClass] = useState<ClassName>('Kelas 6 A');
+  const [promoSelectedIds, setPromoSelectedIds] = useState<Set<string>>(() => new Set());
+  const [promoTargetOverrides, setPromoTargetOverrides] = useState<Record<string, ClassName>>({});
+  const [promoting, setPromoting] = useState(false);
 
   const [confirmState, setConfirmState] = useState<{
     open: boolean;
@@ -171,6 +212,142 @@ export const MasterStudentsView: React.FC<MasterStudentsViewProps> = ({
         return a.name.localeCompare(b.name, 'id');
       });
   }, [allStudents, model8355ByStudent, classFilter, genderFilter, statusFilter, searchQuery, classOrderMap]);
+
+  const promoSourceStudents = useMemo(() => {
+    return allStudents
+      .filter((stu) => stu.className === promoSourceClass)
+      .sort((a, b) =>
+        a.orderIndex !== b.orderIndex
+          ? a.orderIndex - b.orderIndex
+          : a.name.localeCompare(b.name, 'id')
+      );
+  }, [allStudents, promoSourceClass]);
+
+  const applyPromotionSourceClass = (sourceCls: ClassName) => {
+    const def = getDefaultPromotionTarget(sourceCls);
+    setPromoSourceClass(sourceCls);
+    setPromoMode(def.mode);
+    setPromoTargetClass(def.targetClass);
+    setPromoTargetOverrides({});
+    const eligibleIds = new Set<string>();
+    allStudents
+      .filter((s) => s.className === sourceCls)
+      .forEach((s) => {
+        const st = (model8355ByStudent[s.id]?.statusNote || 'Aktif').trim().toLowerCase();
+        if (st === 'aktif' || st === '') {
+          eligibleIds.add(s.id);
+        }
+      });
+    setPromoSelectedIds(eligibleIds);
+  };
+
+  const openPromotionModal = () => {
+    const initialSource: ClassName =
+      classFilter !== 'ALL'
+        ? classFilter
+        : [...CLASS_LIST]
+            .reverse()
+            .find((cls) => allStudents.some((s) => s.className === cls)) || CLASS_LIST[0];
+    applyPromotionSourceClass(initialSource);
+    setPromoOpen(true);
+  };
+
+  const handleTogglePromoStudent = (studentId: string) => {
+    setPromoSelectedIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(studentId)) {
+        next.delete(studentId);
+      } else {
+        next.add(studentId);
+      }
+      return next;
+    });
+  };
+
+  const handleSelectAllPromo = () => {
+    setPromoSelectedIds(new Set(promoSourceStudents.map((s) => s.id)));
+  };
+
+  const handleSelectActivePromo = () => {
+    const activeIds = new Set<string>();
+    promoSourceStudents.forEach((s) => {
+      const st = (model8355ByStudent[s.id]?.statusNote || 'Aktif').trim().toLowerCase();
+      if (st === 'aktif' || st === '') activeIds.add(s.id);
+    });
+    setPromoSelectedIds(activeIds);
+  };
+
+  const handleClearPromoSelection = () => {
+    setPromoSelectedIds(new Set());
+  };
+
+  const handleSplitGrade5Evenly = () => {
+    const selectedList = promoSourceStudents.filter((s) => promoSelectedIds.has(s.id));
+    if (selectedList.length === 0) return;
+    const midpoint = Math.ceil(selectedList.length / 2);
+    const nextOverrides: Record<string, ClassName> = {};
+    selectedList.forEach((s, idx) => {
+      nextOverrides[s.id] = idx < midpoint ? 'Kelas 6 A' : 'Kelas 6 B';
+    });
+    setPromoTargetClass('Kelas 6 A');
+    setPromoTargetOverrides(nextOverrides);
+  };
+
+  const handleExecutePromotion = async () => {
+    const selectedStudents = promoSourceStudents.filter((s) => promoSelectedIds.has(s.id));
+    if (selectedStudents.length === 0) {
+      showToast('Pilih minimal satu siswa terlebih dahulu.', 'error');
+      return;
+    }
+
+    if (
+      promoMode === 'promote' &&
+      selectedStudents.every((s) => (promoTargetOverrides[s.id] || promoTargetClass) === s.className)
+    ) {
+      showToast('Kelas tujuan sama dengan kelas asal. Pilih kelas tujuan yang berbeda.', 'error');
+      return;
+    }
+
+    setPromoting(true);
+    try {
+      const items = selectedStudents.map((student) => ({
+        student,
+        targetClassName: promoTargetOverrides[student.id] || promoTargetClass,
+        existingModel8355: model8355ByStudent[student.id],
+      }));
+
+      const res = await promoteStudentsBatchInFirestore({
+        mode: promoMode,
+        items,
+        allStudents,
+        uid,
+      });
+
+      if (promoMode === 'graduate') {
+        showToast(
+          `${res.updatedCount} siswa ${promoSourceClass} berhasil ditandai Lulus.`,
+          'success'
+        );
+      } else {
+        const distinctTargets = Array.from(
+          new Set(items.map((it) => it.targetClassName || promoTargetClass))
+        );
+        showToast(
+          `${res.updatedCount} siswa ${promoSourceClass} berhasil dinaikkan ke ${distinctTargets.join(' & ')}.`,
+          'success'
+        );
+      }
+      setPromoSelectedIds(new Set());
+      setPromoTargetOverrides({});
+    } catch (err) {
+      showToast(
+        err instanceof Error ? err.message : 'Gagal memproses kenaikan kelas siswa.',
+        'error'
+      );
+    } finally {
+      setPromoting(false);
+    }
+  };
 
   const openAddModal = () => {
     setEditingStudent(null);
@@ -550,6 +727,14 @@ export const MasterStudentsView: React.FC<MasterStudentsViewProps> = ({
             >
               <Plus className="h-4 w-4" />
               <span>Tambah Siswa</span>
+            </button>
+            <button
+              type="button"
+              onClick={openPromotionModal}
+              className="inline-flex h-10 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg border border-emerald-300 bg-emerald-50 px-3.5 text-xs font-semibold text-emerald-800 transition-colors hover:bg-emerald-100"
+            >
+              <GraduationCap className="h-4 w-4" />
+              <span>Naik Kelas</span>
             </button>
             <button
               type="button"
@@ -1244,6 +1429,289 @@ export const MasterStudentsView: React.FC<MasterStudentsViewProps> = ({
                   dateDisplayText={formatIndonesianDate(todayIso)}
                   compactBorder
                 />
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Naik Kelas / Kenaikan Kelas Semester 2 Modal */}
+      {promoOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center overflow-y-auto bg-slate-900/50 p-4">
+          <div className="my-8 flex max-h-[90vh] w-full max-w-3xl flex-col rounded-xl border border-slate-200 bg-white shadow-xl">
+            <div className="flex items-center justify-between border-b border-slate-200 px-5 py-4">
+              <div className="flex items-center gap-2.5">
+                <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-emerald-100 text-emerald-800">
+                  <GraduationCap className="h-5 w-5" />
+                </div>
+                <div>
+                  <h3 className="text-base font-bold text-navy-900">
+                    Kenaikan Kelas &amp; Kelulusan Siswa
+                  </h3>
+                  <p className="text-xs text-slate-500">
+                    Semester {settings.semester} · TA {settings.academicYear} — Pindahkan siswa aktif ke tingkat berikutnya
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setPromoOpen(false)}
+                className="flex h-8 w-8 items-center justify-center rounded-lg text-slate-400 hover:bg-slate-100 hover:text-slate-700"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <div className="flex-1 space-y-4 overflow-y-auto p-5">
+              {/* Step Guide */}
+              <div className="rounded-lg border border-amber-200 bg-amber-50/70 px-3.5 py-2.5 text-xs text-amber-900">
+                <strong>Urutan yang disarankan:</strong> Mulai proses dari kelas tertinggi terlebih dahulu (
+                <span className="font-semibold">Kelas 6 A/B → Lulus</span>, lalu{' '}
+                <span className="font-semibold">Kelas 5 → 6 A/B</span>,{' '}
+                <span className="font-semibold">Kelas 4 → 5</span>, hingga{' '}
+                <span className="font-semibold">Kelas 1 → 2</span>) agar siswa tidak tercampur. Hilangkan centang bagi siswa yang tinggal kelas atau non-aktif.
+              </div>
+
+              {/* Source & Target Config */}
+              <div className="grid grid-cols-1 gap-3 rounded-xl border border-slate-200 bg-slate-50/70 p-4 sm:grid-cols-12">
+                <div className="sm:col-span-5">
+                  <label className="mb-1 block text-xs font-semibold text-slate-700">
+                    Kelas Asal
+                  </label>
+                  <select
+                    value={promoSourceClass}
+                    onChange={(e) => applyPromotionSourceClass(e.target.value as ClassName)}
+                    className="h-10 w-full rounded-lg border border-slate-200 bg-white px-3 text-sm font-medium text-slate-900 outline-none focus:border-navy-900"
+                  >
+                    {CLASS_LIST.map((cls) => {
+                      const count = allStudents.filter((s) => s.className === cls).length;
+                      return (
+                        <option key={cls} value={cls}>
+                          {cls} ({count} siswa)
+                        </option>
+                      );
+                    })}
+                  </select>
+                </div>
+
+                <div className="hidden items-end justify-center pb-2.5 sm:col-span-1 sm:flex">
+                  <ArrowRight className="h-4 w-4 text-slate-400" />
+                </div>
+
+                <div className="sm:col-span-6">
+                  <label className="mb-1 block text-xs font-semibold text-slate-700">
+                    Tindakan &amp; Tujuan
+                  </label>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <select
+                      value={promoMode}
+                      onChange={(e) => {
+                        const nextMode = e.target.value as 'promote' | 'graduate';
+                        setPromoMode(nextMode);
+                      }}
+                      className="h-10 rounded-lg border border-slate-200 bg-white px-3 text-sm font-medium text-slate-900 outline-none focus:border-navy-900"
+                    >
+                      <option value="promote">Naik ke Kelas</option>
+                      <option value="graduate">Lulus (Alumni)</option>
+                    </select>
+
+                    {promoMode === 'promote' && (
+                      <select
+                        value={promoTargetClass}
+                        onChange={(e) => {
+                          setPromoTargetClass(e.target.value as ClassName);
+                          setPromoTargetOverrides({});
+                        }}
+                        className="h-10 min-w-[140px] flex-1 rounded-lg border border-slate-200 bg-white px-3 text-sm font-semibold text-emerald-800 outline-none focus:border-navy-900"
+                      >
+                        {CLASS_LIST.map((cls) => (
+                          <option key={cls} value={cls} disabled={cls === promoSourceClass}>
+                            {cls} ({allStudents.filter((s) => s.className === cls).length} siswa)
+                          </option>
+                        ))}
+                      </select>
+                    )}
+                  </div>
+                </div>
+              </div>
+
+              {/* Quick Split helper for Kelas 5 -> 6 A / 6 B */}
+              {promoMode === 'promote' && promoSourceClass === 'Kelas 5' && promoSourceStudents.length > 0 && (
+                <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-sky-200 bg-sky-50 px-3.5 py-2.5">
+                  <span className="text-xs font-medium text-sky-900">
+                    Pembagian rombel Kelas 5 ke Kelas 6 A / 6 B:
+                  </span>
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setPromoTargetClass('Kelas 6 A');
+                        setPromoTargetOverrides({});
+                      }}
+                      className="rounded-md border border-sky-200 bg-white px-2.5 py-1 text-xs font-semibold text-sky-800 hover:bg-sky-100"
+                    >
+                      Semua → 6 A
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setPromoTargetClass('Kelas 6 B');
+                        setPromoTargetOverrides({});
+                      }}
+                      className="rounded-md border border-sky-200 bg-white px-2.5 py-1 text-xs font-semibold text-sky-800 hover:bg-sky-100"
+                    >
+                      Semua → 6 B
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleSplitGrade5Evenly}
+                      className="rounded-md bg-sky-700 px-2.5 py-1 text-xs font-semibold text-white hover:bg-sky-800"
+                    >
+                      Bagi Rata 6 A &amp; 6 B
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              {/* Selection toolbar */}
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <p className="text-xs font-semibold text-slate-700">
+                  Daftar Siswa {promoSourceClass}:{' '}
+                  <span className="text-emerald-700">
+                    {promoSelectedIds.size} dari {promoSourceStudents.length} dipilih
+                  </span>
+                </p>
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={handleSelectActivePromo}
+                    className="rounded-md border border-slate-200 bg-white px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-50"
+                  >
+                    Pilih Siswa Aktif
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleSelectAllPromo}
+                    className="rounded-md border border-slate-200 bg-white px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-50"
+                  >
+                    Pilih Semua
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleClearPromoSelection}
+                    className="rounded-md border border-slate-200 bg-white px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-50"
+                  >
+                    Kosongkan
+                  </button>
+                </div>
+              </div>
+
+              {/* Student Checklist */}
+              {promoSourceStudents.length === 0 ? (
+                <div className="rounded-xl border border-dashed border-slate-200 py-10 text-center">
+                  <Users className="mx-auto h-8 w-8 text-slate-300" />
+                  <p className="mt-2 text-sm font-medium text-slate-600">
+                    Tidak ada siswa di {promoSourceClass}.
+                  </p>
+                </div>
+              ) : (
+                <div className="max-h-72 divide-y divide-slate-100 overflow-y-auto rounded-xl border border-slate-200">
+                  {promoSourceStudents.map((stu, idx) => {
+                    const ext = model8355ByStudent[stu.id];
+                    const statusNote = ext?.statusNote || 'Aktif';
+                    const isChecked = promoSelectedIds.has(stu.id);
+                    const isNonActive = statusNote.trim().toLowerCase() !== 'aktif';
+                    const effectiveTarget = promoTargetOverrides[stu.id] || promoTargetClass;
+
+                    return (
+                      <div
+                        key={stu.id}
+                        className={`flex flex-wrap items-center justify-between gap-2 px-3.5 py-2.5 transition-colors ${
+                          isChecked ? 'bg-emerald-50/40' : 'bg-white'
+                        }`}
+                      >
+                        <label className="flex min-w-0 flex-1 cursor-pointer items-center gap-3">
+                          <input
+                            type="checkbox"
+                            checked={isChecked}
+                            onChange={() => handleTogglePromoStudent(stu.id)}
+                            className="h-4 w-4 rounded border-slate-300 text-emerald-700 focus:ring-emerald-600"
+                          />
+                          <span className="w-6 shrink-0 text-xs font-medium tabular-nums text-slate-400">
+                            {idx + 1}.
+                          </span>
+                          <div className="min-w-0 flex-1">
+                            <p className="truncate text-sm font-semibold text-slate-900">
+                              {stu.name}
+                            </p>
+                            <p className="font-mono text-[11px] tabular-nums text-slate-500">
+                              NIS: {stu.nis || '-'} · NISN: {stu.nisn || '-'}
+                            </p>
+                          </div>
+                        </label>
+
+                        <div className="flex items-center gap-2">
+                          <span
+                            className={`inline-flex rounded px-2 py-0.5 text-[11px] font-semibold ${
+                              isNonActive
+                                ? 'bg-slate-100 text-slate-600'
+                                : 'bg-emerald-50 text-emerald-700'
+                            }`}
+                          >
+                            {statusNote}
+                          </span>
+                          {promoMode === 'promote' && promoSourceClass === 'Kelas 5' && isChecked && (
+                            <select
+                              value={effectiveTarget}
+                              onChange={(e) =>
+                                setPromoTargetOverrides((prev) => ({
+                                  ...prev,
+                                  [stu.id]: e.target.value as ClassName,
+                                }))
+                              }
+                              className="h-8 rounded-md border border-slate-200 bg-white px-2 text-xs font-semibold text-navy-900 outline-none focus:border-navy-900"
+                            >
+                              <option value="Kelas 6 A">→ Kelas 6 A</option>
+                              <option value="Kelas 6 B">→ Kelas 6 B</option>
+                            </select>
+                          )}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+
+            <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-200 bg-slate-50/70 px-5 py-3.5">
+              <p className="text-xs text-slate-500">
+                {promoMode === 'graduate'
+                  ? `Status siswa terpilih akan diubah menjadi "Lulus" di Buku Induk.`
+                  : `Siswa terpilih akan dipindahkan dari ${promoSourceClass} ke kelas tujuan.`}
+              </p>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setPromoOpen(false)}
+                  className="inline-flex h-10 items-center rounded-lg border border-slate-200 bg-white px-4 text-sm font-semibold text-slate-700 hover:bg-slate-50"
+                >
+                  Tutup
+                </button>
+                <button
+                  type="button"
+                  disabled={promoting || promoSelectedIds.size === 0}
+                  onClick={handleExecutePromotion}
+                  className="inline-flex h-10 items-center gap-2 rounded-lg bg-emerald-700 px-4 text-sm font-semibold text-white transition-colors hover:bg-emerald-800 disabled:opacity-50"
+                >
+                  <GraduationCap className="h-4 w-4" />
+                  <span>
+                    {promoting
+                      ? 'Memproses...'
+                      : promoMode === 'graduate'
+                      ? `Luluskan (${promoSelectedIds.size} Siswa)`
+                      : `Naikkan (${promoSelectedIds.size} Siswa)`}
+                  </span>
+                </button>
               </div>
             </div>
           </div>

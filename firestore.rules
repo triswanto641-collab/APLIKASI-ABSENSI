@@ -445,6 +445,64 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
+    function isValidSchoolDocumentation(data) {
+      return data.keys().hasAll([
+          'schoolId', 'title', 'activityDate', 'category', 'description',
+          'coverThumbnailDataUrl', 'fileCount', 'photoCount', 'pdfCount',
+          'totalOriginalBytes', 'totalCompressedBytes', 'archivedByName',
+          'createdBy', 'createdAt', 'updatedBy', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'schoolId', 'title', 'activityDate', 'category', 'description',
+          'coverThumbnailDataUrl', 'fileCount', 'photoCount', 'pdfCount',
+          'totalOriginalBytes', 'totalCompressedBytes', 'archivedByName',
+          'createdBy', 'createdAt', 'updatedBy', 'updatedAt'
+        ])
+        && isValidSchoolId(data.schoolId)
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 160
+        && data.activityDate is string && data.activityDate.size() == 10 && data.activityDate.matches('^\\d{4}-\\d{2}-\\d{2}$')
+        && data.category is string && data.category in ['Akademik', 'Kesiswaan', 'Humas', 'Rapat']
+        && data.description is string && data.description.size() <= 2000
+        && data.coverThumbnailDataUrl is string && data.coverThumbnailDataUrl.size() <= 85000
+        && (data.coverThumbnailDataUrl == '' || data.coverThumbnailDataUrl.matches('^data:image/[a-zA-Z0-9.+/-]+;base64,[A-Za-z0-9+/=]+$'))
+        && data.fileCount is number && data.fileCount >= 1 && data.fileCount <= 30
+        && data.photoCount is number && data.photoCount >= 0 && data.photoCount <= 30
+        && data.pdfCount is number && data.pdfCount >= 0 && data.pdfCount <= 30
+        && data.totalOriginalBytes is number && data.totalOriginalBytes >= 0 && data.totalOriginalBytes <= 500000000
+        && data.totalCompressedBytes is number && data.totalCompressedBytes >= 0 && data.totalCompressedBytes <= 100000000
+        && data.archivedByName is string && data.archivedByName.size() >= 1 && data.archivedByName.size() <= 120
+        && isValidId(data.createdBy)
+        && data.createdAt is timestamp
+        && isValidId(data.updatedBy)
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidSchoolDocumentationFile(data) {
+      return data.keys().hasAll([
+          'schoolId', 'documentationId', 'fileKind', 'fileName', 'fileMimeType',
+          'originalSizeBytes', 'compressedSizeBytes', 'fileDataUrl', 'storageUrl',
+          'orderIndex', 'createdBy', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'schoolId', 'documentationId', 'fileKind', 'fileName', 'fileMimeType',
+          'originalSizeBytes', 'compressedSizeBytes', 'fileDataUrl', 'storageUrl',
+          'orderIndex', 'createdBy', 'createdAt'
+        ])
+        && isValidSchoolId(data.schoolId)
+        && isValidId(data.documentationId)
+        && data.fileKind is string && data.fileKind in ['image', 'pdf']
+        && data.fileName is string && data.fileName.size() >= 1 && data.fileName.size() <= 200
+        && data.fileMimeType is string && data.fileMimeType.size() >= 1 && data.fileMimeType.size() <= 120
+        && data.originalSizeBytes is number && data.originalSizeBytes >= 0 && data.originalSizeBytes <= 104857600
+        && data.compressedSizeBytes is number && data.compressedSizeBytes >= 0 && data.compressedSizeBytes <= 1048576
+        && data.fileDataUrl is string && data.fileDataUrl.size() >= 1 && data.fileDataUrl.size() <= 850000
+        && data.fileDataUrl.matches('^data:[a-zA-Z0-9.+/-]*(;[a-zA-Z0-9.=_+-]+)*;base64,[A-Za-z0-9+/=]+$')
+        && data.storageUrl is string && data.storageUrl.size() <= 500
+        && data.orderIndex is number && data.orderIndex >= 0 && data.orderIndex <= 30
+        && isValidId(data.createdBy)
+        && data.createdAt is timestamp;
+    }
+
     // ==================== COLLECTION RULES ====================
 
     // 1. User Profiles (PII Isolated)
@@ -803,7 +861,7 @@ service cloud.firestore {
         && (
           isAdmin()
           || incoming().diff(existing()).affectedKeys().hasOnly([
-            'className', 'day', 'periodNumber', 'startTime', 'endTime',
+            'className', 'day', 'semester', 'periodNumber', 'startTime', 'endTime',
             'subject', 'teacherName', 'notes', 'updatedBy', 'updatedAt'
           ])
         );
@@ -924,6 +982,57 @@ service cloud.firestore {
         );
 
       allow delete: if isValidId(letterId) && isVerified() && (resource == null || isValidSchoolId(existing().schoolId));
+    }
+
+    // 18. School Activity Documentation Archive Metadata
+    match /school_documentations/{docId} {
+      allow get: if isValidId(docId) && isSignedIn() && (resource == null || isValidSchoolId(existing().schoolId));
+      allow list: if isSignedIn() && isValidSchoolId(existing().schoolId);
+
+      allow create: if isValidId(docId)
+        && isVerified()
+        && isValidSchoolDocumentation(incoming())
+        && incoming().createdBy == request.auth.uid
+        && incoming().updatedBy == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isValidId(docId)
+        && isValidSchoolDocumentation(incoming())
+        && isVerified()
+        && incoming().schoolId == existing().schoolId
+        && incoming().createdBy == existing().createdBy
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedBy == request.auth.uid
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin()
+          || incoming().diff(existing()).affectedKeys().hasOnly([
+            'title', 'activityDate', 'category', 'description',
+            'coverThumbnailDataUrl', 'fileCount', 'photoCount', 'pdfCount',
+            'totalOriginalBytes', 'totalCompressedBytes', 'archivedByName',
+            'updatedBy', 'updatedAt'
+          ])
+        );
+
+      allow delete: if isValidId(docId) && isVerified() && (resource == null || isValidSchoolId(existing().schoolId));
+    }
+
+    // 19. School Activity Documentation Files (Compressed Photos & PDF Attachments)
+    match /school_documentation_files/{fileId} {
+      allow get: if isValidId(fileId) && isSignedIn() && (resource == null || isValidSchoolId(existing().schoolId));
+      allow list: if isSignedIn() && isValidSchoolId(existing().schoolId);
+
+      allow create: if isValidId(fileId)
+        && isVerified()
+        && isValidSchoolDocumentationFile(incoming())
+        && incoming().createdBy == request.auth.uid
+        && incoming().createdAt == request.time
+        && exists(/databases/$(database)/documents/school_documentations/$(incoming().documentationId));
+
+      allow update: if false;
+
+      allow delete: if isValidId(fileId) && isVerified() && (resource == null || isValidSchoolId(existing().schoolId));
     }
   }
 }

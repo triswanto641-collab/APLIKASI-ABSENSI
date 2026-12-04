@@ -158,23 +158,6 @@ export const HomeView: React.FC<HomeViewProps> = ({
                 <p className="mt-0.5 whitespace-pre-line text-sm leading-relaxed text-slate-800">
                   {latestAnnouncement ? latestAnnouncement.content : appConfig.announcementText}
                 </p>
-                {latestAnnouncement?.attachmentDataUrl && (
-                  <div className="mt-2.5 flex flex-wrap items-center gap-2.5">
-                    {(latestAnnouncement.attachmentMimeType?.startsWith('image/') ||
-                      latestAnnouncement.attachmentDataUrl.startsWith('data:image/')) && (
-                      <img
-                        src={latestAnnouncement.attachmentDataUrl}
-                        alt={latestAnnouncement.attachmentName || 'Lampiran Pengumuman'}
-                        className="h-14 w-20 rounded-md border border-sky-200 bg-white object-cover"
-                      />
-                    )}
-                    <span className="inline-flex items-center gap-1.5 rounded-md border border-sky-200 bg-white px-2.5 py-1 text-xs font-medium text-sky-900">
-                      <span>
-                        Lampiran: {latestAnnouncement.attachmentName || 'Foto / Dokumen'}
-                      </span>
-                    </span>
-                  </div>
-                )}
               </div>
             </div>
             {onOpenAnnouncements && (
@@ -194,22 +177,22 @@ export const HomeView: React.FC<HomeViewProps> = ({
       {appConfig.showDeveloperBanner && <DeveloperBanner compact />}
 
       {/* Ringkasan Singkat Sekolah */}
-      <div className="grid grid-cols-1 gap-3 lg:grid-cols-2">
-        <div className="rounded-xl border border-slate-200 bg-white p-4">
+      <div className="grid grid-cols-1 gap-2.5 lg:grid-cols-2">
+        <div className="rounded-lg border border-slate-200 bg-white p-3">
           <div className="flex items-center justify-between">
-            <p className="text-xs font-medium text-slate-500">Rombongan Belajar</p>
-            <GraduationCap className="h-4 w-4 text-navy-700" />
+            <p className="text-[11px] font-medium text-slate-500">Rombongan Belajar</p>
+            <GraduationCap className="h-3.5 w-3.5 text-navy-700" />
           </div>
-          <p className="mt-1.5 font-mono text-2xl font-bold tabular-nums text-navy-900">
+          <p className="mt-0.5 font-mono text-lg font-bold tabular-nums text-navy-900">
             {CLASS_LIST.length}
           </p>
-          <div className="mt-3 grid grid-cols-3 gap-1.5 sm:grid-cols-4 xl:grid-cols-6">
+          <div className="mt-2 grid grid-cols-4 gap-1 sm:grid-cols-6">
             {CLASS_LIST.map((cls) => (
               <div
                 key={cls}
-                className="flex items-center justify-between rounded-md border border-slate-200 bg-slate-50/80 px-2.5 py-1.5 text-xs"
+                className="flex items-center justify-between rounded border border-slate-200 bg-slate-50/80 px-2 py-1 text-[11px]"
               >
-                <span className="font-medium text-slate-600">{SHORT_ROMBEL_LABEL[cls]} :</span>
+                <span className="font-medium text-slate-600">{SHORT_ROMBEL_LABEL[cls]}:</span>
                 <span className="font-mono font-bold tabular-nums text-navy-900">
                   {rombelCounts[cls]}
                 </span>
@@ -218,36 +201,36 @@ export const HomeView: React.FC<HomeViewProps> = ({
           </div>
         </div>
 
-        <div className="flex flex-col justify-between rounded-xl border border-slate-200 bg-white p-4">
+        <div className="flex flex-col justify-between rounded-lg border border-slate-200 bg-white p-3">
           <div>
             <div className="flex items-center justify-between">
-              <p className="text-xs font-medium text-slate-500">Jumlah Siswa Terdaftar</p>
-              <Users className="h-4 w-4 text-navy-700" />
+              <p className="text-[11px] font-medium text-slate-500">Jumlah Siswa Terdaftar</p>
+              <Users className="h-3.5 w-3.5 text-navy-700" />
             </div>
-            <p className="mt-1.5 font-mono text-2xl font-bold tabular-nums text-navy-900">
+            <p className="mt-0.5 font-mono text-lg font-bold tabular-nums text-navy-900">
               {allStudents.length}
             </p>
           </div>
 
-          <div className="mt-3 space-y-2">
-            <div className="grid grid-cols-2 gap-2">
-              <div className="flex items-center justify-between rounded-md border border-slate-200 bg-slate-50/80 px-3 py-2 text-xs">
+          <div className="mt-2 space-y-1.5">
+            <div className="grid grid-cols-2 gap-1.5">
+              <div className="flex items-center justify-between rounded border border-slate-200 bg-slate-50/80 px-2.5 py-1 text-[11px]">
                 <span className="font-medium text-slate-600">L :</span>
-                <span className="font-mono text-sm font-bold tabular-nums text-navy-900">
+                <span className="font-mono text-xs font-bold tabular-nums text-navy-900">
                   {genderCounts.male}
                 </span>
               </div>
-              <div className="flex items-center justify-between rounded-md border border-slate-200 bg-slate-50/80 px-3 py-2 text-xs">
+              <div className="flex items-center justify-between rounded border border-slate-200 bg-slate-50/80 px-2.5 py-1 text-[11px]">
                 <span className="font-medium text-slate-600">P :</span>
-                <span className="font-mono text-sm font-bold tabular-nums text-navy-900">
+                <span className="font-mono text-xs font-bold tabular-nums text-navy-900">
                   {genderCounts.female}
                 </span>
               </div>
             </div>
-            <p className="text-xs text-slate-500">
+            <p className="text-[11px] text-slate-500">
               {genderCounts.unspecified > 0
-                ? `Tersinkronisasi di Cloud Firestore · ${genderCounts.unspecified} siswa belum dilengkapi data L/P di Model 8355`
-                : 'Tersinkronisasi di Cloud Firestore'}
+                ? `Tersinkronisasi di cloud · ${genderCounts.unspecified} siswa belum dilengkapi data L/P di Model 8355`
+                : 'Tersinkronisasi di cloud'}
             </p>
           </div>
         </div>

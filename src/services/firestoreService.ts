@@ -18,6 +18,7 @@ import {
   CLASS_LIST,
   classToSlug,
   DEFAULT_APP_CONFIG,
+  DOCUMENTATION_CATEGORIES,
   generateSafeId,
   getLocalDateISO,
   LETTER_TYPES,
@@ -28,9 +29,13 @@ import {
   type AttendanceRecord,
   type AttendanceStatus,
   type ClassName,
+  type DocumentationCategory,
+  type DocumentationDraftFile,
+  type DocumentationFileItem,
   type HomeroomTeacher,
   type LessonScheduleItem,
   type LetterType,
+  type Model8355Entry,
   type SarprasCondition,
   type SarprasRoom,
   type ScheduleDay,
@@ -808,37 +813,16 @@ export async function deleteCustomMenuInFirestore(menuId: string): Promise<void>
   }
 }
 
-function normalizeAnnouncementDataUrl(raw?: string): string {
-  const trimmed = String(raw || '').trim();
-  if (!trimmed || trimmed.length > 620000) return '';
-  return /^data:[a-zA-Z0-9.+/-]*(;[a-zA-Z0-9.=_+-]+)*;base64,[A-Za-z0-9+/=]+$/.test(trimmed)
-    ? trimmed
-    : '';
-}
-
 export async function createAnnouncementInFirestore(params: {
   title: string;
   content: string;
   priority: 'normal' | 'penting';
   isPinned: boolean;
   authorName: string;
-  attachmentName?: string;
-  attachmentMimeType?: string;
-  attachmentSizeBytes?: number;
-  attachmentDataUrl?: string;
   uid: string;
 }): Promise<string> {
   const id = generateSafeId('ann');
   const path = `announcements/${id}`;
-  const safeDataUrl = normalizeAnnouncementDataUrl(params.attachmentDataUrl);
-  const safeAttachmentName = safeDataUrl ? clampStr(params.attachmentName, 200) : '';
-  const safeAttachmentMime = safeDataUrl ? clampStr(params.attachmentMimeType, 120) : '';
-  const safeAttachmentSize =
-    safeDataUrl &&
-    typeof params.attachmentSizeBytes === 'number' &&
-    Number.isFinite(params.attachmentSizeBytes)
-      ? Math.max(0, Math.min(10485760, Math.round(params.attachmentSizeBytes)))
-      : 0;
 
   try {
     await setDoc(doc(db, 'announcements', id), {
@@ -848,10 +832,6 @@ export async function createAnnouncementInFirestore(params: {
       priority: params.priority === 'penting' ? 'penting' : 'normal',
       isPinned: Boolean(params.isPinned),
       authorName: clampStr(params.authorName, 120) || 'Admin Sekolah',
-      attachmentName: safeAttachmentName,
-      attachmentMimeType: safeAttachmentMime,
-      attachmentSizeBytes: safeAttachmentSize,
-      attachmentDataUrl: safeDataUrl,
       createdBy: params.uid,
       createdAt: serverTimestamp(),
       updatedBy: params.uid,
@@ -870,22 +850,9 @@ export async function updateAnnouncementInFirestore(params: {
   priority: 'normal' | 'penting';
   isPinned: boolean;
   authorName: string;
-  attachmentName?: string;
-  attachmentMimeType?: string;
-  attachmentSizeBytes?: number;
-  attachmentDataUrl?: string;
   uid: string;
 }): Promise<void> {
   const path = `announcements/${params.announcementId}`;
-  const safeDataUrl = normalizeAnnouncementDataUrl(params.attachmentDataUrl);
-  const safeAttachmentName = safeDataUrl ? clampStr(params.attachmentName, 200) : '';
-  const safeAttachmentMime = safeDataUrl ? clampStr(params.attachmentMimeType, 120) : '';
-  const safeAttachmentSize =
-    safeDataUrl &&
-    typeof params.attachmentSizeBytes === 'number' &&
-    Number.isFinite(params.attachmentSizeBytes)
-      ? Math.max(0, Math.min(10485760, Math.round(params.attachmentSizeBytes)))
-      : 0;
 
   try {
     await updateDoc(doc(db, 'announcements', params.announcementId), {
@@ -894,10 +861,6 @@ export async function updateAnnouncementInFirestore(params: {
       priority: params.priority === 'penting' ? 'penting' : 'normal',
       isPinned: Boolean(params.isPinned),
       authorName: clampStr(params.authorName, 120) || 'Admin Sekolah',
-      attachmentName: safeAttachmentName,
-      attachmentMimeType: safeAttachmentMime,
-      attachmentSizeBytes: safeAttachmentSize,
-      attachmentDataUrl: safeDataUrl,
       updatedBy: params.uid,
       updatedAt: serverTimestamp(),
     });
@@ -1226,6 +1189,119 @@ export async function importModel8355Batch(params: {
   }
 
   return { createdCount, updatedCount };
+}
+
+export interface StudentPromotionItem {
+  student: Student;
+  targetClassName?: ClassName;
+  existingModel8355?: Model8355Entry;
+}
+
+export async function promoteStudentsBatchInFirestore(params: {
+  mode: 'promote' | 'graduate';
+  items: StudentPromotionItem[];
+  allStudents: Student[];
+  uid: string;
+}): Promise<{ updatedCount: number }> {
+  const { mode, items, allStudents, uid } = params;
+  if (items.length === 0) {
+    return { updatedCount: 0 };
+  }
+
+  if (mode === 'graduate') {
+    const modelOps: Array<(batch: ReturnType<typeof writeBatch>) => void> = items.map(
+      ({ student, existingModel8355 }) => {
+        const ref = doc(db, 'model_8355', student.id);
+        const safeGender: '' | 'L' | 'P' =
+          existingModel8355?.gender === 'L' || existingModel8355?.gender === 'P'
+            ? existingModel8355.gender
+            : '';
+        const rawDate = clampStr(existingModel8355?.birthDate, 10);
+        const safeBirthDate = /^\d{4}-\d{2}-\d{2}$/.test(rawDate) ? rawDate : '';
+        const safeFatherName = clampStr(existingModel8355?.fatherName, 120);
+        const safeMotherName = clampStr(existingModel8355?.motherName, 120);
+        const combinedParent =
+          clampStr(existingModel8355?.parentName, 120) ||
+          [safeFatherName, safeMotherName].filter(Boolean).join(' / ').slice(0, 120);
+
+        const payload = {
+          schoolId: SCHOOL_ID,
+          studentId: student.id,
+          gender: safeGender,
+          birthPlace: clampStr(existingModel8355?.birthPlace, 100),
+          birthDate: safeBirthDate,
+          nik: clampStr(existingModel8355?.nik, 25),
+          religion: clampStr(existingModel8355?.religion, 30),
+          fatherName: safeFatherName,
+          motherName: safeMotherName,
+          parentName: combinedParent,
+          address: clampStr(existingModel8355?.address, 250),
+          statusNote: 'Lulus',
+          updatedBy: uid,
+          updatedAt: serverTimestamp(),
+        };
+
+        return (batch) => {
+          if (existingModel8355) {
+            batch.update(ref, payload);
+          } else {
+            batch.set(ref, payload);
+          }
+        };
+      }
+    );
+
+    await commitBatchedOperations(modelOps, 'model_8355', 5);
+    return { updatedCount: items.length };
+  }
+
+  // mode === 'promote'
+  const movingIds = new Set(items.map((item) => item.student.id));
+  const nextOrderByClass = new Map<ClassName, number>();
+  CLASS_LIST.forEach((cls) => {
+    const remaining = allStudents.filter((s) => s.className === cls && !movingIds.has(s.id));
+    const maxIdx = remaining.reduce((max, s) => Math.max(max, (s.orderIndex || 0) + 1), 0);
+    nextOrderByClass.set(cls, maxIdx);
+  });
+
+  const studentOps: Array<(batch: ReturnType<typeof writeBatch>) => void> = [];
+  const modelStatusOps: Array<(batch: ReturnType<typeof writeBatch>) => void> = [];
+
+  items.forEach(({ student, targetClassName, existingModel8355 }) => {
+    const targetClass = normalizeClassNameStrict(targetClassName || student.className);
+    const nextOrder = Math.min(100000, Math.max(0, nextOrderByClass.get(targetClass) ?? 0));
+    nextOrderByClass.set(targetClass, nextOrder + 1);
+
+    const stuRef = doc(db, 'students', student.id);
+    studentOps.push((batch) => {
+      batch.update(stuRef, {
+        className: targetClass,
+        orderIndex: nextOrder,
+        updatedBy: uid,
+        updatedAt: serverTimestamp(),
+      });
+    });
+
+    if (existingModel8355 && existingModel8355.statusNote && existingModel8355.statusNote !== 'Aktif') {
+      const mRef = doc(db, 'model_8355', student.id);
+      modelStatusOps.push((batch) => {
+        batch.update(mRef, {
+          statusNote: 'Aktif',
+          updatedBy: uid,
+          updatedAt: serverTimestamp(),
+        });
+      });
+    }
+  });
+
+  if (studentOps.length > 0) {
+    await commitBatchedOperations(studentOps, 'students', 10);
+  }
+  if (modelStatusOps.length > 0) {
+    await commitBatchedOperations(modelStatusOps, 'model_8355', 5);
+  }
+
+  return { updatedCount: items.length };
 }
 
 function normalizeScheduleTime(raw: string | undefined | null, fallback: string): string {
@@ -1915,6 +1991,181 @@ export async function deleteSchoolLetterInFirestore(letterId: string): Promise<v
   const path = `school_letters/${letterId}`;
   try {
     await deleteDoc(doc(db, 'school_letters', letterId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
+function normalizeDocumentationCategory(raw: string): DocumentationCategory {
+  return (DOCUMENTATION_CATEGORIES as readonly string[]).includes(raw)
+    ? (raw as DocumentationCategory)
+    : 'Akademik';
+}
+
+function normalizeDocumentationThumbnail(raw: string): string {
+  const trimmed = String(raw || '').trim();
+  if (!trimmed || trimmed.length > 85000) return '';
+  return /^data:image\/[a-zA-Z0-9.+/-]+;base64,[A-Za-z0-9+/=]+$/.test(trimmed) ? trimmed : '';
+}
+
+function normalizeDocumentationFileDataUrl(raw: string): string {
+  const trimmed = String(raw || '').trim();
+  if (!trimmed || trimmed.length > 850000) return '';
+  return /^data:[a-zA-Z0-9.+/-]*(;[a-zA-Z0-9.=_+-]+)*;base64,[A-Za-z0-9+/=]+$/.test(trimmed)
+    ? trimmed
+    : '';
+}
+
+export async function createSchoolDocumentationInFirestore(params: {
+  title: string;
+  activityDate: string;
+  category: DocumentationCategory;
+  description: string;
+  files: DocumentationDraftFile[];
+  archivedByName: string;
+  uid: string;
+}): Promise<string> {
+  const validFiles = params.files
+    .slice(0, 20)
+    .filter((f) => Boolean(normalizeDocumentationFileDataUrl(f.fileDataUrl)));
+
+  if (validFiles.length === 0) {
+    throw new Error('Minimal satu lampiran foto atau PDF yang valid wajib disertakan.');
+  }
+
+  const docId = generateSafeId('dok');
+  const docPath = `school_documentations/${docId}`;
+  const safeActivityDate = /^\d{4}-\d{2}-\d{2}$/.test(params.activityDate)
+    ? params.activityDate
+    : getLocalDateISO();
+
+  const photoFiles = validFiles.filter((f) => f.fileKind === 'image');
+  const pdfFiles = validFiles.filter((f) => f.fileKind === 'pdf');
+  const firstCoverRaw = photoFiles.find((f) => f.thumbnailDataUrl)?.thumbnailDataUrl || '';
+  const coverThumbnailDataUrl = normalizeDocumentationThumbnail(firstCoverRaw);
+
+  const totalOriginalBytes = validFiles.reduce(
+    (sum, f) => sum + Math.max(0, Math.round(f.originalSizeBytes || 0)),
+    0
+  );
+  const totalCompressedBytes = validFiles.reduce(
+    (sum, f) => sum + Math.max(0, Math.round(f.compressedSizeBytes || 0)),
+    0
+  );
+
+  try {
+    await setDoc(doc(db, 'school_documentations', docId), {
+      schoolId: SCHOOL_ID,
+      title: clampStr(params.title, 160) || 'Dokumentasi Kegiatan',
+      activityDate: safeActivityDate,
+      category: normalizeDocumentationCategory(params.category),
+      description: clampStr(params.description, 2000),
+      coverThumbnailDataUrl,
+      fileCount: validFiles.length,
+      photoCount: photoFiles.length,
+      pdfCount: pdfFiles.length,
+      totalOriginalBytes: Math.min(500000000, totalOriginalBytes),
+      totalCompressedBytes: Math.min(100000000, totalCompressedBytes),
+      archivedByName: clampStr(params.archivedByName, 120) || 'Guru / Admin',
+      createdBy: params.uid,
+      createdAt: serverTimestamp(),
+      updatedBy: params.uid,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, docPath);
+  }
+
+  // Commit files in chunks of 5 (each file create calls exists() in security rules)
+  const fileOps: Array<(batch: ReturnType<typeof writeBatch>) => void> = validFiles.map((file, idx) => {
+    const fileId = generateSafeId('dokf');
+    const fileRef = doc(db, 'school_documentation_files', fileId);
+    const safeDataUrl = normalizeDocumentationFileDataUrl(file.fileDataUrl);
+    const safeOrig = Math.max(0, Math.min(104857600, Math.round(file.originalSizeBytes || 0)));
+    const safeComp = Math.max(0, Math.min(1048576, Math.round(file.compressedSizeBytes || 0)));
+
+    return (batch) => {
+      batch.set(fileRef, {
+        schoolId: SCHOOL_ID,
+        documentationId: docId,
+        fileKind: file.fileKind === 'pdf' ? 'pdf' : 'image',
+        fileName: clampStr(file.fileName, 200) || `lampiran-${idx + 1}`,
+        fileMimeType: clampStr(file.fileMimeType, 120) || 'application/octet-stream',
+        originalSizeBytes: safeOrig,
+        compressedSizeBytes: safeComp,
+        fileDataUrl: safeDataUrl,
+        storageUrl: clampStr(file.storageUrl, 500),
+        orderIndex: Math.min(30, idx),
+        createdBy: params.uid,
+        createdAt: serverTimestamp(),
+      });
+    };
+  });
+
+  await commitBatchedOperations(fileOps, `school_documentation_files`, 5);
+  return docId;
+}
+
+export async function fetchDocumentationFilesFromFirestore(
+  documentationId: string
+): Promise<DocumentationFileItem[]> {
+  const path = `school_documentation_files?documentationId=${documentationId}`;
+  try {
+    const snap = await getDocs(
+      query(
+        collection(db, 'school_documentation_files'),
+        where('schoolId', '==', SCHOOL_ID),
+        where('documentationId', '==', documentationId)
+      )
+    );
+    const items: DocumentationFileItem[] = [];
+    snap.forEach((docSnap) => {
+      const d = docSnap.data();
+      const createdAtMs =
+        typeof d.createdAt?.toMillis === 'function' ? d.createdAt.toMillis() : 0;
+      items.push({
+        id: docSnap.id,
+        schoolId: d.schoolId || SCHOOL_ID,
+        documentationId: String(d.documentationId || documentationId),
+        fileKind: d.fileKind === 'pdf' ? 'pdf' : 'image',
+        fileName: String(d.fileName || ''),
+        fileMimeType: String(d.fileMimeType || ''),
+        originalSizeBytes: typeof d.originalSizeBytes === 'number' ? d.originalSizeBytes : 0,
+        compressedSizeBytes: typeof d.compressedSizeBytes === 'number' ? d.compressedSizeBytes : 0,
+        fileDataUrl: String(d.fileDataUrl || ''),
+        storageUrl: String(d.storageUrl || ''),
+        orderIndex: typeof d.orderIndex === 'number' ? d.orderIndex : 0,
+        createdBy: d.createdBy,
+        createdAtMs,
+      });
+    });
+    items.sort((a, b) => a.orderIndex - b.orderIndex || (a.createdAtMs || 0) - (b.createdAtMs || 0));
+    return items;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, path);
+  }
+}
+
+export async function deleteSchoolDocumentationInFirestore(documentationId: string): Promise<void> {
+  const path = `school_documentations/${documentationId}`;
+  try {
+    const filesSnap = await getDocs(
+      query(
+        collection(db, 'school_documentation_files'),
+        where('schoolId', '==', SCHOOL_ID),
+        where('documentationId', '==', documentationId)
+      )
+    );
+    const deleteOps: Array<(batch: ReturnType<typeof writeBatch>) => void> = [];
+    filesSnap.forEach((fileSnap) => {
+      deleteOps.push((batch) => {
+        batch.delete(fileSnap.ref);
+      });
+    });
+    deleteOps.push((batch) => {
+      batch.delete(doc(db, 'school_documentations', documentationId));
+    });
+    await commitBatchedOperations(deleteOps, path, 200);
   } catch (error) {
     handleFirestoreError(error, OperationType.DELETE, path);
   }

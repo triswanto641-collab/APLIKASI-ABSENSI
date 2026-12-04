@@ -1,0 +1,236 @@
+import type { DocumentationDraftFile } from '../types';
+
+const MAX_FULL_IMAGE_DATA_URL_CHARS = 760000;
+const TARGET_FULL_IMAGE_DATA_URL_CHARS = 320000;
+const MAX_COVER_THUMBNAIL_CHARS = 65000;
+const MAX_PDF_DATA_URL_CHARS = 820000;
+
+export function formatFileSize(bytes: number): string {
+  if (!Number.isFinite(bytes) || bytes <= 0) return '0 B';
+  if (bytes < 1024) return `${Math.round(bytes)} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
+}
+
+export function calcCompressionSavingsPercent(originalBytes: number, compressedBytes: number): number {
+  if (!originalBytes || originalBytes <= 0 || compressedBytes >= originalBytes) return 0;
+  return Math.round(((originalBytes - compressedBytes) / originalBytes) * 100);
+}
+
+export function estimateDataUrlBytes(dataUrl: string): number {
+  const commaIdx = dataUrl.indexOf(',');
+  if (commaIdx === -1) return 0;
+  const base64 = dataUrl.slice(commaIdx + 1);
+  const padding = base64.endsWith('==') ? 2 : base64.endsWith('=') ? 1 : 0;
+  return Math.max(0, Math.floor((base64.length * 3) / 4) - padding);
+}
+
+function readFileAsDataUrl(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(typeof reader.result === 'string' ? reader.result : '');
+    reader.onerror = () => reject(new Error(`Gagal membaca file "${file.name}".`));
+    reader.readAsDataURL(file);
+  });
+}
+
+function loadImageElement(src: string): Promise<HTMLImageElement> {
+  return new Promise((resolve, reject) => {
+    const img = new Image();
+    img.onload = () => resolve(img);
+    img.onerror = () => reject(new Error('Format gambar tidak dapat diproses oleh browser.'));
+    img.src = src;
+  });
+}
+
+function renderScaledJpeg(
+  img: HTMLImageElement,
+  maxDim: number,
+  qualities: number[],
+  maxChars: number
+): string {
+  let width = img.naturalWidth || 1200;
+  let height = img.naturalHeight || 900;
+  if (width > maxDim || height > maxDim) {
+    const ratio = Math.min(maxDim / width, maxDim / height);
+    width = Math.max(1, Math.round(width * ratio));
+    height = Math.max(1, Math.round(height * ratio));
+  }
+
+  const canvas = document.createElement('canvas');
+  canvas.width = width;
+  canvas.height = height;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return '';
+
+  ctx.fillStyle = '#ffffff';
+  ctx.fillRect(0, 0, width, height);
+  ctx.drawImage(img, 0, 0, width, height);
+
+  let latest = '';
+  for (const quality of qualities) {
+    const candidate = canvas.toDataURL('image/jpeg', quality);
+    latest = candidate;
+    if (candidate.length <= maxChars) {
+      return candidate;
+    }
+  }
+  return latest;
+}
+
+export async function compressDocumentationImage(file: File): Promise<{
+  fileDataUrl: string;
+  thumbnailDataUrl: string;
+  compressedSizeBytes: number;
+  wasCompressed: boolean;
+}> {
+  const rawDataUrl = await readFileAsDataUrl(file);
+  if (!rawDataUrl) {
+    throw new Error(`File "${file.name}" kosong atau tidak terbaca.`);
+  }
+
+  const img = await loadImageElement(rawDataUrl);
+
+  // Automatic multi-step Canvas compression for uploaded activity photos
+  let compressedDataUrl = renderScaledJpeg(
+    img,
+    1280,
+    [0.8, 0.68, 0.56, 0.45],
+    TARGET_FULL_IMAGE_DATA_URL_CHARS
+  );
+
+  if (!compressedDataUrl || compressedDataUrl.length > TARGET_FULL_IMAGE_DATA_URL_CHARS) {
+    compressedDataUrl = renderScaledJpeg(
+      img,
+      960,
+      [0.72, 0.58, 0.46],
+      TARGET_FULL_IMAGE_DATA_URL_CHARS
+    );
+  }
+
+  if (compressedDataUrl.length > MAX_FULL_IMAGE_DATA_URL_CHARS) {
+    compressedDataUrl = renderScaledJpeg(
+      img,
+      720,
+      [0.62, 0.48, 0.36],
+      MAX_FULL_IMAGE_DATA_URL_CHARS
+    );
+  }
+
+  if (!compressedDataUrl || compressedDataUrl.length > MAX_FULL_IMAGE_DATA_URL_CHARS) {
+    throw new Error(`Foto "${file.name}" gagal dikompresi ke ukuran yang aman untuk penyimpanan.`);
+  }
+
+  // Generate compact cover thumbnail (~400px) for Gallery cards
+  let thumbnailDataUrl = renderScaledJpeg(
+    img,
+    400,
+    [0.72, 0.58, 0.44],
+    MAX_COVER_THUMBNAIL_CHARS
+  );
+  if (thumbnailDataUrl.length > MAX_COVER_THUMBNAIL_CHARS) {
+    thumbnailDataUrl = renderScaledJpeg(img, 280, [0.58, 0.42], MAX_COVER_THUMBNAIL_CHARS);
+  }
+  if (thumbnailDataUrl.length > MAX_COVER_THUMBNAIL_CHARS) {
+    thumbnailDataUrl = '';
+  }
+
+  const compressedSizeBytes = estimateDataUrlBytes(compressedDataUrl);
+  return {
+    fileDataUrl: compressedDataUrl,
+    thumbnailDataUrl,
+    compressedSizeBytes,
+    wasCompressed: compressedSizeBytes < file.size || file.type !== 'image/jpeg',
+  };
+}
+
+function isImageFile(file: File): boolean {
+  if (file.type.startsWith('image/')) return true;
+  return /\.(jpe?g|png|webp|gif|bmp)$/i.test(file.name);
+}
+
+function isPdfFile(file: File): boolean {
+  if (file.type === 'application/pdf') return true;
+  return /\.pdf$/i.test(file.name);
+}
+
+function makeDraftLocalId(): string {
+  return `docf_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
+}
+
+export async function processDocumentationFiles(
+  fileList: FileList | File[],
+  existingCount = 0,
+  maxTotalFiles = 20
+): Promise<{ accepted: DocumentationDraftFile[]; errors: string[] }> {
+  const files = Array.from(fileList);
+  const accepted: DocumentationDraftFile[] = [];
+  const errors: string[] = [];
+
+  for (const file of files) {
+    if (existingCount + accepted.length >= maxTotalFiles) {
+      errors.push(`Maksimal ${maxTotalFiles} lampiran per kegiatan.`);
+      break;
+    }
+
+    const safeName = file.name.trim().slice(0, 200) || 'lampiran';
+
+    if (isImageFile(file)) {
+      try {
+        const result = await compressDocumentationImage(file);
+        const jpegName = safeName.replace(/\.[^.]+$/, '') + '.jpg';
+        accepted.push({
+          localId: makeDraftLocalId(),
+          fileKind: 'image',
+          fileName: jpegName.slice(0, 200),
+          fileMimeType: 'image/jpeg',
+          originalSizeBytes: file.size,
+          compressedSizeBytes: result.compressedSizeBytes,
+          fileDataUrl: result.fileDataUrl,
+          thumbnailDataUrl: result.thumbnailDataUrl,
+          storageUrl: '',
+          wasCompressed: result.wasCompressed,
+        });
+      } catch (err) {
+        errors.push(err instanceof Error ? err.message : `Gagal memproses foto "${safeName}".`);
+      }
+      continue;
+    }
+
+    if (isPdfFile(file)) {
+      try {
+        const pdfDataUrl = await readFileAsDataUrl(file);
+        if (!pdfDataUrl.startsWith('data:application/pdf;base64,')) {
+          errors.push(`File "${safeName}" bukan dokumen PDF yang valid.`);
+          continue;
+        }
+        if (pdfDataUrl.length > MAX_PDF_DATA_URL_CHARS) {
+          errors.push(
+            `PDF "${safeName}" (${formatFileSize(file.size)}) melebihi batas arsip 600 KB per file PDF.`
+          );
+          continue;
+        }
+        const pdfBytes = estimateDataUrlBytes(pdfDataUrl) || file.size;
+        accepted.push({
+          localId: makeDraftLocalId(),
+          fileKind: 'pdf',
+          fileName: safeName,
+          fileMimeType: 'application/pdf',
+          originalSizeBytes: file.size,
+          compressedSizeBytes: pdfBytes,
+          fileDataUrl: pdfDataUrl,
+          thumbnailDataUrl: '',
+          storageUrl: '',
+          wasCompressed: false,
+        });
+      } catch (err) {
+        errors.push(err instanceof Error ? err.message : `Gagal membaca PDF "${safeName}".`);
+      }
+      continue;
+    }
+
+    errors.push(`Format "${safeName}" tidak didukung. Unggah foto (JPG/PNG/WebP) atau dokumen PDF.`);
+  }
+
+  return { accepted, errors };
+}

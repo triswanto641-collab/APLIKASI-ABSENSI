@@ -48,14 +48,74 @@ export const LOGIN_SCHOOL_LOGO_URL = '/assets/aistudio/LOGO_SEKOLAH_VERSI_3_730b
 export const TUT_WURI_LOGO_URL = '/assets/aistudio/Logo-Tut-Wuri-Handayani-PNG-Warna_89d0e38f.png';
 export const PEMDA_SAMBAS_LOGO_URL = '/assets/aistudio/LOGO-KABUPATEN-SAMBAS_c319ab6e.png';
 export const APP_LOGO_URL = '/assets/aistudio/Gemini_Generated_Image_1keufl1keufl1keu_19490dd8.jpeg';
-export const APP_VERSION = 'v1.1.0';
+export const APP_VERSION = '2.1.0';
 export const DEVELOPER_PHOTO_URL = '/assets/aistudio/11111111111111_2b5757cb.png';
 export const SCHOOL_VISION_IMAGE_URL = '/assets/aistudio/WhatsApp_Image_2026-11-06_at_10.44.17_e048538d.jpeg';
 export const CLOUDFLARE_DASHBOARD_URL = 'https://dash.cloudflare.com/';
 export const SI_NYIUR_WEB_URL = 'https://si-nyiur.triswanto641.workers.dev/';
 export const NETLIFY_PROJECT_URL = CLOUDFLARE_DASHBOARD_URL;
 
-export type AppTab = 'home' | 'announcements' | 'ptk' | 'master-students' | 'daily' | 'recap' | 'students' | 'settings' | 'homeroom' | 'cases' | 'model8355' | 'schedules' | 'sarpras' | 'letters' | 'modulku' | 'custom';
+export type AppTab = 'home' | 'announcements' | 'ptk' | 'master-students' | 'daily' | 'recap' | 'students' | 'settings' | 'homeroom' | 'cases' | 'model8355' | 'schedules' | 'sarpras' | 'letters' | 'documentation' | 'modulku' | 'custom';
+
+export const DOCUMENTATION_CATEGORIES = ['Akademik', 'Kesiswaan', 'Humas', 'Rapat'] as const;
+export type DocumentationCategory = (typeof DOCUMENTATION_CATEGORIES)[number];
+export type DocumentationFileKind = 'image' | 'pdf';
+
+export interface SchoolDocumentation {
+  id: string;
+  schoolId: string;
+  title: string;
+  activityDate: string;
+  category: DocumentationCategory;
+  description: string;
+  coverThumbnailDataUrl: string;
+  fileCount: number;
+  photoCount: number;
+  pdfCount: number;
+  totalOriginalBytes: number;
+  totalCompressedBytes: number;
+  archivedByName: string;
+  createdBy?: string;
+  createdAtMs?: number;
+  updatedAtMs?: number;
+}
+
+export interface DocumentationFileItem {
+  id: string;
+  schoolId: string;
+  documentationId: string;
+  fileKind: DocumentationFileKind;
+  fileName: string;
+  fileMimeType: string;
+  originalSizeBytes: number;
+  compressedSizeBytes: number;
+  fileDataUrl: string;
+  storageUrl: string;
+  orderIndex: number;
+  createdBy?: string;
+  createdAtMs?: number;
+}
+
+export interface DocumentationDraftFile {
+  localId: string;
+  fileKind: DocumentationFileKind;
+  fileName: string;
+  fileMimeType: string;
+  originalSizeBytes: number;
+  compressedSizeBytes: number;
+  fileDataUrl: string;
+  thumbnailDataUrl: string;
+  storageUrl: string;
+  wasCompressed: boolean;
+}
+
+export interface DocumentationFormState {
+  title: string;
+  activityDate: string;
+  category: DocumentationCategory;
+  description: string;
+  files: DocumentationDraftFile[];
+}
 
 export const LETTER_TYPES = ['Surat Masuk', 'Surat Keluar', 'Surat Lainnya'] as const;
 export type LetterType = (typeof LETTER_TYPES)[number];

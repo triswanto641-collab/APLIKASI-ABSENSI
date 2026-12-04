@@ -1237,6 +1237,188 @@
         "updatedBy",
         "updatedAt"
       ]
+    },
+    "SchoolDocumentation": {
+      "title": "SchoolDocumentation",
+      "description": "Archived school activity documentation metadata record with category, description, cover thumbnail, and file counters.",
+      "type": "object",
+      "properties": {
+        "schoolId": {
+          "type": "string",
+          "pattern": "^sd_utama$",
+          "maxLength": 32
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 160
+        },
+        "activityDate": {
+          "type": "string",
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+          "maxLength": 10
+        },
+        "category": {
+          "type": "string",
+          "enum": ["Akademik", "Kesiswaan", "Humas", "Rapat"]
+        },
+        "description": {
+          "type": "string",
+          "maxLength": 2000
+        },
+        "coverThumbnailDataUrl": {
+          "type": "string",
+          "maxLength": 85000
+        },
+        "fileCount": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 30
+        },
+        "photoCount": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 30
+        },
+        "pdfCount": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 30
+        },
+        "totalOriginalBytes": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 500000000
+        },
+        "totalCompressedBytes": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 100000000
+        },
+        "archivedByName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "createdBy": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedBy": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "schoolId",
+        "title",
+        "activityDate",
+        "category",
+        "description",
+        "coverThumbnailDataUrl",
+        "fileCount",
+        "photoCount",
+        "pdfCount",
+        "totalOriginalBytes",
+        "totalCompressedBytes",
+        "archivedByName",
+        "createdBy",
+        "createdAt",
+        "updatedBy",
+        "updatedAt"
+      ]
+    },
+    "SchoolDocumentationFile": {
+      "title": "SchoolDocumentationFile",
+      "description": "Individual compressed photo or PDF attachment linked to a SchoolDocumentation record.",
+      "type": "object",
+      "properties": {
+        "schoolId": {
+          "type": "string",
+          "pattern": "^sd_utama$",
+          "maxLength": 32
+        },
+        "documentationId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "fileKind": {
+          "type": "string",
+          "enum": ["image", "pdf"]
+        },
+        "fileName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "fileMimeType": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "originalSizeBytes": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 104857600
+        },
+        "compressedSizeBytes": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 1048576
+        },
+        "fileDataUrl": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 850000
+        },
+        "storageUrl": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "orderIndex": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 30
+        },
+        "createdBy": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "schoolId",
+        "documentationId",
+        "fileKind",
+        "fileName",
+        "fileMimeType",
+        "originalSizeBytes",
+        "compressedSizeBytes",
+        "fileDataUrl",
+        "storageUrl",
+        "orderIndex",
+        "createdBy",
+        "createdAt"
+      ]
     }
   },
   "firestore": {
@@ -1307,6 +1489,14 @@
     "/school_letters/{letterId}": {
       "schema": { "$ref": "#/entities/SchoolLetter" },
       "description": "Archived incoming, outgoing, and general letters stored inside the application."
+    },
+    "/school_documentations/{docId}": {
+      "schema": { "$ref": "#/entities/SchoolDocumentation" },
+      "description": "Archived school activity documentation records (Akademik, Kesiswaan, Humas, Rapat)."
+    },
+    "/school_documentation_files/{fileId}": {
+      "schema": { "$ref": "#/entities/SchoolDocumentationFile" },
+      "description": "Compressed activity photos and PDF files linked to archived school documentation."
     }
   }
 }

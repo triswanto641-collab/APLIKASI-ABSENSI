@@ -52,15 +52,91 @@ export function normalizeDisplayTime(raw: string): string {
 
 export function isFixedMondayFlagSlot(item: {
   day: ScheduleDay;
-  periodNumber: number;
+  periodNumber?: number;
   startTime: string;
   endTime: string;
 }): boolean {
   if (item.day !== 'Senin') return false;
-  if (item.periodNumber === 1) return true;
   const startMin = timeToMinutes(item.startTime);
   const endMin = timeToMinutes(item.endTime);
   return startMin < 7 * 60 + 35 && endMin > 7 * 60;
+}
+
+export function normalizeSlotKey(startTime: string, endTime: string): string {
+  return `${normalizeDisplayTime(startTime)}-${normalizeDisplayTime(endTime)}`;
+}
+
+/**
+ * Computes chronological 1-based period numbers for a class's schedule items
+ * across the week (grouping identical start–end time windows chronologically,
+ * including Monday 07.00–07.35 Upacara Bendera).
+ */
+export function computeChronologicalPeriodBySlotKey(
+  items: ReadonlyArray<{
+    day: ScheduleDay;
+    startTime: string;
+    endTime: string;
+  }>
+): Map<string, number> {
+  const slotMap = new Map<string, { key: string; startMin: number; endMin: number }>();
+
+  const flagKey = normalizeSlotKey(
+    STANDARD_FLAG_CEREMONY.startTime,
+    STANDARD_FLAG_CEREMONY.endTime
+  );
+  slotMap.set(flagKey, {
+    key: flagKey,
+    startMin: timeToMinutes(STANDARD_FLAG_CEREMONY.startTime),
+    endMin: timeToMinutes(STANDARD_FLAG_CEREMONY.endTime),
+  });
+
+  items.forEach((item) => {
+    const start = normalizeDisplayTime(item.startTime);
+    const end = normalizeDisplayTime(item.endTime);
+    if (!start || !end) return;
+    const key = `${start}-${end}`;
+    if (!slotMap.has(key)) {
+      slotMap.set(key, {
+        key,
+        startMin: timeToMinutes(start),
+        endMin: timeToMinutes(end),
+      });
+    }
+  });
+
+  const sorted = Array.from(slotMap.values()).sort(
+    (a, b) => a.startMin - b.startMin || a.endMin - b.endMin || a.key.localeCompare(b.key)
+  );
+
+  const result = new Map<string, number>();
+  sorted.forEach((slot, idx) => {
+    result.set(slot.key, Math.max(1, Math.min(20, idx + 1)));
+  });
+  return result;
+}
+
+export function computeChronologicalPeriodForSlot(params: {
+  classItems: LessonScheduleItem[];
+  day: ScheduleDay;
+  startTime: string;
+  endTime: string;
+  excludeId?: string;
+}): number {
+  const filtered = params.classItems.filter((it) => it.id !== params.excludeId);
+  const combined = [
+    ...filtered.map((it) => ({
+      day: it.day,
+      startTime: it.startTime,
+      endTime: it.endTime,
+    })),
+    {
+      day: params.day,
+      startTime: params.startTime,
+      endTime: params.endTime,
+    },
+  ];
+  const map = computeChronologicalPeriodBySlotKey(combined);
+  return map.get(normalizeSlotKey(params.startTime, params.endTime)) ?? 1;
 }
 
 export interface TimelineScheduleEntry {
@@ -101,31 +177,40 @@ export function buildMatrixTimelineRows(params: {
   const { items, selectedDayFilter, searchQuery = '' } = params;
   const q = searchQuery.trim().toLowerCase();
 
-  const periodMap = new Map<
-    number,
+  // Group by normalized time window across all class items so chronological numbering
+  // stays consistent regardless of day filter or search query.
+  const slotMap = new Map<
+    string,
     {
-      periodNumber: number;
+      slotKey: string;
       startTime: string;
       endTime: string;
+      startMinutes: number;
+      endMinutes: number;
       byDay: Partial<Record<ScheduleDay, TimelineScheduleEntry[]>>;
     }
   >();
 
-  const ensurePeriodRow = (periodNumber: number, startTime: string, endTime: string) => {
-    let row = periodMap.get(periodNumber);
+  const ensureTimeRow = (startTime: string, endTime: string) => {
+    const normStart = normalizeDisplayTime(startTime);
+    const normEnd = normalizeDisplayTime(endTime);
+    const slotKey = `${normStart}-${normEnd}`;
+    let row = slotMap.get(slotKey);
     if (!row) {
       row = {
-        periodNumber,
-        startTime: normalizeDisplayTime(startTime),
-        endTime: normalizeDisplayTime(endTime),
+        slotKey,
+        startTime: normStart,
+        endTime: normEnd,
+        startMinutes: timeToMinutes(normStart),
+        endMinutes: timeToMinutes(normEnd),
         byDay: {},
       };
-      periodMap.set(periodNumber, row);
+      slotMap.set(slotKey, row);
     }
     return row;
   };
 
-  // Inject fixed Senin 07.00 - 07.35 Upacara Bendera unless filtered out by day or search
+  // Inject fixed Senin 07.00 - 07.35 Upacara Bendera
   const includesMonday = selectedDayFilter === 'ALL' || selectedDayFilter === 'Senin';
   const matchesFlagSearch =
     !q ||
@@ -134,19 +219,13 @@ export function buildMatrixTimelineRows(params: {
     STANDARD_FLAG_CEREMONY.teacherName.toLowerCase().includes(q) ||
     'senin'.includes(q);
 
+  const flagRow = ensureTimeRow(STANDARD_FLAG_CEREMONY.startTime, STANDARD_FLAG_CEREMONY.endTime);
   if (includesMonday && matchesFlagSearch) {
-    const p1 = ensurePeriodRow(
-      STANDARD_FLAG_CEREMONY.periodNumber,
-      STANDARD_FLAG_CEREMONY.startTime,
-      STANDARD_FLAG_CEREMONY.endTime
-    );
-    p1.startTime = STANDARD_FLAG_CEREMONY.startTime;
-    p1.endTime = STANDARD_FLAG_CEREMONY.endTime;
-    p1.byDay.Senin = [
+    flagRow.byDay.Senin = [
       {
         id: 'fixed-upacara-senin',
         day: 'Senin',
-        periodNumber: STANDARD_FLAG_CEREMONY.periodNumber,
+        periodNumber: 1,
         startTime: STANDARD_FLAG_CEREMONY.startTime,
         endTime: STANDARD_FLAG_CEREMONY.endTime,
         subject: STANDARD_FLAG_CEREMONY.subject,
@@ -157,7 +236,26 @@ export function buildMatrixTimelineRows(params: {
     ];
   }
 
-  // Merge user-configured items (skipping any custom override on Senin period 1 / 07.00-07.35)
+  // Register all distinct time windows from class items first so period numbering is stable
+  items.forEach((item) => {
+    if (isFixedMondayFlagSlot(item)) return;
+    ensureTimeRow(item.startTime, item.endTime);
+  });
+
+  // Sort all time windows chronologically and assign sequential 1, 2, 3...
+  const sortedTimeRows = Array.from(slotMap.values()).sort(
+    (a, b) =>
+      a.startMinutes - b.startMinutes ||
+      a.endMinutes - b.endMinutes ||
+      a.slotKey.localeCompare(b.slotKey)
+  );
+
+  const periodBySlotKey = new Map<string, number>();
+  sortedTimeRows.forEach((slot, idx) => {
+    periodBySlotKey.set(slot.slotKey, idx + 1);
+  });
+
+  // Populate visible entries into matching time rows
   items.forEach((item) => {
     if (selectedDayFilter !== 'ALL' && item.day !== selectedDayFilter) return;
     if (isFixedMondayFlagSlot(item)) return;
@@ -169,12 +267,13 @@ export function buildMatrixTimelineRows(params: {
       if (!hay.includes(q)) return;
     }
 
-    const row = ensurePeriodRow(item.periodNumber, item.startTime, item.endTime);
+    const row = ensureTimeRow(item.startTime, item.endTime);
+    const assignedPeriod = periodBySlotKey.get(row.slotKey) ?? 1;
     const list = row.byDay[item.day] || [];
     list.push({
       id: item.id,
       day: item.day,
-      periodNumber: item.periodNumber,
+      periodNumber: assignedPeriod,
       startTime: normalizeDisplayTime(item.startTime),
       endTime: normalizeDisplayTime(item.endTime),
       subject: item.subject,
@@ -186,15 +285,30 @@ export function buildMatrixTimelineRows(params: {
     row.byDay[item.day] = list;
   });
 
-  const rows: MatrixTimelineRow[] = Array.from(periodMap.values()).map((r) => ({
-    kind: 'period',
-    key: `period-${r.periodNumber}`,
-    periodNumber: r.periodNumber,
-    startTime: r.startTime,
-    endTime: r.endTime,
-    sortMinutes: timeToMinutes(r.startTime),
-    byDay: r.byDay,
-  }));
+  // Filter rows when a day filter or search query is active so unrelated empty rows are hidden
+  const visibleTimeRows = sortedTimeRows.filter((row) => {
+    const hasEntries = Object.values(row.byDay).some((entries) => entries && entries.length > 0);
+    if (q || selectedDayFilter !== 'ALL') {
+      return hasEntries;
+    }
+    return true;
+  });
+
+  const rows: MatrixTimelineRow[] = visibleTimeRows.map((r) => {
+    const assignedPeriod = periodBySlotKey.get(r.slotKey) ?? 1;
+    if (r.byDay.Senin) {
+      r.byDay.Senin = r.byDay.Senin.map((e) => ({ ...e, periodNumber: assignedPeriod }));
+    }
+    return {
+      kind: 'period',
+      key: `period-${r.slotKey}`,
+      periodNumber: assignedPeriod,
+      startTime: r.startTime,
+      endTime: r.endTime,
+      sortMinutes: r.startMinutes,
+      byDay: r.byDay,
+    };
+  });
 
   STANDARD_BREAK_SLOTS.forEach((b) => {
     const matchesBreakSearch =
@@ -252,24 +366,78 @@ export function buildDailyListTimelineRows(params: {
   const rows: DailyListTimelineRow[] = [];
 
   days.forEach((day) => {
-    const dayRows: DailyListTimelineRow[] = [];
+    const lessonCandidates: Array<{
+      id: string;
+      day: ScheduleDay;
+      startTime: string;
+      endTime: string;
+      startMinutes: number;
+      endMinutes: number;
+      subject: string;
+      teacherName: string;
+      notes: string;
+      isFixed: boolean;
+      sourceItem?: LessonScheduleItem;
+    }> = [];
 
     if (day === 'Senin') {
-      dayRows.push({
-        kind: 'lesson',
+      lessonCandidates.push({
         id: 'fixed-upacara-senin',
         day: 'Senin',
-        periodLabel: String(STANDARD_FLAG_CEREMONY.periodNumber),
         startTime: STANDARD_FLAG_CEREMONY.startTime,
         endTime: STANDARD_FLAG_CEREMONY.endTime,
+        startMinutes: timeToMinutes(STANDARD_FLAG_CEREMONY.startTime),
+        endMinutes: timeToMinutes(STANDARD_FLAG_CEREMONY.endTime),
         subject: STANDARD_FLAG_CEREMONY.subject,
         teacherName: STANDARD_FLAG_CEREMONY.teacherName,
         notes: STANDARD_FLAG_CEREMONY.notes,
         isFixed: true,
-        sortMinutes: timeToMinutes(STANDARD_FLAG_CEREMONY.startTime),
-        periodOrder: STANDARD_FLAG_CEREMONY.periodNumber,
       });
     }
+
+    items
+      .filter((item) => item.day === day && !isFixedMondayFlagSlot(item))
+      .forEach((item) => {
+        const normStart = normalizeDisplayTime(item.startTime);
+        const normEnd = normalizeDisplayTime(item.endTime);
+        lessonCandidates.push({
+          id: item.id,
+          day: item.day,
+          startTime: normStart,
+          endTime: normEnd,
+          startMinutes: timeToMinutes(normStart),
+          endMinutes: timeToMinutes(normEnd),
+          subject: item.subject,
+          teacherName: item.teacherName,
+          notes: item.notes,
+          isFixed: false,
+          sourceItem: item,
+        });
+      });
+
+    // Sort lessons chronologically for the day and assign sequential 1, 2, 3...
+    lessonCandidates.sort(
+      (a, b) =>
+        a.startMinutes - b.startMinutes ||
+        a.endMinutes - b.endMinutes ||
+        a.subject.localeCompare(b.subject, 'id')
+    );
+
+    const dayRows: DailyListTimelineRow[] = lessonCandidates.map((lesson, idx) => ({
+      kind: 'lesson',
+      id: lesson.id,
+      day: lesson.day,
+      periodLabel: String(idx + 1),
+      startTime: lesson.startTime,
+      endTime: lesson.endTime,
+      subject: lesson.subject,
+      teacherName: lesson.teacherName,
+      notes: lesson.notes,
+      isFixed: lesson.isFixed,
+      sortMinutes: lesson.startMinutes,
+      periodOrder: idx + 1,
+      sourceItem: lesson.sourceItem,
+    }));
 
     STANDARD_BREAK_SLOTS.forEach((b) => {
       dayRows.push({
@@ -287,26 +455,6 @@ export function buildDailyListTimelineRows(params: {
         periodOrder: 0,
       });
     });
-
-    items
-      .filter((item) => item.day === day && !isFixedMondayFlagSlot(item))
-      .forEach((item) => {
-        dayRows.push({
-          kind: 'lesson',
-          id: item.id,
-          day: item.day,
-          periodLabel: String(item.periodNumber),
-          startTime: normalizeDisplayTime(item.startTime),
-          endTime: normalizeDisplayTime(item.endTime),
-          subject: item.subject,
-          teacherName: item.teacherName,
-          notes: item.notes,
-          isFixed: false,
-          sortMinutes: timeToMinutes(item.startTime),
-          periodOrder: item.periodNumber,
-          sourceItem: item,
-        });
-      });
 
     dayRows.sort((a, b) => {
       if (a.sortMinutes !== b.sortMinutes) return a.sortMinutes - b.sortMinutes;

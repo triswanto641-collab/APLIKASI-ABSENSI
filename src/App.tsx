@@ -17,6 +17,7 @@ import {
   ExternalLink,
   FileSpreadsheet,
   FileText,
+  FolderArchive,
   GraduationCap,
   Home,
   Layers,
@@ -34,6 +35,7 @@ import { AdministrasiSuratView } from './components/AdministrasiSuratView';
 import { AnnouncementsView } from './components/AnnouncementsView';
 import { CustomMenuView } from './components/CustomMenuView';
 import { DailyAttendanceView } from './components/DailyAttendanceView';
+import { DocumentationArchiveView } from './components/DocumentationArchiveView';
 import { HomeView } from './components/HomeView';
 import { HomeroomSettingsView } from './components/HomeroomSettingsView';
 import { LessonSchedulesView } from './components/LessonSchedulesView';
@@ -67,6 +69,7 @@ import {
   CLOUDFLARE_DASHBOARD_URL,
   DEFAULT_APP_CONFIG,
   DEFAULT_SCHOOL_SETTINGS,
+  DOCUMENTATION_CATEGORIES,
   getLocalDateISO,
   LETTER_TYPES,
   SARPRAS_ROOMS,
@@ -80,6 +83,7 @@ import {
   type AttendanceStatus,
   type ClassName,
   type CustomMenuItem,
+  type DocumentationCategory,
   type HolidayItem,
   type HomeroomTeacher,
   type LessonScheduleItem,
@@ -88,6 +92,7 @@ import {
   type SarprasAssetItem,
   type SarprasRoom,
   type ScheduleDay,
+  type SchoolDocumentation,
   type SchoolLetter,
   type SchoolSettings,
   type Student,
@@ -96,6 +101,24 @@ import {
   type TeacherItem,
   type UserProfile,
 } from './types';
+
+function readSeenAnnouncementMs(uid: string): number {
+  try {
+    const raw = localStorage.getItem(`si_nyiur_ann_seen_${uid}`);
+    const parsed = raw ? Number(raw) : 0;
+    return Number.isFinite(parsed) && parsed > 0 ? parsed : 0;
+  } catch {
+    return 0;
+  }
+}
+
+function saveSeenAnnouncementMs(uid: string, ts: number): void {
+  try {
+    localStorage.setItem(`si_nyiur_ann_seen_${uid}`, String(ts));
+  } catch {
+    // Ignore storage errors in restricted iframes
+  }
+}
 
 export default function App() {
   const { showToast } = useToast();
@@ -142,6 +165,7 @@ export default function App() {
   const [lessonSchedules, setLessonSchedules] = useState<LessonScheduleItem[]>([]);
   const [sarprasAssets, setSarprasAssets] = useState<SarprasAssetItem[]>([]);
   const [schoolLetters, setSchoolLetters] = useState<SchoolLetter[]>([]);
+  const [schoolDocumentations, setSchoolDocumentations] = useState<SchoolDocumentation[]>([]);
   const [teachersList, setTeachersList] = useState<TeacherItem[]>([]);
   const [teacherAccounts, setTeacherAccounts] = useState<TeacherAccountItem[]>([]);
   const [registeredUsers, setRegisteredUsers] = useState<UserProfile[]>([]);
@@ -151,6 +175,8 @@ export default function App() {
   const lastReloadTokenRef = useRef<number>(DEFAULT_APP_CONFIG.forceReloadToken);
   const initialCustomMenusLoadedRef = useRef(false);
   const knownCustomMenuIdsRef = useRef<Set<string>>(new Set());
+
+  const [lastSeenAnnouncementMs, setLastSeenAnnouncementMs] = useState<number>(0);
 
   // Error State to propagate async onSnapshot errors to ErrorBoundary
   const [fatalError, setFatalError] = useState<Error | null>(null);
@@ -172,6 +198,7 @@ export default function App() {
           role: isBootAdmin ? 'admin' : 'user',
         });
         setAuthError(null);
+        setLastSeenAnnouncementMs(readSeenAnnouncementMs(user.uid));
         setAuthReady(true);
 
         void ensureUserProfile(user)
@@ -183,6 +210,7 @@ export default function App() {
           });
       } else {
         setUserProfile(null);
+        setLastSeenAnnouncementMs(0);
         setSettings(DEFAULT_SCHOOL_SETTINGS);
         setHasExistingSettings(false);
         setAppConfig(DEFAULT_APP_CONFIG);
@@ -194,6 +222,7 @@ export default function App() {
         setLessonSchedules([]);
         setSarprasAssets([]);
         setSchoolLetters([]);
+        setSchoolDocumentations([]);
         setTeachersList([]);
         setTeacherAccounts([]);
         setRegisteredUsers([]);
@@ -549,11 +578,6 @@ export default function App() {
             priority: d.priority === 'penting' ? 'penting' : 'normal',
             isPinned: Boolean(d.isPinned),
             authorName: String(d.authorName || 'Admin Sekolah'),
-            attachmentName: typeof d.attachmentName === 'string' ? d.attachmentName : '',
-            attachmentMimeType: typeof d.attachmentMimeType === 'string' ? d.attachmentMimeType : '',
-            attachmentSizeBytes:
-              typeof d.attachmentSizeBytes === 'number' ? d.attachmentSizeBytes : 0,
-            attachmentDataUrl: typeof d.attachmentDataUrl === 'string' ? d.attachmentDataUrl : '',
             createdBy: String(d.createdBy || ''),
             createdAtMs,
             updatedAtMs,
@@ -790,6 +814,58 @@ export default function App() {
       }
     );
 
+    const unsubSchoolDocumentations = onSnapshot(
+      query(collection(db, 'school_documentations'), where('schoolId', '==', SCHOOL_ID)),
+      (snap) => {
+        const list: SchoolDocumentation[] = [];
+        snap.forEach((docSnap) => {
+          const d = docSnap.data();
+          const createdAtMs =
+            typeof d.createdAt?.toMillis === 'function' ? d.createdAt.toMillis() : 0;
+          const updatedAtMs =
+            typeof d.updatedAt?.toMillis === 'function' ? d.updatedAt.toMillis() : createdAtMs;
+          const category: DocumentationCategory = (
+            DOCUMENTATION_CATEGORIES as readonly string[]
+          ).includes(d.category)
+            ? (d.category as DocumentationCategory)
+            : 'Akademik';
+          list.push({
+            id: docSnap.id,
+            schoolId: d.schoolId || SCHOOL_ID,
+            title: String(d.title || ''),
+            activityDate: String(d.activityDate || ''),
+            category,
+            description: String(d.description || ''),
+            coverThumbnailDataUrl: String(d.coverThumbnailDataUrl || ''),
+            fileCount: typeof d.fileCount === 'number' ? d.fileCount : 0,
+            photoCount: typeof d.photoCount === 'number' ? d.photoCount : 0,
+            pdfCount: typeof d.pdfCount === 'number' ? d.pdfCount : 0,
+            totalOriginalBytes:
+              typeof d.totalOriginalBytes === 'number' ? d.totalOriginalBytes : 0,
+            totalCompressedBytes:
+              typeof d.totalCompressedBytes === 'number' ? d.totalCompressedBytes : 0,
+            archivedByName: String(d.archivedByName || 'Guru / Admin'),
+            createdBy: d.createdBy,
+            createdAtMs,
+            updatedAtMs,
+          });
+        });
+        list.sort(
+          (a, b) =>
+            b.activityDate.localeCompare(a.activityDate) ||
+            (b.updatedAtMs || b.createdAtMs || 0) - (a.updatedAtMs || a.createdAtMs || 0)
+        );
+        setSchoolDocumentations(list);
+      },
+      (error) => {
+        try {
+          handleFirestoreError(error, OperationType.LIST, 'school_documentations');
+        } catch (wrapped) {
+          console.warn('Gagal memuat Arsip Dokumentasi Kegiatan:', wrapped);
+        }
+      }
+    );
+
     const isBootAdmin = Boolean(
       firebaseUser.emailVerified &&
         (firebaseUser.email || '').trim().toLowerCase() === ADMIN_EMAIL
@@ -913,6 +989,7 @@ export default function App() {
       unsubLessonSchedules();
       unsubSarprasAssets();
       unsubSchoolLetters();
+      unsubSchoolDocumentations();
       unsubSchoolTeachers();
       unsubTeacherAccounts();
       unsubRegisteredUsers();
@@ -1071,6 +1148,31 @@ export default function App() {
     document.title = `${appConfig.appName} — ${settings.schoolName}`;
   }, [appConfig.appName, settings.schoolName]);
 
+  const lastSeenAnnouncementMsRef = useRef<number>(0);
+  lastSeenAnnouncementMsRef.current = lastSeenAnnouncementMs;
+
+  useEffect(() => {
+    if (activeTab !== 'announcements' || !firebaseUser?.uid) return;
+    const maxAnnTs = announcements.reduce(
+      (max, item) => Math.max(max, item.updatedAtMs || item.createdAtMs || 0),
+      0
+    );
+    const nextSeen = Math.max(lastSeenAnnouncementMsRef.current, maxAnnTs, Date.now());
+    if (nextSeen > lastSeenAnnouncementMsRef.current) {
+      lastSeenAnnouncementMsRef.current = nextSeen;
+      setLastSeenAnnouncementMs(nextSeen);
+      saveSeenAnnouncementMs(firebaseUser.uid, nextSeen);
+    }
+  }, [activeTab, announcements, firebaseUser?.uid]);
+
+  const unreadAnnouncementsCount = useMemo(() => {
+    if (activeTab === 'announcements') return 0;
+    return announcements.filter((item) => {
+      const ts = item.updatedAtMs || item.createdAtMs || 0;
+      return ts > lastSeenAnnouncementMs;
+    }).length;
+  }, [activeTab, announcements, lastSeenAnnouncementMs]);
+
   if (!authReady) {
     return (
       <div className="flex min-h-screen items-center justify-center bg-slate-50">
@@ -1181,13 +1283,12 @@ export default function App() {
                 <Megaphone className="h-4 w-4 shrink-0" />
                 <span className="truncate">Pengumuman</span>
               </span>
-              {announcements.length > 0 && (
+              {unreadAnnouncementsCount > 0 && (
                 <span
-                  className={`ml-2 shrink-0 font-mono text-xs tabular-nums ${
-                    activeTab === 'announcements' ? 'font-semibold text-navy-700' : 'text-blue-200/80'
-                  }`}
+                  aria-label={`${unreadAnnouncementsCount} pengumuman terbaru`}
+                  className="ml-2 inline-flex min-w-[20px] shrink-0 items-center justify-center rounded-md bg-amber-400 px-1.5 py-0.5 font-mono text-[11px] font-bold leading-none tabular-nums text-navy-950"
                 >
-                  {announcements.length}
+                  {unreadAnnouncementsCount}
                 </span>
               )}
             </button>
@@ -1266,7 +1367,8 @@ export default function App() {
                 activeTab === 'model8355' ||
                 activeTab === 'schedules' ||
                 activeTab === 'sarpras' ||
-                activeTab === 'letters'
+                activeTab === 'letters' ||
+                activeTab === 'documentation'
                   ? 'bg-white/10 text-white'
                   : 'text-blue-100/90 hover:bg-white/10 hover:text-white'
               }`}
@@ -1353,6 +1455,23 @@ export default function App() {
                   <Mail className="h-4 w-4 shrink-0" />
                   <span className="truncate">Administrasi Surat</span>
                 </button>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    setActiveTab('documentation');
+                    setActiveCustomMenuId(null);
+                    setMobileSidebarOpen(false);
+                  }}
+                  className={`flex w-full items-center gap-2.5 rounded-lg px-3 py-2 text-left text-sm font-medium transition-colors ${
+                    activeTab === 'documentation'
+                      ? 'bg-white text-navy-900 shadow-sm'
+                      : 'text-blue-100/90 hover:bg-white/10 hover:text-white'
+                  }`}
+                >
+                  <FolderArchive className="h-4 w-4 shrink-0" />
+                  <span className="truncate">Dokumentasi</span>
+                </button>
               </div>
             )}
           </div>
@@ -1431,6 +1550,7 @@ export default function App() {
                           activeTab !== 'schedules' &&
                           activeTab !== 'sarpras' &&
                           activeTab !== 'letters' &&
+                          activeTab !== 'documentation' &&
                           activeTab !== 'homeroom' &&
                           activeTab !== 'home' &&
                           activeTab !== 'announcements' &&
@@ -1452,6 +1572,7 @@ export default function App() {
                                 activeTab === 'schedules' ||
                                 activeTab === 'sarpras' ||
                                 activeTab === 'letters' ||
+                                activeTab === 'documentation' ||
                                 activeTab === 'homeroom' ||
                                 activeTab === 'home' ||
                                 activeTab === 'announcements' ||
@@ -1535,8 +1656,7 @@ export default function App() {
                   <Layers className="h-4 w-4 shrink-0" />
                   <span className="truncate">Menu Tambahan</span>
                 </span>
-                <span className="ml-2 flex shrink-0 items-center gap-1.5 text-blue-200/80">
-                  <span className="font-mono text-xs tabular-nums">{visibleCustomMenus.length}</span>
+                <span className="ml-2 flex shrink-0 items-center text-blue-200/80">
                   {extraMenusOpen ? (
                     <ChevronDown className="h-4 w-4" />
                   ) : (
@@ -1715,6 +1835,8 @@ export default function App() {
                   ? 'Sarpras (Sarana & Prasarana)'
                   : activeTab === 'letters'
                   ? 'Administrasi Surat'
+                  : activeTab === 'documentation'
+                  ? 'Dokumentasi Kegiatan Sekolah'
                   : activeTab === 'homeroom'
                   ? 'Pengaturan Wali Kelas'
                   : activeTab === 'custom'
@@ -1728,6 +1850,8 @@ export default function App() {
                   ? `${activeSarprasRoom} · ${settings.schoolName}`
                   : activeTab === 'letters'
                   ? `Arsip Surat Masuk, Keluar & Lainnya · ${settings.schoolName}`
+                  : activeTab === 'documentation'
+                  ? `Arsip Foto Terkompresi & Dokumen PDF Kegiatan · ${settings.schoolName}`
                   : activeTab === 'ptk'
                   ? `Pendidik & Tenaga Kependidikan (Guru / Staf) · ${settings.schoolName}`
                   : activeTab === 'master-students'
@@ -1761,6 +1885,7 @@ export default function App() {
             activeTab !== 'schedules' &&
             activeTab !== 'sarpras' &&
             activeTab !== 'letters' &&
+            activeTab !== 'documentation' &&
             activeTab !== 'homeroom' &&
             activeTab !== 'custom' && (
             <nav
@@ -2007,6 +2132,15 @@ export default function App() {
                 letters={schoolLetters}
                 settings={settings}
                 userEmail={firebaseUser.email || ''}
+                archivedByName={userProfile?.displayName || firebaseUser.displayName || 'Guru / Admin'}
+                uid={uid}
+              />
+            )}
+
+            {activeTab === 'documentation' && (
+              <DocumentationArchiveView
+                documentations={schoolDocumentations}
+                settings={settings}
                 archivedByName={userProfile?.displayName || firebaseUser.displayName || 'Guru / Admin'}
                 uid={uid}
               />
