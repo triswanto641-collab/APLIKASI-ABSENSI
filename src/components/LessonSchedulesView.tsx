@@ -1,6 +1,8 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   CalendarDays,
+  CheckCircle2,
+  ChevronDown,
   Clock,
   Copy,
   FileSpreadsheet,
@@ -12,6 +14,7 @@ import {
   Search,
   Sparkles,
   Trash2,
+  UserCheck,
   X,
 } from 'lucide-react';
 import * as XLSX from 'xlsx';
@@ -19,6 +22,7 @@ import {
   createLessonScheduleInFirestore,
   deleteLessonScheduleInFirestore,
   replaceOrAppendClassSchedulesInFirestore,
+  saveClassSemesterSchedulesInFirestore,
   updateLessonScheduleInFirestore,
   type LessonScheduleSeedRow,
 } from '../services/firestoreService';
@@ -33,6 +37,7 @@ import {
   type LessonScheduleItem,
   type ScheduleDay,
   type SchoolSettings,
+  type TeacherItem,
 } from '../types';
 import {
   exportAllSchedulesSummaryPdfF4,
@@ -53,6 +58,7 @@ interface LessonSchedulesViewProps {
   schedules: LessonScheduleItem[];
   settings: SchoolSettings;
   teachersByClass: Partial<Record<ClassName, HomeroomTeacher>>;
+  teachersList?: TeacherItem[];
   activeClass: ClassName;
   onClassChange: (cls: ClassName) => void;
   uid: string;
@@ -99,9 +105,11 @@ const DEFAULT_PERIOD_TIMES: Record<number, { start: string; end: string }> = {
   // Istirahat II: 10.45 - 11.00
   7: { start: '11.00', end: '11.35' },
   8: { start: '11.35', end: '12.10' },
+  9: { start: '12.10', end: '12.45' },
+  10: { start: '12.45', end: '13.20' },
 };
 
-const QUICK_PERIOD_CHOICES = [1, 2, 3, 4, 5, 6] as const;
+const QUICK_PERIOD_CHOICES = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10] as const;
 
 function parseManualScheduleTime(raw: string): { formatted: string; minutes: number } | null {
   const cleaned = raw.trim().replace(/\s+/g, '');
@@ -223,6 +231,7 @@ export const LessonSchedulesView: React.FC<LessonSchedulesViewProps> = ({
   schedules,
   settings,
   teachersByClass,
+  teachersList = [],
   activeClass,
   onClassChange,
   uid,
@@ -230,11 +239,16 @@ export const LessonSchedulesView: React.FC<LessonSchedulesViewProps> = ({
   const { showToast } = useToast();
   const { printDocument } = usePrint();
 
+  const [selectedSemester, setSelectedSemester] = useState<'Ganjil' | 'Genap'>(
+    () => settings.semester || 'Ganjil'
+  );
   const [viewMode, setViewMode] = useState<'class' | 'summary'>('class');
   const [layoutMode, setLayoutMode] = useState<'matrix' | 'list'>('matrix');
   const [selectedDayFilter, setSelectedDayFilter] = useState<'ALL' | ScheduleDay>('ALL');
   const [searchQuery, setSearchQuery] = useState('');
   const [exportingPdf, setExportingPdf] = useState(false);
+  const [savingBatch, setSavingBatch] = useState(false);
+  const [lastSavedText, setLastSavedText] = useState<string>('');
 
   // Add / Edit Modal State
   const [modalOpen, setModalOpen] = useState(false);
@@ -248,10 +262,27 @@ export const LessonSchedulesView: React.FC<LessonSchedulesViewProps> = ({
   const [formTeacher, setFormTeacher] = useState<string>('');
   const [formNotes, setFormNotes] = useState<string>('');
   const [saving, setSaving] = useState(false);
+  const [teacherDropdownOpen, setTeacherDropdownOpen] = useState(false);
+  const teacherPickerRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (!teacherDropdownOpen) return;
+    const handleClickOutside = (event: MouseEvent) => {
+      if (
+        teacherPickerRef.current &&
+        !teacherPickerRef.current.contains(event.target as Node)
+      ) {
+        setTeacherDropdownOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', handleClickOutside);
+    return () => document.removeEventListener('mousedown', handleClickOutside);
+  }, [teacherDropdownOpen]);
 
   // Copy Schedule Modal State
   const [copyModalOpen, setCopyModalOpen] = useState(false);
   const [copySourceClass, setCopySourceClass] = useState<ClassName>(CLASS_LIST[0]);
+  const [copySourceSemester, setCopySourceSemester] = useState<'Ganjil' | 'Genap'>('Ganjil');
   const [copyReplace, setCopyReplace] = useState(true);
   const [copying, setCopying] = useState(false);
 
@@ -263,6 +294,32 @@ export const LessonSchedulesView: React.FC<LessonSchedulesViewProps> = ({
   }>({ open: false, title: '', message: null, buttons: [] });
 
   const todayDisplay = useMemo(() => formatIndonesianDate(getLocalDateISO()), []);
+
+  const activeMasterTeachers = useMemo(
+    () =>
+      teachersList
+        .filter((t) => t.isActive && (t.name || '').trim().length > 0)
+        .sort((a, b) => a.name.localeCompare(b.name, 'id')),
+    [teachersList]
+  );
+
+  const filteredMasterTeachers = useMemo(() => {
+    const q = formTeacher.trim().toLowerCase();
+    if (!q) return activeMasterTeachers;
+    const matched = activeMasterTeachers.filter(
+      (t) =>
+        t.name.toLowerCase().includes(q) ||
+        (t.position || '').toLowerCase().includes(q) ||
+        (t.assignedClass || '').toLowerCase().includes(q) ||
+        (t.subject || '').toLowerCase().includes(q)
+    );
+    return matched.length > 0 ? matched : activeMasterTeachers;
+  }, [activeMasterTeachers, formTeacher]);
+
+  const semesterSchedules = useMemo(
+    () => schedules.filter((s) => (s.semester || 'Ganjil') === selectedSemester),
+    [schedules, selectedSemester]
+  );
 
   const countsByClass = useMemo(() => {
     const map: Record<ClassName, number> = {
@@ -278,17 +335,17 @@ export const LessonSchedulesView: React.FC<LessonSchedulesViewProps> = ({
       'Kelas 6 A': 0,
       'Kelas 6 B': 0,
     };
-    schedules.forEach((s) => {
+    semesterSchedules.forEach((s) => {
       if (map[s.className] !== undefined) {
         map[s.className]++;
       }
     });
     return map;
-  }, [schedules]);
+  }, [semesterSchedules]);
 
   const activeClassItems = useMemo(() => {
     const dayIndex = (d: ScheduleDay) => SCHEDULE_DAYS.indexOf(d);
-    return schedules
+    return semesterSchedules
       .filter((s) => s.className === activeClass)
       .sort(
         (a, b) =>
@@ -296,7 +353,7 @@ export const LessonSchedulesView: React.FC<LessonSchedulesViewProps> = ({
           a.periodNumber - b.periodNumber ||
           a.startTime.localeCompare(b.startTime)
       );
-  }, [schedules, activeClass]);
+  }, [semesterSchedules, activeClass]);
 
   const matrixRows = useMemo(
     () =>
@@ -331,6 +388,7 @@ export const LessonSchedulesView: React.FC<LessonSchedulesViewProps> = ({
     setFormSubject('');
     setFormTeacher('');
     setFormNotes('');
+    setTeacherDropdownOpen(false);
     setModalOpen(true);
   };
 
@@ -344,6 +402,7 @@ export const LessonSchedulesView: React.FC<LessonSchedulesViewProps> = ({
     setFormSubject(item.subject);
     setFormTeacher(item.teacherName);
     setFormNotes(item.notes);
+    setTeacherDropdownOpen(false);
     setModalOpen(true);
   };
 
@@ -410,6 +469,7 @@ export const LessonSchedulesView: React.FC<LessonSchedulesViewProps> = ({
           scheduleId: editingItem.id,
           className: formClass,
           day: formDay,
+          semester: selectedSemester,
           periodNumber: parsedPeriod,
           startTime: parsedStart.formatted,
           endTime: parsedEnd.formatted,
@@ -418,11 +478,15 @@ export const LessonSchedulesView: React.FC<LessonSchedulesViewProps> = ({
           notes: formNotes.trim(),
           uid,
         });
-        showToast(`Jadwal ${formClass} (${formDay}, Nomor ${parsedPeriod}) diperbarui.`, 'success');
+        showToast(
+          `Jadwal ${formClass} Semester ${selectedSemester} (${formDay}, Nomor ${parsedPeriod}) diperbarui.`,
+          'success'
+        );
       } else {
         await createLessonScheduleInFirestore({
           className: formClass,
           day: formDay,
+          semester: selectedSemester,
           periodNumber: parsedPeriod,
           startTime: parsedStart.formatted,
           endTime: parsedEnd.formatted,
@@ -431,7 +495,10 @@ export const LessonSchedulesView: React.FC<LessonSchedulesViewProps> = ({
           notes: formNotes.trim(),
           uid,
         });
-        showToast(`Jadwal ${formClass} (${formDay}, Nomor ${parsedPeriod}) ditambahkan.`, 'success');
+        showToast(
+          `Jadwal ${formClass} Semester ${selectedSemester} (${formDay}, Nomor ${parsedPeriod}) ditambahkan.`,
+          'success'
+        );
       }
       if (formClass !== activeClass) {
         onClassChange(formClass);
@@ -507,12 +574,16 @@ export const LessonSchedulesView: React.FC<LessonSchedulesViewProps> = ({
               const rows = buildStandardSdTemplate(activeClass, activeTeacher?.name || '');
               const count = await replaceOrAppendClassSchedulesInFirestore({
                 targetClass: activeClass,
+                semester: selectedSemester,
                 rows,
                 existingTargetItems: activeClassItems,
                 replaceExisting: true,
                 uid,
               });
-              showToast(`${count} jam pelajaran template SD berhasil diterapkan ke ${activeClass}.`, 'success');
+              showToast(
+                `${count} jam pelajaran template SD (Semester ${selectedSemester}) berhasil diterapkan ke ${activeClass}.`,
+                'success'
+              );
             } catch (err) {
               showToast(
                 err instanceof Error ? `Gagal menerapkan template jadwal: ${err.message}` : 'Gagal menerapkan template jadwal SD.',
@@ -525,24 +596,67 @@ export const LessonSchedulesView: React.FC<LessonSchedulesViewProps> = ({
     });
   };
 
+  const handleSaveSemesterSchedule = async () => {
+    if (activeClassItems.length === 0) {
+      showToast(
+        `Belum ada slot mata pelajaran di ${activeClass} Semester ${selectedSemester}. Tambahkan jadwal atau gunakan Template Jadwal SD terlebih dahulu.`,
+        'info'
+      );
+      return;
+    }
+
+    setSavingBatch(true);
+    try {
+      const savedCount = await saveClassSemesterSchedulesInFirestore({
+        items: activeClassItems,
+        semester: selectedSemester,
+        uid,
+      });
+      const nowTime = new Intl.DateTimeFormat('id-ID', {
+        hour: '2-digit',
+        minute: '2-digit',
+      }).format(new Date());
+      setLastSavedText(`${nowTime}`);
+      showToast(
+        `Berhasil menyimpan ${savedCount} jadwal pelajaran ${activeClass} (Semester ${selectedSemester}) ke cloud.`,
+        'success'
+      );
+    } catch (err) {
+      showToast(
+        err instanceof Error ? `Gagal menyimpan jadwal: ${err.message}` : 'Gagal menyimpan jadwal ke cloud.',
+        'error'
+      );
+    } finally {
+      setSavingBatch(false);
+    }
+  };
+
   const handleOpenCopyModal = () => {
     const firstWithData = CLASS_LIST.find(
       (cls) => cls !== activeClass && countsByClass[cls] > 0
     );
     setCopySourceClass(firstWithData || CLASS_LIST.find((c) => c !== activeClass) || CLASS_LIST[0]);
+    setCopySourceSemester(selectedSemester);
     setCopyReplace(true);
     setCopyModalOpen(true);
   };
 
   const handleCopySchedule = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (copySourceClass === activeClass) {
-      showToast('Pilih kelas sumber yang berbeda dari kelas aktif.', 'error');
+    if (copySourceClass === activeClass && copySourceSemester === selectedSemester) {
+      showToast('Pilih rombel atau semester sumber yang berbeda dari jadwal aktif.', 'error');
       return;
     }
-    const sourceItems = schedules.filter((s) => s.className === copySourceClass);
+    const sourceItems = schedules.filter(
+      (s) =>
+        s.className === copySourceClass &&
+        (s.semester || 'Ganjil') === copySourceSemester
+    );
     if (sourceItems.length === 0) {
-      showToast(`${copySourceClass} belum memiliki jadwal pelajaran untuk disalin.`, 'error');
+      showToast(
+        `${copySourceClass} (Semester ${copySourceSemester}) belum memiliki jadwal pelajaran untuk disalin.`,
+        'error'
+      );
       return;
     }
 
@@ -564,12 +678,16 @@ export const LessonSchedulesView: React.FC<LessonSchedulesViewProps> = ({
       }));
       const count = await replaceOrAppendClassSchedulesInFirestore({
         targetClass: activeClass,
+        semester: selectedSemester,
         rows,
         existingTargetItems: activeClassItems,
         replaceExisting: copyReplace,
         uid,
       });
-      showToast(`${count} jadwal berhasil disalin dari ${copySourceClass} ke ${activeClass}.`, 'success');
+      showToast(
+        `${count} jadwal berhasil disalin dari ${copySourceClass} (Semester ${copySourceSemester}) ke ${activeClass} (Semester ${selectedSemester}).`,
+        'success'
+      );
       setCopyModalOpen(false);
     } catch (err) {
       showToast(
@@ -593,7 +711,7 @@ export const LessonSchedulesView: React.FC<LessonSchedulesViewProps> = ({
         [`JADWAL PELAJARAN — ${activeClass.toUpperCase()}`],
         [settings.schoolName],
         [
-          `Tahun Pelajaran ${settings.academicYear} · Semester ${settings.semester}${
+          `Tahun Pelajaran ${settings.academicYear} · Semester ${selectedSemester}${
             activeTeacher?.name ? ` · Wali Kelas: ${activeTeacher.name}` : ''
           }`,
         ],
@@ -627,13 +745,13 @@ export const LessonSchedulesView: React.FC<LessonSchedulesViewProps> = ({
 
     // Export Rekap + Sheet per Rombel
     const summaryAoa: Array<Array<string | number>> = [
-      ['REKAP JADWAL PELAJARAN SEMUA ROMBEL (KELAS 1A - 6B)'],
+      [`REKAP JADWAL PELAJARAN SEMUA ROMBEL (KELAS 1A - 6B) — SEMESTER ${selectedSemester.toUpperCase()}`],
       [settings.schoolName],
-      [`Tahun Pelajaran ${settings.academicYear} · Semester ${settings.semester}`],
+      [`Tahun Pelajaran ${settings.academicYear} · Semester ${selectedSemester}`],
       [],
       ['No', 'Rombel / Kelas', 'Wali Kelas', ...SCHEDULE_DAYS, 'Total JP'],
       ...CLASS_LIST.map((cls, idx) => {
-        const list = schedules.filter((s) => s.className === cls);
+        const list = semesterSchedules.filter((s) => s.className === cls);
         return [
           idx + 1,
           cls,
@@ -658,13 +776,13 @@ export const LessonSchedulesView: React.FC<LessonSchedulesViewProps> = ({
     XLSX.utils.book_append_sheet(wb, wsSummary, 'Rekap 11 Rombel');
 
     CLASS_LIST.forEach((cls) => {
-      const clsItems = schedules.filter((s) => s.className === cls);
+      const clsItems = semesterSchedules.filter((s) => s.className === cls);
       const exportRows = buildDailyListTimelineRows({
         items: clsItems,
         selectedDayFilter: 'ALL',
       });
       const clsAoa: Array<Array<string | number>> = [
-        [`JADWAL PELAJARAN — ${cls.toUpperCase()}`],
+        [`JADWAL PELAJARAN — ${cls.toUpperCase()} (SEMESTER ${selectedSemester.toUpperCase()})`],
         ['Hari', 'Nomor', 'Waktu', 'Mata Pelajaran', 'Guru Pengampu', 'Keterangan'],
         ...exportRows.map((row) => [
           row.day,
@@ -687,8 +805,11 @@ export const LessonSchedulesView: React.FC<LessonSchedulesViewProps> = ({
       XLSX.utils.book_append_sheet(wb, wsCls, `Kls ${SHORT_CLASS_LABEL[cls]}`);
     });
 
-    XLSX.writeFile(wb, `Jadwal_Pelajaran_Semua_Rombel_${getLocalDateISO()}.xlsx`);
-    showToast('File Excel Jadwal Pelajaran semua rombel berhasil diunduh.', 'success');
+    XLSX.writeFile(
+      wb,
+      `Jadwal_Pelajaran_Semua_Rombel_Sem_${selectedSemester}_${getLocalDateISO()}.xlsx`
+    );
+    showToast(`File Excel Jadwal Pelajaran Semester ${selectedSemester} berhasil diunduh.`, 'success');
   };
 
   const handleExportPdfF4 = async () => {
@@ -702,12 +823,14 @@ export const LessonSchedulesView: React.FC<LessonSchedulesViewProps> = ({
               settings,
               teacher: activeTeacher,
               todayDisplay,
+              semester: selectedSemester,
             })
           : await exportAllSchedulesSummaryPdfF4({
-              schedules,
+              schedules: semesterSchedules,
               teachersByClass,
               settings,
               todayDisplay,
+              semester: selectedSemester,
             });
       showToast(`PDF ukuran F4 (${fileName}) berhasil diunduh.`, 'success');
     } catch (err) {
@@ -740,6 +863,31 @@ export const LessonSchedulesView: React.FC<LessonSchedulesViewProps> = ({
           </div>
 
           <div className="flex flex-wrap items-center gap-2.5">
+            {/* Pilihan Semester Ganjil / Genap */}
+            <div
+              className="flex h-10 rounded-lg border border-sky-200 bg-sky-50 p-1"
+              role="group"
+              aria-label="Pilih Semester Jadwal Pelajaran"
+            >
+              {(['Ganjil', 'Genap'] as const).map((sem) => {
+                const active = selectedSemester === sem;
+                return (
+                  <button
+                    key={sem}
+                    type="button"
+                    onClick={() => setSelectedSemester(sem)}
+                    className={`whitespace-nowrap rounded-md px-3 text-xs font-semibold transition-colors ${
+                      active
+                        ? 'bg-sky-700 text-white shadow-sm'
+                        : 'text-sky-900 hover:bg-sky-100'
+                    }`}
+                  >
+                    Semester {sem}
+                  </button>
+                );
+              })}
+            </div>
+
             <div className="flex h-10 rounded-lg border border-slate-200 bg-slate-100 p-1">
               <button
                 type="button"
@@ -923,6 +1071,25 @@ export const LessonSchedulesView: React.FC<LessonSchedulesViewProps> = ({
               <Plus className="h-4 w-4" />
               <span>Tambah Jadwal</span>
             </button>
+            <button
+              type="button"
+              disabled={savingBatch}
+              onClick={handleSaveSemesterSchedule}
+              className="inline-flex h-10 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg bg-emerald-700 px-3.5 text-xs font-semibold text-white transition-colors hover:bg-emerald-800 disabled:opacity-60"
+            >
+              {savingBatch ? (
+                <Save className="h-4 w-4 animate-pulse" />
+              ) : (
+                <CheckCircle2 className="h-4 w-4" />
+              )}
+              <span>
+                {savingBatch
+                  ? 'Menyimpan...'
+                  : lastSavedText
+                  ? `Simpan (${lastSavedText})`
+                  : 'Simpan Jadwal'}
+              </span>
+            </button>
           </div>
         </div>
       )}
@@ -950,7 +1117,7 @@ export const LessonSchedulesView: React.FC<LessonSchedulesViewProps> = ({
                   : 'REKAP JADWAL PELAJARAN SEMUA ROMBEL (KELAS 1A – 6B)'}
               </h4>
               <p className="mt-0.5 text-xs text-slate-600">
-                Tahun Pelajaran {settings.academicYear} · Semester {settings.semester}
+                Tahun Pelajaran {settings.academicYear} · Semester {selectedSemester}
                 {viewMode === 'class' && activeTeacher?.name
                   ? ` · Wali Kelas: ${activeTeacher.name}`
                   : ''}
@@ -1259,7 +1426,7 @@ export const LessonSchedulesView: React.FC<LessonSchedulesViewProps> = ({
               </thead>
               <tbody>
                 {CLASS_LIST.map((cls, idx) => {
-                  const classItems = schedules.filter((s) => s.className === cls);
+                  const classItems = semesterSchedules.filter((s) => s.className === cls);
                   return (
                     <tr key={cls} className="odd:bg-white even:bg-slate-50/50 hover:bg-slate-50">
                       <td className="border border-slate-300 px-3 py-2.5 text-center font-mono tabular-nums text-slate-600">
@@ -1398,11 +1565,11 @@ export const LessonSchedulesView: React.FC<LessonSchedulesViewProps> = ({
                   </select>
                 </div>
 
-                <div className="sm:col-span-7">
+                <div className="sm:col-span-12">
                   <label htmlFor="sch-period" className="mb-1.5 block text-xs font-semibold text-slate-700">
-                    Nomor
+                    Nomor Jam Pelajaran (1 – 10)
                   </label>
-                  <div className="flex items-center gap-2">
+                  <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
                     <input
                       id="sch-period"
                       type="number"
@@ -1412,9 +1579,9 @@ export const LessonSchedulesView: React.FC<LessonSchedulesViewProps> = ({
                       value={formPeriodInput}
                       onChange={(e) => setFormPeriodInput(e.target.value)}
                       placeholder="Isi"
-                      className="h-10 w-16 shrink-0 rounded-lg border border-slate-200 px-2.5 text-center font-mono text-sm tabular-nums text-slate-900 focus:border-navy-700 focus:outline-none focus:ring-2 focus:ring-navy-700/15"
+                      className="h-10 w-20 shrink-0 rounded-lg border border-slate-200 px-2.5 text-center font-mono text-sm tabular-nums text-slate-900 focus:border-navy-700 focus:outline-none focus:ring-2 focus:ring-navy-700/15"
                     />
-                    <div className="grid flex-1 grid-cols-6 gap-1" role="group" aria-label="Pilihan cepat Nomor">
+                    <div className="grid flex-1 grid-cols-5 gap-1.5 sm:grid-cols-10" role="group" aria-label="Pilihan cepat Nomor 1 sampai 10">
                       {QUICK_PERIOD_CHOICES.map((p) => {
                         const isPicked = formPeriodInput.trim() === String(p);
                         return (
@@ -1436,10 +1603,10 @@ export const LessonSchedulesView: React.FC<LessonSchedulesViewProps> = ({
                   </div>
                 </div>
 
-                <div className="grid grid-cols-2 gap-2 sm:col-span-5">
+                <div className="grid grid-cols-2 gap-3 sm:col-span-12">
                   <div>
                     <label htmlFor="sch-start" className="mb-1.5 block text-xs font-semibold text-slate-700">
-                      Mulai
+                      Waktu Mulai
                     </label>
                     <input
                       id="sch-start"
@@ -1455,7 +1622,7 @@ export const LessonSchedulesView: React.FC<LessonSchedulesViewProps> = ({
                   </div>
                   <div>
                     <label htmlFor="sch-end" className="mb-1.5 block text-xs font-semibold text-slate-700">
-                      Selesai
+                      Waktu Selesai
                     </label>
                     <input
                       id="sch-end"
@@ -1465,7 +1632,7 @@ export const LessonSchedulesView: React.FC<LessonSchedulesViewProps> = ({
                       maxLength={5}
                       value={formEndTime}
                       onChange={(e) => setFormEndTime(e.target.value)}
-                      placeholder="Contoh: 14.00"
+                      placeholder="Contoh: 07.35"
                       className="h-10 w-full rounded-lg border border-slate-200 px-3 font-mono text-xs tabular-nums text-slate-900 placeholder:font-sans placeholder:text-slate-400 focus:border-navy-700 focus:outline-none focus:ring-2 focus:ring-navy-700/15"
                     />
                   </div>
@@ -1495,19 +1662,82 @@ export const LessonSchedulesView: React.FC<LessonSchedulesViewProps> = ({
               </div>
 
               <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-                <div>
-                  <label htmlFor="sch-teacher" className="mb-1.5 block text-xs font-semibold text-slate-700">
-                    Guru Pengampu
-                  </label>
-                  <input
-                    id="sch-teacher"
-                    type="text"
-                    maxLength={120}
-                    value={formTeacher}
-                    onChange={(e) => setFormTeacher(e.target.value)}
-                    placeholder="Isikan nama guru pengampu secara manual"
-                    className="h-10 w-full rounded-lg border border-slate-200 px-3 text-sm text-slate-900 placeholder:text-slate-400 focus:border-navy-700 focus:outline-none focus:ring-2 focus:ring-navy-700/15"
-                  />
+                <div ref={teacherPickerRef} className="relative">
+                  <div className="mb-1.5 flex items-center justify-between gap-2">
+                    <label htmlFor="sch-teacher" className="block text-xs font-semibold text-slate-700">
+                      Guru Pengampu
+                    </label>
+                    {activeMasterTeachers.length > 0 && (
+                      <span className="text-[10px] font-medium text-navy-700">
+                        Klik untuk pilih dari PTK
+                      </span>
+                    )}
+                  </div>
+                  <div className="relative">
+                    <input
+                      id="sch-teacher"
+                      type="text"
+                      maxLength={120}
+                      autoComplete="off"
+                      value={formTeacher}
+                      onFocus={() => setTeacherDropdownOpen(true)}
+                      onClick={() => setTeacherDropdownOpen(true)}
+                      onChange={(e) => {
+                        setFormTeacher(e.target.value);
+                        setTeacherDropdownOpen(true);
+                      }}
+                      placeholder="Klik untuk pilih guru PTK atau ketik manual"
+                      className="h-10 w-full rounded-lg border border-slate-200 pl-3 pr-9 text-sm text-slate-900 placeholder:text-slate-400 focus:border-navy-700 focus:outline-none focus:ring-2 focus:ring-navy-700/15"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setTeacherDropdownOpen((prev) => !prev)}
+                      className="absolute right-1.5 top-1/2 flex h-7 w-7 -translate-y-1/2 items-center justify-center rounded-md text-slate-500 hover:bg-slate-100 hover:text-navy-900"
+                      aria-label="Pilih nama guru dari Data Master PTK"
+                    >
+                      <ChevronDown className="h-4 w-4" />
+                    </button>
+                  </div>
+
+                  {teacherDropdownOpen && (
+                    <div className="absolute left-0 right-0 top-full z-30 mt-1 max-h-52 overflow-y-auto rounded-lg border border-slate-200 bg-white py-1 shadow-lg">
+                      <div className="flex items-center justify-between border-b border-slate-100 px-3 py-1.5 text-[11px] font-semibold text-slate-500">
+                        <span className="inline-flex items-center gap-1">
+                          <UserCheck className="h-3.5 w-3.5 text-navy-700" />
+                          <span>Daftar Guru Master PTK ({activeMasterTeachers.length})</span>
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => setTeacherDropdownOpen(false)}
+                          className="text-slate-400 hover:text-slate-700"
+                        >
+                          Tutup
+                        </button>
+                      </div>
+                      {activeMasterTeachers.length === 0 ? (
+                        <p className="px-3 py-2.5 text-xs text-slate-500">
+                          Belum ada guru aktif di Data Master PTK. Ketik nama secara manual.
+                        </p>
+                      ) : (
+                        filteredMasterTeachers.map((t) => (
+                          <button
+                            key={t.id}
+                            type="button"
+                            onClick={() => {
+                              setFormTeacher(t.name.trim());
+                              setTeacherDropdownOpen(false);
+                            }}
+                            className="flex w-full items-center justify-between gap-2 px-3 py-2 text-left text-xs hover:bg-navy-50"
+                          >
+                            <span className="font-semibold text-slate-900">{t.name}</span>
+                            <span className="truncate text-[11px] text-slate-500">
+                              {t.assignedClass || t.subject || t.position}
+                            </span>
+                          </button>
+                        ))
+                      )}
+                    </div>
+                  )}
                 </div>
 
                 <div>
@@ -1584,11 +1814,28 @@ export const LessonSchedulesView: React.FC<LessonSchedulesViewProps> = ({
                   onChange={(e) => setCopySourceClass(e.target.value as ClassName)}
                   className="h-10 w-full rounded-lg border border-slate-200 bg-white px-3 text-sm text-slate-900 focus:border-navy-700 focus:outline-none"
                 >
-                  {CLASS_LIST.filter((c) => c !== activeClass).map((cls) => (
+                  {CLASS_LIST.map((cls) => (
                     <option key={cls} value={cls}>
                       {cls}
                     </option>
                   ))}
+                </select>
+              </div>
+
+              <div>
+                <label htmlFor="copy-source-sem" className="mb-1.5 block text-xs font-semibold text-slate-700">
+                  Semester Sumber
+                </label>
+                <select
+                  id="copy-source-sem"
+                  value={copySourceSemester}
+                  onChange={(e) =>
+                    setCopySourceSemester(e.target.value === 'Genap' ? 'Genap' : 'Ganjil')
+                  }
+                  className="h-10 w-full rounded-lg border border-slate-200 bg-white px-3 text-sm text-slate-900 focus:border-navy-700 focus:outline-none"
+                >
+                  <option value="Ganjil">Semester Ganjil</option>
+                  <option value="Genap">Semester Genap</option>
                 </select>
               </div>
 

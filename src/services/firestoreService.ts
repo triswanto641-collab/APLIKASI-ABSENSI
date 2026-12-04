@@ -1260,9 +1260,14 @@ function clampPeriodNumber(raw: number | undefined | null): number {
   return Math.max(1, Math.min(20, Math.round(num)));
 }
 
+function normalizeScheduleSemester(raw: string | undefined | null): 'Ganjil' | 'Genap' {
+  return raw === 'Genap' ? 'Genap' : 'Ganjil';
+}
+
 export async function createLessonScheduleInFirestore(params: {
   className: ClassName;
   day: ScheduleDay;
+  semester?: 'Ganjil' | 'Genap';
   periodNumber: number;
   startTime: string;
   endTime: string;
@@ -1278,6 +1283,7 @@ export async function createLessonScheduleInFirestore(params: {
       schoolId: SCHOOL_ID,
       className: normalizeClassNameStrict(params.className),
       day: normalizeScheduleDay(params.day),
+      semester: normalizeScheduleSemester(params.semester),
       periodNumber: clampPeriodNumber(params.periodNumber),
       startTime: normalizeScheduleTime(params.startTime, '07:00'),
       endTime: normalizeScheduleTime(params.endTime, '07:35'),
@@ -1299,6 +1305,7 @@ export async function updateLessonScheduleInFirestore(params: {
   scheduleId: string;
   className: ClassName;
   day: ScheduleDay;
+  semester?: 'Ganjil' | 'Genap';
   periodNumber: number;
   startTime: string;
   endTime: string;
@@ -1312,6 +1319,7 @@ export async function updateLessonScheduleInFirestore(params: {
     await updateDoc(doc(db, 'lesson_schedules', params.scheduleId), {
       className: normalizeClassNameStrict(params.className),
       day: normalizeScheduleDay(params.day),
+      semester: normalizeScheduleSemester(params.semester),
       periodNumber: clampPeriodNumber(params.periodNumber),
       startTime: normalizeScheduleTime(params.startTime, '07:00'),
       endTime: normalizeScheduleTime(params.endTime, '07:35'),
@@ -1347,12 +1355,14 @@ export interface LessonScheduleSeedRow {
 
 export async function replaceOrAppendClassSchedulesInFirestore(params: {
   targetClass: ClassName;
+  semester?: 'Ganjil' | 'Genap';
   rows: LessonScheduleSeedRow[];
   existingTargetItems: LessonScheduleItem[];
   replaceExisting: boolean;
   uid: string;
 }): Promise<number> {
-  const { targetClass, rows, existingTargetItems, replaceExisting, uid } = params;
+  const { targetClass, semester, rows, existingTargetItems, replaceExisting, uid } = params;
+  const safeSemester = normalizeScheduleSemester(semester);
   const ops: Array<(batch: ReturnType<typeof writeBatch>) => void> = [];
 
   if (replaceExisting && existingTargetItems.length > 0) {
@@ -1376,6 +1386,7 @@ export async function replaceOrAppendClassSchedulesInFirestore(params: {
         schoolId: SCHOOL_ID,
         className: normalizeClassNameStrict(targetClass),
         day: normalizeScheduleDay(row.day),
+        semester: safeSemester,
         periodNumber: clampPeriodNumber(row.periodNumber),
         startTime: normalizeScheduleTime(row.startTime, '07:00'),
         endTime: normalizeScheduleTime(row.endTime, '07:35'),
@@ -1394,6 +1405,37 @@ export async function replaceOrAppendClassSchedulesInFirestore(params: {
     await commitBatchedOperations(ops, 'lesson_schedules', 300);
   }
   return created;
+}
+
+export async function saveClassSemesterSchedulesInFirestore(params: {
+  items: LessonScheduleItem[];
+  semester: 'Ganjil' | 'Genap';
+  uid: string;
+}): Promise<number> {
+  const safeSemester = normalizeScheduleSemester(params.semester);
+  const ops: Array<(batch: ReturnType<typeof writeBatch>) => void> = params.items.map((item) => {
+    const ref = doc(db, 'lesson_schedules', item.id);
+    return (batch) => {
+      batch.update(ref, {
+        className: normalizeClassNameStrict(item.className),
+        day: normalizeScheduleDay(item.day),
+        semester: safeSemester,
+        periodNumber: clampPeriodNumber(item.periodNumber),
+        startTime: normalizeScheduleTime(item.startTime, '07:00'),
+        endTime: normalizeScheduleTime(item.endTime, '07:35'),
+        subject: clampStr(item.subject, 100) || 'Mata Pelajaran',
+        teacherName: clampStr(item.teacherName, 120),
+        notes: clampStr(item.notes, 150),
+        updatedBy: params.uid,
+        updatedAt: serverTimestamp(),
+      });
+    };
+  });
+
+  if (ops.length > 0) {
+    await commitBatchedOperations(ops, 'lesson_schedules', 300);
+  }
+  return ops.length;
 }
 
 function normalizeAssignedClass(raw: string | undefined | null): ClassName | '' {

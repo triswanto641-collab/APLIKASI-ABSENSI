@@ -845,6 +845,10 @@
           "type": "string",
           "enum": ["Senin", "Selasa", "Rabu", "Kamis", "Jumat"]
         },
+        "semester": {
+          "type": "string",
+          "enum": ["Ganjil", "Genap"]
+        },
         "periodNumber": {
           "type": "number"
         },

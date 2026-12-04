@@ -87,8 +87,10 @@ export async function exportClassSchedulePdfF4(params: {
   settings: SchoolSettings;
   teacher?: HomeroomTeacher;
   todayDisplay: string;
+  semester?: 'Ganjil' | 'Genap';
 }): Promise<string> {
-  const { activeClass, items, settings, teacher, todayDisplay } = params;
+  const { activeClass, items, settings, teacher, todayDisplay, semester } = params;
+  const activeSemester = semester || settings.semester;
 
   const doc = new jsPDF({
     orientation: 'landscape',
@@ -97,7 +99,7 @@ export async function exportClassSchedulePdfF4(params: {
   });
 
   const logoDataUrl = await loadLogoDataUrl();
-  const subtitle = `Tahun Pelajaran ${settings.academicYear} · Semester ${settings.semester}${
+  const subtitle = `Tahun Pelajaran ${settings.academicYear} · Semester ${activeSemester}${
     teacher?.name ? ` · Wali Kelas: ${teacher.name}` : ''
   } (Kertas F4)`;
 
@@ -246,8 +248,10 @@ export async function exportAllSchedulesSummaryPdfF4(params: {
   teachersByClass: Partial<Record<ClassName, HomeroomTeacher>>;
   settings: SchoolSettings;
   todayDisplay: string;
+  semester?: 'Ganjil' | 'Genap';
 }): Promise<string> {
-  const { schedules, teachersByClass, settings, todayDisplay } = params;
+  const { schedules, teachersByClass, settings, todayDisplay, semester } = params;
+  const activeSemester = semester || settings.semester;
 
   const doc = new jsPDF({
     orientation: 'landscape',
@@ -261,7 +265,7 @@ export async function exportAllSchedulesSummaryPdfF4(params: {
     logoDataUrl,
     settings,
     'REKAP JADWAL PELAJARAN SEMUA ROMBEL (KELAS 1A - 6B)',
-    `Tahun Pelajaran ${settings.academicYear} · Semester ${settings.semester} · Dicetak ${todayDisplay} (Kertas F4)`
+    `Tahun Pelajaran ${settings.academicYear} · Semester ${activeSemester} · Dicetak ${todayDisplay} (Kertas F4)`
   );
 
   const body = CLASS_LIST.map((cls, idx) => {

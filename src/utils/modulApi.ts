@@ -1,0 +1,129 @@
+import type { ModulAssistRequestBody } from './modulPrompts';
+
+const FALLBACK_MODUL_API_BASE =
+  'https://ais-pre-ersnajt2ztt6ashzetoksw-947314518107.asia-northeast1.run.app';
+
+export function getCandidateApiUrls(endpointPath: '/api/generate-modul' | '/api/modul-assist'): string[] {
+  const urls: string[] = [endpointPath];
+
+  const envUrl =
+    typeof import.meta !== 'undefined' &&
+    import.meta.env &&
+    typeof import.meta.env.VITE_MODUL_API_URL === 'string'
+      ? import.meta.env.VITE_MODUL_API_URL.trim()
+      : '';
+
+  if (envUrl) {
+    try {
+      const parsed = new URL(envUrl);
+      const customEndpoint = `${parsed.origin}${endpointPath}`;
+      if (!urls.includes(customEndpoint)) {
+        urls.push(customEndpoint);
+      }
+    } catch {
+      if (endpointPath === '/api/generate-modul' && !urls.includes(envUrl)) {
+        urls.push(envUrl);
+      }
+    }
+  }
+
+  if (
+    typeof window !== 'undefined' &&
+    window.location.origin !== FALLBACK_MODUL_API_BASE
+  ) {
+    const fallbackUrl = `${FALLBACK_MODUL_API_BASE}${endpointPath}`;
+    if (!urls.includes(fallbackUrl)) {
+      urls.push(fallbackUrl);
+    }
+  }
+
+  return urls;
+}
+
+export async function callModulAssist(
+  payload: ModulAssistRequestBody,
+  signal?: AbortSignal
+): Promise<{ text: string; modelUsed?: string }> {
+  const candidateUrls = getCandidateApiUrls('/api/modul-assist');
+  let lastErrorMessage =
+    'Layanan bantuan penulisan AI tidak tersedia saat ini. Periksa koneksi atau konfigurasi GEMINI_API_KEY pada Cloudflare.';
+
+  for (const url of candidateUrls) {
+    if (signal?.aborted) {
+      throw new DOMException('Aborted', 'AbortError');
+    }
+
+    let response: Response;
+    try {
+      response = await fetch(url, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Accept: 'application/json',
+        },
+        body: JSON.stringify(payload),
+        signal,
+      });
+    } catch (err) {
+      if (err instanceof DOMException && err.name === 'AbortError') {
+        throw err;
+      }
+      lastErrorMessage =
+        'Tidak dapat terhubung ke server AI. Pastikan koneksi internet stabil.';
+      continue;
+    }
+
+    const contentType = (response.headers.get('content-type') || '').toLowerCase();
+
+    if (
+      contentType.includes('text/html') ||
+      response.status === 404 ||
+      response.status === 405
+    ) {
+      lastErrorMessage =
+        'Endpoint AI ModulKu belum aktif pada domain ini. Jika memakai Cloudflare, pastikan GEMINI_API_KEY sudah ditambahkan pada menu Variables and Secrets.';
+      continue;
+    }
+
+    if (!response.ok) {
+      if (contentType.includes('application/json')) {
+        try {
+          const errJson = (await response.json()) as { error?: string };
+          if (errJson.error) {
+            throw new Error(errJson.error);
+          }
+        } catch (parsedErr) {
+          if (parsedErr instanceof Error && parsedErr.message) {
+            throw parsedErr;
+          }
+        }
+      }
+      lastErrorMessage = `Server mengembalikan status HTTP ${response.status}.`;
+      continue;
+    }
+
+    if (!contentType.includes('application/json')) {
+      lastErrorMessage = 'Respons server bukan format JSON yang valid.';
+      continue;
+    }
+
+    const data = (await response.json()) as {
+      text?: string;
+      modelUsed?: string;
+      error?: string;
+    };
+    if (data.error) {
+      throw new Error(data.error);
+    }
+    if (typeof data.text === 'string' && data.text.trim()) {
+      return {
+        text: data.text.trim(),
+        modelUsed: data.modelUsed,
+      };
+    }
+
+    lastErrorMessage = 'Server tidak mengembalikan teks hasil perbaikan.';
+  }
+
+  throw new Error(lastErrorMessage);
+}

@@ -48,19 +48,14 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onGoogleLogin, errorMe
               />
             </div>
             <div className="mt-4 min-w-0 flex-1 sm:mt-0">
-              <div className="flex flex-wrap items-center justify-center gap-2 sm:justify-start">
-                <p className="text-xs font-semibold uppercase tracking-wider text-navy-700">
-                  Portal Resmi Aplikasi Sekolah
-                </p>
-                <span className="font-mono text-[11px] font-semibold tabular-nums text-slate-400">
-                  · {APP_VERSION}
-                </span>
-              </div>
+              <p className="text-xs font-semibold uppercase tracking-wider text-navy-700">
+                Portal Resmi Aplikasi Sekolah
+              </p>
               <h1 className="mt-1 text-xl font-bold tracking-tight text-navy-900 sm:text-2xl [text-wrap:balance]">
                 Masuk ke Aplikasi SI-NYIUR
               </h1>
               <p className="mt-2.5 text-sm leading-relaxed text-slate-600">
-                Kepala Sekolah, Guru, dan admin sekolah dapat masuk menggunakan akun Google atau
+                Kepala Sekolah, Guru, dan Admin Sekolah dapat masuk menggunakan akun Google atau
                 akun <span className="font-mono font-medium text-slate-800">belajar.id</span>{' '}
                 masing-masing untuk langsung mengakses Aplikasi SI-NYIUR secara otomatis.
               </p>
@@ -88,7 +83,7 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onGoogleLogin, errorMe
           <div className="mt-5 flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 pt-4 text-xs text-slate-500">
             <span className="inline-flex items-center gap-1.5">
               <ShieldCheck className="h-3.5 w-3.5 text-emerald-600" />
-              Seluruh data tersimpan aman di Cloud Firestore &amp; mendukung akses offline.
+              Data tersimpan aman di cloud &amp; tetap dapat diakses saat offline.
             </span>
             <span className="font-mono font-semibold tabular-nums text-slate-600">
               Versi {APP_VERSION}
@@ -104,16 +99,28 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onGoogleLogin, errorMe
           <img
             src={TUT_WURI_LOGO_URL}
             alt="Logo Tut Wuri Handayani"
+            width={44}
+            height={44}
+            loading="lazy"
+            decoding="async"
             className="h-10 w-10 object-contain sm:h-11 sm:w-11"
           />
           <img
             src={PEMDA_SAMBAS_LOGO_URL}
             alt="Logo Pemerintah Kabupaten Sambas"
+            width={44}
+            height={44}
+            loading="lazy"
+            decoding="async"
             className="h-10 w-10 object-contain sm:h-11 sm:w-11"
           />
           <img
             src={LOGIN_SCHOOL_LOGO_URL}
             alt="Logo SD Negeri 06 Nyiur Melambai"
+            width={44}
+            height={44}
+            loading="lazy"
+            decoding="async"
             className="h-10 w-10 object-contain sm:h-11 sm:w-11"
           />
         </section>
@@ -121,9 +128,7 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onGoogleLogin, errorMe
 
       {/* Footer */}
       <footer className="mx-auto flex w-full max-w-4xl flex-wrap items-center justify-center gap-x-3 gap-y-1 text-center text-xs text-slate-500">
-        <span>
-          Aplikasi SI-NYIUR <span className="font-mono font-medium text-slate-700">{APP_VERSION}</span>
-        </span>
+        <span>Aplikasi SI-NYIUR</span>
         <span aria-hidden="true">·</span>
         <span>
           Pengembang: <span className="font-semibold text-slate-700">Triswanto, S.I.P.</span>

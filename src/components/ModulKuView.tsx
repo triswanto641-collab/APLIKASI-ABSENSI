@@ -15,10 +15,9 @@ import {
 } from '../types/modul';
 import { TeacherFormPanel } from './TeacherFormPanel';
 import { ModulPreviewPanel } from './ModulPreviewPanel';
+import { getCandidateApiUrls } from '../utils/modulApi';
 
 const STORAGE_KEY = 'modul_ajar_sd_draft_v1';
-const FALLBACK_MODUL_API_BASE =
-  'https://ais-pre-ersnajt2ztt6ashzetoksw-947314518107.asia-northeast1.run.app';
 
 const SAMPLE_FORM_DATA: ModulFormData = {
   namaPenyusun: 'Budi, S.Pd.',
@@ -121,29 +120,6 @@ function isAbortError(err: unknown): boolean {
   );
 }
 
-function getCandidateApiUrls(): string[] {
-  const urls: string[] = ['/api/generate-modul'];
-  const configured =
-    typeof import.meta !== 'undefined' &&
-    import.meta.env &&
-    typeof import.meta.env.VITE_MODUL_API_URL === 'string'
-      ? import.meta.env.VITE_MODUL_API_URL.trim()
-      : '';
-  if (configured && !urls.includes(configured)) {
-    urls.push(configured);
-  }
-  if (
-    typeof window !== 'undefined' &&
-    window.location.origin !== FALLBACK_MODUL_API_BASE
-  ) {
-    const fallbackUrl = `${FALLBACK_MODUL_API_BASE}/api/generate-modul`;
-    if (!urls.includes(fallbackUrl)) {
-      urls.push(fallbackUrl);
-    }
-  }
-  return urls;
-}
-
 interface ModulKuViewProps {
   settings?: SchoolSettings;
   hasExistingSettings?: boolean;
@@ -211,22 +187,22 @@ export const ModulKuView: React.FC<ModulKuViewProps> = ({
   useEffect(() => {
     setFormData((prev) => {
       if (prev.namaPenyusun.trim()) return prev;
-      const normalizedName = defaultTeacherName.trim().toLowerCase();
+      const normalizedName = (defaultTeacherName || '').trim().toLowerCase();
       const matchedPtk = normalizedName
         ? teachersList.find(
             (t) =>
               t.isActive &&
-              t.name.trim().toLowerCase() === normalizedName
+              (t.name || '').trim().toLowerCase() === normalizedName
           )
         : undefined;
 
       const resolvedName =
-        matchedPtk?.name.trim() ||
-        (defaultTeacherName.trim() &&
-        defaultTeacherName.trim().toLowerCase() !== 'guru / admin'
-          ? defaultTeacherName.trim()
+        (matchedPtk?.name || '').trim() ||
+        ((defaultTeacherName || '').trim() &&
+        (defaultTeacherName || '').trim().toLowerCase() !== 'guru / admin'
+          ? (defaultTeacherName || '').trim()
           : '');
-      const resolvedNip = matchedPtk?.nip.trim() || '';
+      const resolvedNip = (matchedPtk?.nip || '').trim();
 
       if (!resolvedName && !resolvedNip) return prev;
       return {
@@ -376,7 +352,7 @@ export const ModulKuView: React.FC<ModulKuViewProps> = ({
       previewContainerRef.current.scrollIntoView({ behavior: 'smooth', block: 'start' });
     }
 
-    const candidateUrls = getCandidateApiUrls();
+    const candidateUrls = getCandidateApiUrls('/api/generate-modul');
     let lastErrorMessage =
       'Tidak dapat terhubung ke layanan penyusun modul. Periksa koneksi internet lalu coba kembali.';
 
@@ -400,7 +376,7 @@ export const ModulKuView: React.FC<ModulKuViewProps> = ({
             return;
           }
           lastErrorMessage =
-            'Koneksi ke server terputus. Pastikan koneksi internet stabil lalu coba kembali.';
+            'Gagal terhubung ke server penyusun modul. Jika berjalan di Cloudflare Workers/Pages, pastikan fungsi /api dan secret GEMINI_API_KEY sudah aktif.';
           continue;
         }
 
@@ -428,7 +404,7 @@ export const ModulKuView: React.FC<ModulKuViewProps> = ({
             response.status === 405 ||
             contentType.includes('text/html')
           ) {
-            lastErrorMessage = `Endpoint penyusunan modul tidak tersedia di alamat ini (HTTP ${response.status}).`;
+            lastErrorMessage = `Endpoint penyusunan modul tidak tersedia di alamat ini (HTTP ${response.status}). Pastikan konfigurasi Worker/Pages Functions dan secret GEMINI_API_KEY aktif.`;
             continue;
           }
 
@@ -455,7 +431,8 @@ export const ModulKuView: React.FC<ModulKuViewProps> = ({
 
         // Jika hosting statis mengembalikan index.html dengan status 200 (SPA rewrite)
         if (contentType.includes('text/html')) {
-          lastErrorMessage = 'Layanan penyusun modul tidak aktif pada domain statis ini.';
+          lastErrorMessage =
+            'Layanan /api/generate-modul tidak aktif pada domain statis ini. Pastikan deploy Cloudflare menggunakan wrangler.jsonc / Pages Functions serta mengisi GEMINI_API_KEY.';
           continue;
         }
 

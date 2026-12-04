@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   Check,
@@ -7,12 +7,15 @@ import {
   Eye,
   FileDown,
   Info,
+  ListChecks,
   Loader2,
   Pencil,
   Printer,
+  Wand2,
 } from 'lucide-react';
 import { SCHOOL_LOGO_URL } from '../types';
 import { type ModulFormData } from '../types/modul';
+import { callModulAssist } from '../utils/modulApi';
 import { usePrint } from './PrintProvider';
 import { useToast } from './Toast';
 
@@ -31,7 +34,7 @@ interface ListItemEntry {
 }
 
 type DocBlock =
-  | { type: 'h1' | 'h2' | 'h3' | 'h4'; text: string }
+  | { type: 'h1' | 'h2' | 'h3' | 'h4' | 'h5' | 'h6'; text: string }
   | { type: 'hr' }
   | { type: 'blockquote'; lines: string[] }
   | { type: 'ul'; items: ListItemEntry[] }
@@ -162,11 +165,11 @@ function parseMarkdownBlocks(raw: string): DocBlock[] {
       continue;
     }
 
-    const headingMatch = /^(#{1,4})\s+(.+)$/.exec(trimmed);
+    const headingMatch = /^(#{1,6})\s+(.+)$/.exec(trimmed);
     if (headingMatch) {
-      const level = headingMatch[1].length as 1 | 2 | 3 | 4;
+      const level = headingMatch[1].length as 1 | 2 | 3 | 4 | 5 | 6;
       blocks.push({
-        type: `h${level}` as 'h1' | 'h2' | 'h3' | 'h4',
+        type: `h${level}` as 'h1' | 'h2' | 'h3' | 'h4' | 'h5' | 'h6',
         text: headingMatch[2].trim(),
       });
       i++;
@@ -243,7 +246,7 @@ function parseMarkdownBlocks(raw: string): DocBlock[] {
     while (
       i < lines.length &&
       lines[i].trim() !== '' &&
-      !/^(#{1,4})\s+/.test(lines[i].trim()) &&
+      !/^(#{1,6})\s+/.test(lines[i].trim()) &&
       !/^(-{3,}|\*{3,}|_{3,})$/.test(lines[i].trim()) &&
       !lines[i].trim().startsWith('>') &&
       !/^[-*+]\s+/.test(lines[i].trim()) &&
@@ -378,6 +381,9 @@ function buildWordDocHtml(
       if (b.type === 'h4') {
         return `<h4 style="font-size:11pt;color:#334155;margin:8px 0 4px;">${inlineMarkdownToWordHtml(b.text)}</h4>`;
       }
+      if (b.type === 'h5' || b.type === 'h6') {
+        return `<h5 style="font-size:10.5pt;color:#475569;margin:6px 0 3px;">${inlineMarkdownToWordHtml(b.text)}</h5>`;
+      }
       if (b.type === 'hr') {
         return '<hr style="border:none;border-top:1px solid #cbd5e1;margin:12px 0;" />';
       }
@@ -503,6 +509,8 @@ export const ModulPreviewPanel: React.FC<ModulPreviewPanelProps> = ({
   const [activeViewTab, setActiveViewTab] = useState<'preview' | 'edit'>('preview');
   const [copied, setCopied] = useState(false);
   const [exportingWord, setExportingWord] = useState(false);
+  const [assistTask, setAssistTask] = useState<'improve' | 'mcq' | null>(null);
+  const editorRef = useRef<HTMLTextAreaElement>(null);
 
   const blocks = useMemo(() => parseMarkdownBlocks(markdown), [markdown]);
   const hasContent = markdown.trim().length > 0;
@@ -599,6 +607,114 @@ export const ModulPreviewPanel: React.FC<ModulPreviewPanelProps> = ({
     });
   };
 
+  const handleGenerateMcq5 = async () => {
+    if (isGenerating || assistTask) return;
+    if (!formData.topikMateri.trim() && !hasContent) {
+      showToast('Isi Topik / Materi Pokok terlebih dahulu atau susun modul ajar.', 'error');
+      return;
+    }
+
+    setAssistTask('mcq');
+    try {
+      const result = await callModulAssist({
+        action: 'generate_mcq_5',
+        faseKelas: formData.faseKelas,
+        mataPelajaran: formData.mataPelajaran,
+        bab: formData.bab,
+        topikMateri: formData.topikMateri,
+        text: markdown,
+      });
+      const base = markdown.trimEnd();
+      const nextMarkdown = base ? `${base}\n\n${result.text}` : result.text;
+      onMarkdownChange(nextMarkdown);
+      setActiveViewTab('preview');
+      showToast('5 soal pilihan ganda beserta kunci jawaban berhasil ditambahkan.', 'success');
+    } catch (err) {
+      showToast(
+        err instanceof Error ? err.message : 'Gagal membuat 5 soal pilihan ganda.',
+        'error'
+      );
+    } finally {
+      setAssistTask(null);
+    }
+  };
+
+  const handleImproveModulText = async () => {
+    if (isGenerating || assistTask || !hasContent) return;
+
+    let targetStart = -1;
+    let targetEnd = -1;
+    let selectedSlice = '';
+
+    if (activeViewTab === 'edit' && editorRef.current) {
+      const el = editorRef.current;
+      const start = el.selectionStart ?? 0;
+      const end = el.selectionEnd ?? 0;
+      if (end > start) {
+        targetStart = start;
+        targetEnd = end;
+        selectedSlice = markdown.slice(start, end);
+      } else {
+        // Ambil paragraf di sekitar kursor
+        const before = markdown.lastIndexOf('\n\n', Math.max(0, start - 1));
+        const after = markdown.indexOf('\n\n', start);
+        const blockStart = before === -1 ? 0 : before + 2;
+        const blockEnd = after === -1 ? markdown.length : after;
+        const candidate = markdown.slice(blockStart, blockEnd);
+        if (candidate.trim().length >= 8 && candidate.trim().length <= 2800) {
+          targetStart = blockStart;
+          targetEnd = blockEnd;
+          selectedSlice = candidate;
+        }
+      }
+    } else if (activeViewTab === 'preview') {
+      const highlighted = window.getSelection()?.toString().trim() || '';
+      if (highlighted.length >= 6) {
+        const idx = markdown.indexOf(highlighted);
+        if (idx !== -1) {
+          targetStart = idx;
+          targetEnd = idx + highlighted.length;
+          selectedSlice = highlighted;
+        }
+      }
+    }
+
+    if (!selectedSlice.trim()) {
+      setActiveViewTab('edit');
+      showToast(
+        'Blok/sorot kalimat di tab Edit Teks (atau letakkan kursor di paragraf yang dituju), lalu klik Perbaiki Kalimat.',
+        'info'
+      );
+      window.setTimeout(() => editorRef.current?.focus(), 60);
+      return;
+    }
+
+    setAssistTask('improve');
+    try {
+      const result = await callModulAssist({
+        action: 'improve_text',
+        targetField: 'modul_text',
+        text: selectedSlice,
+        faseKelas: formData.faseKelas,
+        mataPelajaran: formData.mataPelajaran,
+        topikMateri: formData.topikMateri,
+      });
+      if (targetStart >= 0 && targetEnd > targetStart) {
+        const updated =
+          markdown.slice(0, targetStart) + result.text + markdown.slice(targetEnd);
+        onMarkdownChange(updated);
+        showToast('Kalimat pada modul berhasil diperbaiki.', 'success');
+      }
+    } catch (err) {
+      showToast(
+        err instanceof Error ? err.message : 'Gagal memperbaiki kalimat modul.',
+        'error'
+      );
+    } finally {
+      setAssistTask(null);
+    }
+  };
+
   return (
     <div className="print-card bg-white rounded-xl border border-slate-200 shadow-sm overflow-hidden print:border-0 print:rounded-none print:shadow-none print:overflow-visible">
       {/* Toolbar Pratinjau & Aksi */}
@@ -638,6 +754,36 @@ export const ModulPreviewPanel: React.FC<ModulPreviewPanelProps> = ({
               <span>Sedang menulis modul...</span>
             </span>
           )}
+
+          <button
+            type="button"
+            disabled={isGenerating || assistTask !== null || (!hasContent && !formData.topikMateri.trim())}
+            onClick={handleGenerateMcq5}
+            title="Buat 5 soal pilihan ganda dan kunci jawaban dengan AI ringan"
+            className="h-8 inline-flex items-center gap-1.5 rounded-lg border border-blue-200 bg-blue-50 px-3 text-xs font-semibold text-blue-800 hover:bg-blue-100 transition-colors disabled:opacity-45 cursor-pointer"
+          >
+            {assistTask === 'mcq' ? (
+              <Loader2 className="h-3.5 w-3.5 animate-spin" />
+            ) : (
+              <ListChecks className="h-3.5 w-3.5" />
+            )}
+            <span>{assistTask === 'mcq' ? 'Menyusun Soal...' : 'Buat 5 Soal PG'}</span>
+          </button>
+
+          <button
+            type="button"
+            disabled={!hasContent || isGenerating || assistTask !== null}
+            onClick={handleImproveModulText}
+            title="Perbaiki kalimat yang dipilih/disorot atau paragraf aktif"
+            className="h-8 inline-flex items-center gap-1.5 rounded-lg border border-indigo-200 bg-indigo-50 px-3 text-xs font-semibold text-indigo-800 hover:bg-indigo-100 transition-colors disabled:opacity-45 cursor-pointer"
+          >
+            {assistTask === 'improve' ? (
+              <Loader2 className="h-3.5 w-3.5 animate-spin" />
+            ) : (
+              <Wand2 className="h-3.5 w-3.5" />
+            )}
+            <span>{assistTask === 'improve' ? 'Memperbaiki...' : 'Perbaiki Kalimat'}</span>
+          </button>
 
           <button
             type="button"
@@ -730,6 +876,7 @@ export const ModulPreviewPanel: React.FC<ModulPreviewPanelProps> = ({
               Sunting Teks Modul Ajar (Format Markdown)
             </label>
             <textarea
+              ref={editorRef}
               id="mk-raw-editor"
               rows={24}
               value={markdown}
@@ -802,6 +949,13 @@ export const ModulPreviewPanel: React.FC<ModulPreviewPanelProps> = ({
                     <h4 key={idx} className="text-[13px] font-bold text-slate-800 pt-1">
                       {renderInlineFormatted(block.text)}
                     </h4>
+                  );
+                }
+                if (block.type === 'h5' || block.type === 'h6') {
+                  return (
+                    <h5 key={idx} className="text-xs font-bold text-slate-700 pt-1">
+                      {renderInlineFormatted(block.text)}
+                    </h5>
                   );
                 }
                 if (block.type === 'hr') {

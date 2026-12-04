@@ -669,6 +669,7 @@ export default function App() {
             schoolId: d.schoolId || SCHOOL_ID,
             className: d.className as ClassName,
             day,
+            semester: d.semester === 'Genap' ? 'Genap' : 'Ganjil',
             periodNumber: typeof d.periodNumber === 'number' ? d.periodNumber : 1,
             startTime: String(d.startTime || '07:00'),
             endTime: String(d.endTime || '07:35'),
@@ -1983,6 +1984,7 @@ export default function App() {
                 schedules={lessonSchedules}
                 settings={settings}
                 teachersByClass={syncedTeachersByClass}
+                teachersList={teachersList}
                 activeClass={activeClass}
                 onClassChange={setActiveClass}
                 uid={uid}

@@ -158,6 +158,23 @@ export const HomeView: React.FC<HomeViewProps> = ({
                 <p className="mt-0.5 whitespace-pre-line text-sm leading-relaxed text-slate-800">
                   {latestAnnouncement ? latestAnnouncement.content : appConfig.announcementText}
                 </p>
+                {latestAnnouncement?.attachmentDataUrl && (
+                  <div className="mt-2.5 flex flex-wrap items-center gap-2.5">
+                    {(latestAnnouncement.attachmentMimeType?.startsWith('image/') ||
+                      latestAnnouncement.attachmentDataUrl.startsWith('data:image/')) && (
+                      <img
+                        src={latestAnnouncement.attachmentDataUrl}
+                        alt={latestAnnouncement.attachmentName || 'Lampiran Pengumuman'}
+                        className="h-14 w-20 rounded-md border border-sky-200 bg-white object-cover"
+                      />
+                    )}
+                    <span className="inline-flex items-center gap-1.5 rounded-md border border-sky-200 bg-white px-2.5 py-1 text-xs font-medium text-sky-900">
+                      <span>
+                        Lampiran: {latestAnnouncement.attachmentName || 'Foto / Dokumen'}
+                      </span>
+                    </span>
+                  </div>
+                )}
               </div>
             </div>
             {onOpenAnnouncements && (

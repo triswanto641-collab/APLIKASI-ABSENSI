@@ -1,0 +1,641 @@
+import {
+  buildAssistPrompt,
+  buildModulPrompt,
+  sanitizeAssistOutput,
+  type ModulAssistRequestBody,
+  type ModulRequestBody,
+} from '../src/utils/modulPrompts';
+
+export interface CfGeminiEnv {
+  GEMINI_API_KEY?: string;
+}
+
+const MODUL_PRIMARY_MODEL = 'gemini-3.8-flash';
+const ASSIST_PRIMARY_MODEL = 'gemini-3.5-flash-lite';
+const FALLBACK_MODEL = 'gemini-3.1-flash-lite';
+const PRIMARY_COOLDOWN_MS = 15 * 60 * 1000;
+
+let modulPrimaryCooldownUntilMs = 0;
+let assistPrimaryCooldownUntilMs = 0;
+
+const CORS_HEADERS: Record<string, string> = {
+  'Access-Control-Allow-Origin': '*',
+  'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
+  'Access-Control-Allow-Headers': 'Content-Type, Accept',
+};
+
+export function createCorsPreflightResponse(): Response {
+  return new Response(null, {
+    status: 204,
+    headers: CORS_HEADERS,
+  });
+}
+
+export function jsonResponse(
+  payload: Record<string, unknown>,
+  status = 200
+): Response {
+  return new Response(JSON.stringify(payload), {
+    status,
+    headers: {
+      ...CORS_HEADERS,
+      'Content-Type': 'application/json; charset=utf-8',
+      'Cache-Control': 'no-store',
+    },
+  });
+}
+
+class GeminiUpstreamError extends Error {
+  statusCode: number;
+  constructor(statusCode: number, message: string) {
+    super(message);
+    this.statusCode = statusCode;
+  }
+}
+
+function shouldFallbackToLite(err: unknown): boolean {
+  const status =
+    err instanceof GeminiUpstreamError ? err.statusCode : 0;
+  const raw = err instanceof Error ? err.message : String(err);
+  const lower = raw.toLowerCase();
+  return (
+    status === 404 ||
+    status === 429 ||
+    status === 500 ||
+    status === 502 ||
+    status === 503 ||
+    status === 504 ||
+    lower.includes('not_found') ||
+    lower.includes('404') ||
+    lower.includes('429') ||
+    lower.includes('503') ||
+    lower.includes('resource_exhausted') ||
+    lower.includes('quota') ||
+    lower.includes('unavailable') ||
+    lower.includes('overloaded') ||
+    lower.includes('high demand') ||
+    lower.includes('timeout') ||
+    lower.includes('abort') ||
+    lower.includes('fetch failed')
+  );
+}
+
+function formatCfGeminiError(err: unknown): {
+  message: string;
+  statusCode: number;
+} {
+  const status =
+    err instanceof GeminiUpstreamError ? err.statusCode : 0;
+  const raw = err instanceof Error ? err.message : String(err);
+  const lower = raw.toLowerCase();
+
+  if (
+    status === 401 ||
+    status === 403 ||
+    lower.includes('api_key_invalid') ||
+    lower.includes('permission_denied')
+  ) {
+    return {
+      message:
+        'Kunci API Gemini tidak valid atau belum memiliki izin. Periksa GEMINI_API_KEY pada menu Variables & Secrets Cloudflare.',
+      statusCode: 403,
+    };
+  }
+  if (
+    status === 429 ||
+    lower.includes('429') ||
+    lower.includes('resource_exhausted') ||
+    lower.includes('quota')
+  ) {
+    return {
+      message:
+        'Kuota layanan AI sedang penuh sementara. Silakan tunggu beberapa saat lalu coba kembali.',
+      statusCode: 429,
+    };
+  }
+  if (
+    status === 503 ||
+    lower.includes('503') ||
+    lower.includes('unavailable') ||
+    lower.includes('overloaded') ||
+    lower.includes('high demand')
+  ) {
+    return {
+      message:
+        'Server AI sedang mengalami permintaan tinggi. Silakan coba beberapa saat lagi.',
+      statusCode: 503,
+    };
+  }
+  if (status === 404 || lower.includes('404') || lower.includes('not_found')) {
+    return {
+      message: 'Model AI yang diminta sedang tidak tersedia. Silakan coba kembali.',
+      statusCode: 404,
+    };
+  }
+  return {
+    message:
+      'Terjadi kendala saat menyusun konten dengan AI. Silakan periksa koneksi dan coba kembali.',
+    statusCode: 502,
+  };
+}
+
+function extractTextFromCandidatePayload(jsonStr: string): string {
+  try {
+    const parsed = JSON.parse(jsonStr) as {
+      candidates?: Array<{
+        content?: {
+          parts?: Array<{ text?: string }>;
+        };
+      }>;
+    };
+    const parts = parsed.candidates?.[0]?.content?.parts;
+    if (!Array.isArray(parts)) return '';
+    return parts
+      .map((p) => (typeof p.text === 'string' ? p.text : ''))
+      .join('');
+  } catch {
+    return '';
+  }
+}
+
+async function generateSingleText(
+  apiKey: string,
+  model: string,
+  systemInstruction: string,
+  userPrompt: string,
+  thinkingLevel: 'MINIMAL' | 'LOW',
+  timeoutMs?: number
+): Promise<string> {
+  const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
+    model
+  )}:generateContent`;
+
+  const controller = new AbortController();
+  let timedOut = false;
+  const timer =
+    timeoutMs && timeoutMs > 0
+      ? setTimeout(() => {
+          timedOut = true;
+          controller.abort();
+        }, timeoutMs)
+      : undefined;
+
+  try {
+    const res = await fetch(endpoint, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'x-goog-api-key': apiKey,
+        'User-Agent': 'aistudio-build',
+      },
+      signal: controller.signal,
+      body: JSON.stringify({
+        systemInstruction: {
+          parts: [{ text: systemInstruction }],
+        },
+        contents: [
+          {
+            role: 'user',
+            parts: [{ text: userPrompt }],
+          },
+        ],
+        generationConfig: {
+          thinkingConfig: {
+            thinkingLevel,
+          },
+        },
+      }),
+    });
+
+    if (!res.ok) {
+      const errText = await res.text().catch(() => '');
+      throw new GeminiUpstreamError(res.status, errText || `HTTP ${res.status}`);
+    }
+
+    const data = (await res.json()) as {
+      candidates?: Array<{
+        content?: { parts?: Array<{ text?: string }> };
+      }>;
+    };
+    const parts = data.candidates?.[0]?.content?.parts;
+    return Array.isArray(parts)
+      ? parts.map((p) => (typeof p.text === 'string' ? p.text : '')).join('')
+      : '';
+  } catch (err) {
+    if (timedOut) {
+      throw new GeminiUpstreamError(504, 'primary_first_chunk_timeout');
+    }
+    throw err;
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
+
+async function streamModelSse(
+  apiKey: string,
+  model: string,
+  systemInstruction: string,
+  userPrompt: string,
+  thinkingLevel: 'MINIMAL' | 'LOW',
+  onChunk: (text: string) => void,
+  firstChunkTimeoutMs?: number
+): Promise<string> {
+  const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
+    model
+  )}:streamGenerateContent?alt=sse`;
+
+  const controller = new AbortController();
+  let timedOut = false;
+  let receivedFirstChunk = false;
+  const timer =
+    firstChunkTimeoutMs && firstChunkTimeoutMs > 0
+      ? setTimeout(() => {
+          if (!receivedFirstChunk) {
+            timedOut = true;
+            controller.abort();
+          }
+        }, firstChunkTimeoutMs)
+      : undefined;
+
+  try {
+    const res = await fetch(endpoint, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Accept: 'text/event-stream',
+        'x-goog-api-key': apiKey,
+        'User-Agent': 'aistudio-build',
+      },
+      signal: controller.signal,
+      body: JSON.stringify({
+        systemInstruction: {
+          parts: [{ text: systemInstruction }],
+        },
+        contents: [
+          {
+            role: 'user',
+            parts: [{ text: userPrompt }],
+          },
+        ],
+        generationConfig: {
+          thinkingConfig: {
+            thinkingLevel,
+          },
+        },
+      }),
+    });
+
+    if (!res.ok) {
+      const errText = await res.text().catch(() => '');
+      throw new GeminiUpstreamError(res.status, errText || `HTTP ${res.status}`);
+    }
+
+    if (!res.body) {
+      const single = await generateSingleText(
+        apiKey,
+        model,
+        systemInstruction,
+        userPrompt,
+        thinkingLevel
+      );
+      if (single) {
+        receivedFirstChunk = true;
+        if (timer) clearTimeout(timer);
+        onChunk(single);
+      }
+      return single;
+    }
+
+    const reader = res.body.getReader();
+    const decoder = new TextDecoder('utf-8');
+    let buffer = '';
+    let total = '';
+
+    const consumeBlock = (block: string) => {
+      const lines = block.split('\n');
+      for (const line of lines) {
+        if (!line.startsWith('data:')) continue;
+        const payload = line.slice(5).trim();
+        if (!payload || payload === '[DONE]') continue;
+        const chunkText = extractTextFromCandidatePayload(payload);
+        if (chunkText) {
+          if (!receivedFirstChunk) {
+            receivedFirstChunk = true;
+            if (timer) clearTimeout(timer);
+          }
+          total += chunkText;
+          onChunk(chunkText);
+        }
+      }
+    };
+
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
+      buffer = buffer.replace(/\r\n/g, '\n');
+      const blocks = buffer.split('\n\n');
+      buffer = blocks.pop() ?? '';
+      for (const block of blocks) {
+        consumeBlock(block);
+      }
+    }
+
+    const rest = decoder.decode();
+    if (rest) buffer += rest;
+    if (buffer.trim()) consumeBlock(buffer);
+
+    return total;
+  } catch (err) {
+    if (timedOut) {
+      throw new GeminiUpstreamError(504, 'primary_first_chunk_timeout');
+    }
+    throw err;
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
+
+export function handleHealthRequest(env: CfGeminiEnv): Response {
+  return jsonResponse({
+    ok: true,
+    status: 'ready',
+    runtime: 'cloudflare',
+    hasGeminiKey: Boolean(env.GEMINI_API_KEY?.trim()),
+    modulModel: MODUL_PRIMARY_MODEL,
+    assistModel: ASSIST_PRIMARY_MODEL,
+    fallbackModel: FALLBACK_MODEL,
+  });
+}
+
+export async function handleGenerateModulRequest(
+  request: Request,
+  env: CfGeminiEnv
+): Promise<Response> {
+  if (request.method === 'OPTIONS') {
+    return createCorsPreflightResponse();
+  }
+  if (request.method !== 'POST') {
+    return jsonResponse({ error: 'Metode harus POST.' }, 405);
+  }
+
+  let body: ModulRequestBody;
+  try {
+    body = (await request.json()) as ModulRequestBody;
+  } catch {
+    return jsonResponse({ error: 'Format data JSON tidak valid.' }, 400);
+  }
+
+  if (
+    !body.namaPenyusun?.trim() ||
+    !body.namaSekolah?.trim() ||
+    !body.mataPelajaran?.trim() ||
+    !body.topikMateri?.trim() ||
+    !body.alokasiWaktu?.trim()
+  ) {
+    return jsonResponse(
+      {
+        error:
+          'Lengkapi Nama Penyusun, Nama Sekolah, Mata Pelajaran, Topik Materi, dan Alokasi Waktu terlebih dahulu.',
+      },
+      400
+    );
+  }
+
+  const apiKey = env.GEMINI_API_KEY?.trim();
+  if (!apiKey) {
+    return jsonResponse(
+      {
+        error:
+          'Konfigurasi GEMINI_API_KEY di Cloudflare belum tersedia. Tambahkan secret GEMINI_API_KEY di Cloudflare Dashboard > Settings > Variables and Secrets.',
+      },
+      500
+    );
+  }
+
+  const { systemInstruction, userPrompt } = buildModulPrompt(body);
+  const useStreaming = body.stream !== false;
+
+  if (!useStreaming) {
+    try {
+      let markdown = '';
+      if (Date.now() < modulPrimaryCooldownUntilMs) {
+        markdown = await generateSingleText(
+          apiKey,
+          FALLBACK_MODEL,
+          systemInstruction,
+          userPrompt,
+          'MINIMAL'
+        );
+      } else {
+        try {
+          markdown = await generateSingleText(
+            apiKey,
+            MODUL_PRIMARY_MODEL,
+            systemInstruction,
+            userPrompt,
+            'LOW',
+            25000
+          );
+        } catch (primaryErr) {
+          if (!shouldFallbackToLite(primaryErr)) {
+            throw primaryErr;
+          }
+          modulPrimaryCooldownUntilMs = Date.now() + PRIMARY_COOLDOWN_MS;
+          markdown = await generateSingleText(
+            apiKey,
+            FALLBACK_MODEL,
+            systemInstruction,
+            userPrompt,
+            'MINIMAL'
+          );
+        }
+      }
+
+      if (!markdown.trim()) {
+        return jsonResponse(
+          { error: 'Model tidak menghasilkan teks modul. Silakan coba kembali.' },
+          502
+        );
+      }
+      return jsonResponse({ markdown });
+    } catch (err) {
+      const { message, statusCode } = formatCfGeminiError(err);
+      return jsonResponse({ error: message }, statusCode);
+    }
+  }
+
+  const encoder = new TextEncoder();
+  const stream = new ReadableStream<Uint8Array>({
+    async start(controller) {
+      const sendEvent = (payload: Record<string, unknown>) => {
+        controller.enqueue(
+          encoder.encode(`data: ${JSON.stringify(payload)}\n\n`)
+        );
+      };
+
+      let accumulated = '';
+      const appendChunk = (text: string) => {
+        accumulated += text;
+        sendEvent({ type: 'chunk', text });
+      };
+
+      try {
+        if (Date.now() < modulPrimaryCooldownUntilMs) {
+          await streamModelSse(
+            apiKey,
+            FALLBACK_MODEL,
+            systemInstruction,
+            userPrompt,
+            'MINIMAL',
+            appendChunk
+          );
+        } else {
+          try {
+            await streamModelSse(
+              apiKey,
+              MODUL_PRIMARY_MODEL,
+              systemInstruction,
+              userPrompt,
+              'LOW',
+              appendChunk,
+              25000
+            );
+          } catch (primaryErr) {
+            if (!shouldFallbackToLite(primaryErr)) {
+              throw primaryErr;
+            }
+            modulPrimaryCooldownUntilMs = Date.now() + PRIMARY_COOLDOWN_MS;
+            const isContinuation = accumulated.length >= 600;
+            if (!isContinuation && accumulated.length > 0) {
+              accumulated = '';
+              sendEvent({ type: 'reset' });
+            }
+            const promptForFallback = isContinuation
+              ? `${userPrompt}\n\n---\nSebagian Modul Ajar berikut sudah tertulis. Lanjutkan TEPAT dari kalimat/baris terakhir di bawah ini hingga Daftar Pustaka selesai tanpa mengulang bagian sebelumnya:\n\n${accumulated.slice(-1800)}`
+              : userPrompt;
+
+            await streamModelSse(
+              apiKey,
+              FALLBACK_MODEL,
+              systemInstruction,
+              promptForFallback,
+              'MINIMAL',
+              appendChunk
+            );
+          }
+        }
+
+        if (!accumulated.trim()) {
+          sendEvent({
+            type: 'error',
+            message: 'Model tidak menghasilkan teks modul. Silakan coba kembali.',
+          });
+        } else {
+          sendEvent({ type: 'done' });
+        }
+      } catch (err) {
+        const { message } = formatCfGeminiError(err);
+        sendEvent({ type: 'error', message });
+      } finally {
+        controller.close();
+      }
+    },
+  });
+
+  return new Response(stream, {
+    status: 200,
+    headers: {
+      ...CORS_HEADERS,
+      'Content-Type': 'text/event-stream; charset=utf-8',
+      'Cache-Control': 'no-cache, no-transform',
+    },
+  });
+}
+
+export async function handleModulAssistRequest(
+  request: Request,
+  env: CfGeminiEnv
+): Promise<Response> {
+  if (request.method === 'OPTIONS') {
+    return createCorsPreflightResponse();
+  }
+  if (request.method !== 'POST') {
+    return jsonResponse({ error: 'Metode harus POST.' }, 405);
+  }
+
+  let body: ModulAssistRequestBody;
+  try {
+    body = (await request.json()) as ModulAssistRequestBody;
+  } catch {
+    return jsonResponse({ error: 'Format data JSON tidak valid.' }, 400);
+  }
+
+  const promptData = buildAssistPrompt(body);
+  if (promptData.error) {
+    return jsonResponse({ error: promptData.error }, 400);
+  }
+
+  const apiKey = env.GEMINI_API_KEY?.trim();
+  if (!apiKey) {
+    return jsonResponse(
+      {
+        error:
+          'Konfigurasi GEMINI_API_KEY di Cloudflare belum tersedia. Tambahkan secret GEMINI_API_KEY di Cloudflare Dashboard > Settings > Variables and Secrets.',
+      },
+      500
+    );
+  }
+
+  try {
+    let rawText = '';
+    let modelUsed = ASSIST_PRIMARY_MODEL;
+
+    if (Date.now() < assistPrimaryCooldownUntilMs) {
+      modelUsed = FALLBACK_MODEL;
+      rawText = await generateSingleText(
+        apiKey,
+        FALLBACK_MODEL,
+        promptData.systemInstruction,
+        promptData.userPrompt,
+        'MINIMAL'
+      );
+    } else {
+      try {
+        rawText = await generateSingleText(
+          apiKey,
+          ASSIST_PRIMARY_MODEL,
+          promptData.systemInstruction,
+          promptData.userPrompt,
+          'MINIMAL'
+        );
+      } catch (primaryErr) {
+        if (!shouldFallbackToLite(primaryErr)) {
+          throw primaryErr;
+        }
+        assistPrimaryCooldownUntilMs = Date.now() + PRIMARY_COOLDOWN_MS;
+        modelUsed = FALLBACK_MODEL;
+        rawText = await generateSingleText(
+          apiKey,
+          FALLBACK_MODEL,
+          promptData.systemInstruction,
+          promptData.userPrompt,
+          'MINIMAL'
+        );
+      }
+    }
+
+    const cleaned = sanitizeAssistOutput(rawText);
+    if (!cleaned) {
+      return jsonResponse(
+        { error: 'Asisten penulisan tidak menghasilkan teks. Silakan coba lagi.' },
+        502
+      );
+    }
+
+    return jsonResponse({ text: cleaned, modelUsed });
+  } catch (err) {
+    const { message, statusCode } = formatCfGeminiError(err);
+    return jsonResponse({ error: message }, statusCode);
+  }
+}

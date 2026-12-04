@@ -109,6 +109,7 @@ export interface LessonScheduleItem {
   schoolId: string;
   className: ClassName;
   day: ScheduleDay;
+  semester?: 'Ganjil' | 'Genap';
   periodNumber: number;
   startTime: string;
   endTime: string;

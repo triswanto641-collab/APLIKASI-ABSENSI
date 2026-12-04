@@ -322,12 +322,13 @@ service cloud.firestore {
           'subject', 'teacherName', 'notes', 'createdBy', 'createdAt', 'updatedBy', 'updatedAt'
         ])
         && data.keys().hasOnly([
-          'schoolId', 'className', 'day', 'periodNumber', 'startTime', 'endTime',
+          'schoolId', 'className', 'day', 'semester', 'periodNumber', 'startTime', 'endTime',
           'subject', 'teacherName', 'notes', 'createdBy', 'createdAt', 'updatedBy', 'updatedAt'
         ])
         && isValidSchoolId(data.schoolId)
         && isValidClassName(data.className)
         && data.day is string && data.day in ['Senin', 'Selasa', 'Rabu', 'Kamis', 'Jumat']
+        && (!('semester' in data) || (data.semester is string && data.semester in ['Ganjil', 'Genap']))
         && data.periodNumber is number && data.periodNumber >= 1 && data.periodNumber <= 20
         && data.startTime is string && data.startTime.size() == 5 && data.startTime.matches('^([01]\\d|2[0-3])[:.][0-5]\\d$')
         && data.endTime is string && data.endTime.size() == 5 && data.endTime.matches('^([01]\\d|2[0-3])[:.][0-5]\\d$')
