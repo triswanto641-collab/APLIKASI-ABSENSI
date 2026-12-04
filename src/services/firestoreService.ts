@@ -16,6 +16,7 @@ import type { User } from 'firebase/auth';
 import { db, handleFirestoreError, OperationType } from '../firebase';
 import {
   ADMIN_EMAIL,
+  buildPromotionRecordId,
   CLASS_LIST,
   classToSlug,
   DEFAULT_APP_CONFIG,
@@ -37,6 +38,7 @@ import {
   type LessonScheduleItem,
   type LetterType,
   type Model8355Entry,
+  type PromotionOutcome,
   type SarprasCondition,
   type SarprasRoom,
   type ScheduleDay,
@@ -2301,6 +2303,102 @@ export async function recordModulKuGenerationInFirestore(params: {
   } catch (err) {
     console.warn('Sinkronisasi kuota ModulKu ke Firestore tertunda, mencoba cache lokal:', err);
     return safeFallback;
+  }
+}
+
+export interface PromotionRecordInput {
+  studentId: string;
+  studentName: string;
+  nis: string;
+  nisn: string;
+  sourceClass: ClassName;
+  targetClass: ClassName | '';
+  outcome: PromotionOutcome;
+  notes?: string;
+}
+
+export async function savePromotionRecordsBatchInFirestore(params: {
+  academicYear: string;
+  entries: PromotionRecordInput[];
+  existingPromotionRecordIds: Set<string>;
+  recordedByName: string;
+  uid: string;
+}): Promise<number> {
+  const safeAcademicYear = clampStr(params.academicYear, 30) || '2026/2027';
+  const safeRecorder = clampStr(params.recordedByName, 120) || 'Guru / Admin';
+  if (params.entries.length === 0) return 0;
+
+  const ops: Array<(batch: ReturnType<typeof writeBatch>) => void> = [];
+
+  params.entries.forEach((entry) => {
+    const cleanStudentId = clampStr(entry.studentId, 128).replace(/[^a-zA-Z0-9_-]/g, '');
+    if (!cleanStudentId) return;
+
+    const recordId = buildPromotionRecordId(safeAcademicYear, cleanStudentId);
+    const ref = doc(db, 'promotion_records', recordId);
+    const safeOutcome: PromotionOutcome =
+      entry.outcome === 'lulus'
+        ? 'lulus'
+        : entry.outcome === 'tidak_naik'
+        ? 'tidak_naik'
+        : 'naik';
+    const safeTargetClass: ClassName | '' =
+      entry.targetClass && (CLASS_LIST as readonly string[]).includes(entry.targetClass)
+        ? entry.targetClass
+        : '';
+
+    const updatePayload = {
+      schoolId: SCHOOL_ID,
+      academicYear: safeAcademicYear,
+      studentId: cleanStudentId,
+      studentName: clampStr(entry.studentName, 120) || 'Siswa',
+      nis: clampStr(entry.nis, 30) || '-',
+      nisn: clampStr(entry.nisn, 30) || '-',
+      sourceClass: normalizeClassNameStrict(entry.sourceClass),
+      targetClass: safeTargetClass,
+      outcome: safeOutcome,
+      notes: clampStr(entry.notes, 250),
+      recordedByName: safeRecorder,
+      updatedBy: params.uid,
+      updatedAt: serverTimestamp(),
+    };
+
+    if (params.existingPromotionRecordIds.has(recordId)) {
+      ops.push((batch) => {
+        batch.update(ref, updatePayload);
+      });
+    } else {
+      ops.push((batch) => {
+        batch.set(ref, {
+          ...updatePayload,
+          createdBy: params.uid,
+          createdAt: serverTimestamp(),
+        });
+      });
+    }
+  });
+
+  if (ops.length > 0) {
+    await commitBatchedOperations(ops, 'promotion_records', 250);
+  }
+
+  return ops.length;
+}
+
+export async function deletePromotionRecordsBatchInFirestore(
+  recordIds: string[]
+): Promise<void> {
+  if (recordIds.length === 0) return;
+  const ops: Array<(batch: ReturnType<typeof writeBatch>) => void> = recordIds
+    .filter((id) => Boolean(id && id.trim()))
+    .map((id) => {
+      const ref = doc(db, 'promotion_records', id.trim());
+      return (batch) => {
+        batch.delete(ref);
+      };
+    });
+  if (ops.length > 0) {
+    await commitBatchedOperations(ops, 'promotion_records', 250);
   }
 }
 

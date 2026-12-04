@@ -89,6 +89,8 @@ import {
   type LessonScheduleItem,
   type LetterType,
   type Model8355Entry,
+  type PromotionOutcome,
+  type PromotionRecord,
   type SarprasAssetItem,
   type SarprasRoom,
   type ScheduleDay,
@@ -169,6 +171,7 @@ export default function App() {
   const [teachersList, setTeachersList] = useState<TeacherItem[]>([]);
   const [teacherAccounts, setTeacherAccounts] = useState<TeacherAccountItem[]>([]);
   const [registeredUsers, setRegisteredUsers] = useState<UserProfile[]>([]);
+  const [promotionRecords, setPromotionRecords] = useState<PromotionRecord[]>([]);
 
   const initialAppConfigLoadedRef = useRef(false);
   const lastConfigVersionRef = useRef<number>(DEFAULT_APP_CONFIG.configVersion);
@@ -226,6 +229,7 @@ export default function App() {
         setTeachersList([]);
         setTeacherAccounts([]);
         setRegisteredUsers([]);
+        setPromotionRecords([]);
         initialAppConfigLoadedRef.current = false;
         initialCustomMenusLoadedRef.current = false;
         knownCustomMenuIdsRef.current = new Set();
@@ -978,6 +982,60 @@ export default function App() {
         )
       : () => {};
 
+    const unsubPromotionRecords = onSnapshot(
+      query(collection(db, 'promotion_records'), where('schoolId', '==', SCHOOL_ID)),
+      (snap) => {
+        const list: PromotionRecord[] = [];
+        snap.forEach((docSnap) => {
+          const d = docSnap.data();
+          if (!(CLASS_LIST as readonly string[]).includes(d.sourceClass)) return;
+          const createdAtMs =
+            typeof d.createdAt?.toMillis === 'function' ? d.createdAt.toMillis() : 0;
+          const updatedAtMs =
+            typeof d.updatedAt?.toMillis === 'function' ? d.updatedAt.toMillis() : createdAtMs;
+          const outcome: PromotionOutcome =
+            d.outcome === 'lulus'
+              ? 'lulus'
+              : d.outcome === 'tidak_naik'
+              ? 'tidak_naik'
+              : 'naik';
+          list.push({
+            id: docSnap.id,
+            schoolId: d.schoolId || SCHOOL_ID,
+            academicYear: String(d.academicYear || ''),
+            studentId: String(d.studentId || ''),
+            studentName: String(d.studentName || ''),
+            nis: String(d.nis || '-'),
+            nisn: String(d.nisn || '-'),
+            sourceClass: d.sourceClass as ClassName,
+            targetClass: (CLASS_LIST as readonly string[]).includes(d.targetClass)
+              ? (d.targetClass as ClassName)
+              : '',
+            outcome,
+            notes: String(d.notes || ''),
+            recordedByName: String(d.recordedByName || 'Guru / Admin'),
+            createdBy: d.createdBy,
+            createdAtMs,
+            updatedAtMs,
+          });
+        });
+        list.sort(
+          (a, b) =>
+            b.academicYear.localeCompare(a.academicYear) ||
+            CLASS_LIST.indexOf(a.sourceClass) - CLASS_LIST.indexOf(b.sourceClass) ||
+            a.studentName.localeCompare(b.studentName, 'id')
+        );
+        setPromotionRecords(list);
+      },
+      (error) => {
+        try {
+          handleFirestoreError(error, OperationType.LIST, 'promotion_records');
+        } catch (wrapped) {
+          console.warn('Gagal memuat rekap kenaikan kelas:', wrapped);
+        }
+      }
+    );
+
     return () => {
       unsubAttendance();
       unsubHolidays();
@@ -993,6 +1051,7 @@ export default function App() {
       unsubSchoolTeachers();
       unsubTeacherAccounts();
       unsubRegisteredUsers();
+      unsubPromotionRecords();
     };
   }, [authReady, firebaseUser, showToast]);
 
@@ -1977,8 +2036,10 @@ export default function App() {
               <MasterStudentsView
                 allStudents={allStudents}
                 model8355ByStudent={model8355ByStudent}
+                promotionRecords={promotionRecords}
                 settings={settings}
                 teachersByClass={syncedTeachersByClass}
+                recorderName={userProfile?.displayName || firebaseUser.displayName || 'Guru / Admin'}
                 uid={uid}
               />
             )}

@@ -1,6 +1,7 @@
 import React, { useMemo, useRef, useState } from 'react';
 import {
   ArrowRight,
+  BarChart3,
   BookOpenCheck,
   Eye,
   FileDown,
@@ -22,8 +23,11 @@ import {
   deleteStudentAndAttendance,
   importModel8355Batch,
   promoteStudentsBatchInFirestore,
+  savePromotionRecordsBatchInFirestore,
   updateStudentInFirestore,
   upsertModel8355EntryInFirestore,
+  type Model8355ImportRow,
+  type PromotionRecordInput,
 } from '../services/firestoreService';
 import {
   calculateAgeDetail,
@@ -34,20 +38,24 @@ import {
   type ClassName,
   type HomeroomTeacher,
   type Model8355Entry,
+  type PromotionRecord,
   type SchoolSettings,
   type Student,
 } from '../types';
 import { parseStudentExcelBuffer } from '../utils/excelStudentParser';
 import { ConfirmModal, type ConfirmModalButton } from './ConfirmModal';
 import { usePrint } from './PrintProvider';
+import { PromotionRecapSection } from './PromotionRecapSection';
 import { SignatureBlock } from './SignatureBlock';
 import { useToast } from './Toast';
 
 interface MasterStudentsViewProps {
   allStudents: Student[];
   model8355ByStudent: Record<string, Model8355Entry>;
+  promotionRecords: PromotionRecord[];
   settings: SchoolSettings;
   teachersByClass: Partial<Record<ClassName, HomeroomTeacher>>;
+  recorderName?: string;
   uid: string;
 }
 
@@ -94,14 +102,17 @@ function getDefaultPromotionTarget(sourceClass: ClassName): {
 export const MasterStudentsView: React.FC<MasterStudentsViewProps> = ({
   allStudents,
   model8355ByStudent,
+  promotionRecords,
   settings,
   teachersByClass,
+  recorderName = 'Guru / Admin',
   uid,
 }) => {
   const { showToast } = useToast();
   const { printDocument } = usePrint();
   const excelInputRef = useRef<HTMLInputElement | null>(null);
 
+  const [activeSubView, setActiveSubView] = useState<'master' | 'promotion-recap'>('master');
   const [classFilter, setClassFilter] = useState<'ALL' | ClassName>('ALL');
   const [genderFilter, setGenderFilter] = useState<'ALL' | 'L' | 'P'>('ALL');
   const [statusFilter, setStatusFilter] = useState<'ALL' | 'ACTIVE' | 'OTHER'>('ALL');
@@ -110,6 +121,10 @@ export const MasterStudentsView: React.FC<MasterStudentsViewProps> = ({
 
   // Import target class modal state when classFilter === 'ALL'
   const [importTargetClass, setImportTargetClass] = useState<ClassName>(CLASS_LIST[0]);
+  const [pendingImport, setPendingImport] = useState<{
+    fileName: string;
+    rows: Model8355ImportRow[];
+  } | null>(null);
 
   // View Lembar Buku Induk Modal
   const [detailStudent, setDetailStudent] = useState<Student | null>(null);
@@ -241,13 +256,14 @@ export const MasterStudentsView: React.FC<MasterStudentsViewProps> = ({
     setPromoSelectedIds(eligibleIds);
   };
 
-  const openPromotionModal = () => {
+  const openPromotionModal = (initialClassOverride?: ClassName) => {
     const initialSource: ClassName =
-      classFilter !== 'ALL'
+      initialClassOverride ||
+      (classFilter !== 'ALL'
         ? classFilter
         : [...CLASS_LIST]
             .reverse()
-            .find((cls) => allStudents.some((s) => s.className === cls)) || CLASS_LIST[0];
+            .find((cls) => allStudents.some((s) => s.className === cls)) || CLASS_LIST[0]);
     applyPromotionSourceClass(initialSource);
     setPromoOpen(true);
   };
@@ -323,9 +339,60 @@ export const MasterStudentsView: React.FC<MasterStudentsViewProps> = ({
         uid,
       });
 
+      // Automatically record Naik Kelas / Lulus & Tidak Naik Kelas in promotion_records
+      const selectedSet = new Set(selectedStudents.map((s) => s.id));
+      const existingPromoIds = new Set(promotionRecords.map((r) => r.id));
+      const recapEntries: PromotionRecordInput[] = [];
+
+      promoSourceStudents.forEach((stu) => {
+        if (selectedSet.has(stu.id)) {
+          const targetCls = promoTargetOverrides[stu.id] || promoTargetClass;
+          recapEntries.push({
+            studentId: stu.id,
+            studentName: stu.name,
+            nis: stu.nis || '-',
+            nisn: stu.nisn || '-',
+            sourceClass: promoSourceClass,
+            targetClass: promoMode === 'graduate' ? '' : targetCls,
+            outcome: promoMode === 'graduate' ? 'lulus' : 'naik',
+            notes:
+              promoMode === 'graduate'
+                ? `Lulus dari ${promoSourceClass}`
+                : `Naik ke ${targetCls}`,
+          });
+        } else {
+          const st = (model8355ByStudent[stu.id]?.statusNote || 'Aktif').trim().toLowerCase();
+          if (st === 'aktif' || st === '') {
+            recapEntries.push({
+              studentId: stu.id,
+              studentName: stu.name,
+              nis: stu.nis || '-',
+              nisn: stu.nisn || '-',
+              sourceClass: promoSourceClass,
+              targetClass: promoSourceClass,
+              outcome: 'tidak_naik',
+              notes:
+                promoMode === 'graduate'
+                  ? `Belum lulus dari ${promoSourceClass}`
+                  : `Tinggal di ${promoSourceClass}`,
+            });
+          }
+        }
+      });
+
+      if (recapEntries.length > 0) {
+        await savePromotionRecordsBatchInFirestore({
+          academicYear: settings.academicYear,
+          entries: recapEntries,
+          existingPromotionRecordIds: existingPromoIds,
+          recordedByName: recorderName,
+          uid,
+        });
+      }
+
       if (promoMode === 'graduate') {
         showToast(
-          `${res.updatedCount} siswa ${promoSourceClass} berhasil ditandai Lulus.`,
+          `${res.updatedCount} siswa ${promoSourceClass} ditandai Lulus & rekap tersimpan.`,
           'success'
         );
       } else {
@@ -333,7 +400,9 @@ export const MasterStudentsView: React.FC<MasterStudentsViewProps> = ({
           new Set(items.map((it) => it.targetClassName || promoTargetClass))
         );
         showToast(
-          `${res.updatedCount} siswa ${promoSourceClass} berhasil dinaikkan ke ${distinctTargets.join(' & ')}.`,
+          `${res.updatedCount} siswa ${promoSourceClass} dinaikkan ke ${distinctTargets.join(
+            ' & '
+          )} & rekap tersimpan.`,
           'success'
         );
       }
@@ -617,12 +686,40 @@ export const MasterStudentsView: React.FC<MasterStudentsViewProps> = ({
     showToast(`Berhasil mengekspor ${filteredStudents.length} data Buku Induk Siswa.`, 'success');
   };
 
+  const executeExcelImportForClass = async (
+    targetClass: ClassName,
+    rows: Model8355ImportRow[],
+    mode: 'append' | 'replace'
+  ) => {
+    const existingClassStudents = allStudents.filter((s) => s.className === targetClass);
+    const existingModel8355Ids = new Set(Object.keys(model8355ByStudent));
+    setImporting(true);
+    try {
+      const res = await importModel8355Batch({
+        className: targetClass,
+        rows,
+        mode,
+        existingClassStudents,
+        existingModel8355Ids,
+        uid,
+      });
+      showToast(
+        `Impor ke ${targetClass} selesai: ${res.createdCount} ditambah, ${res.updatedCount} diperbarui.`,
+        'success'
+      );
+      setPendingImport(null);
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Gagal mengimpor data siswa.', 'error');
+    } finally {
+      setImporting(false);
+    }
+  };
+
   const handleImportExcelFile = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     e.target.value = '';
     if (!file) return;
 
-    const targetClass: ClassName = classFilter !== 'ALL' ? classFilter : importTargetClass;
     const reader = new FileReader();
     reader.onload = async (ev) => {
       try {
@@ -631,30 +728,17 @@ export const MasterStudentsView: React.FC<MasterStudentsViewProps> = ({
           throw new Error('File Excel gagal dibaca.');
         }
         const parsed = parseStudentExcelBuffer(buffer, file.name);
-        const existingClassStudents = allStudents.filter((s) => s.className === targetClass);
-        const existingModel8355Ids = new Set(Object.keys(model8355ByStudent));
 
-        const runImport = async (mode: 'append' | 'replace') => {
-          setImporting(true);
-          try {
-            const res = await importModel8355Batch({
-              className: targetClass,
-              rows: parsed.rows,
-              mode,
-              existingClassStudents,
-              existingModel8355Ids,
-              uid,
-            });
-            showToast(
-              `Impor ke ${targetClass} selesai: ${res.createdCount} ditambah, ${res.updatedCount} diperbarui.`,
-              'success'
-            );
-          } catch (err) {
-            showToast(err instanceof Error ? err.message : 'Gagal mengimpor data siswa.', 'error');
-          } finally {
-            setImporting(false);
-          }
-        };
+        if (classFilter === 'ALL') {
+          setPendingImport({
+            fileName: file.name,
+            rows: parsed.rows,
+          });
+          return;
+        }
+
+        const targetClass: ClassName = classFilter;
+        const existingClassStudents = allStudents.filter((s) => s.className === targetClass);
 
         setConfirmState({
           open: true,
@@ -672,14 +756,14 @@ export const MasterStudentsView: React.FC<MasterStudentsViewProps> = ({
             {
               label: 'Tambahkan / Perbarui',
               variant: 'primary',
-              onClick: () => runImport('append'),
+              onClick: () => executeExcelImportForClass(targetClass, parsed.rows, 'append'),
             },
             ...(existingClassStudents.length > 0
               ? [
                   {
                     label: `Ganti Semua Siswa ${targetClass}`,
                     variant: 'danger' as const,
-                    onClick: () => runImport('replace'),
+                    onClick: () => executeExcelImportForClass(targetClass, parsed.rows, 'replace'),
                   },
                 ]
               : []),
@@ -730,7 +814,7 @@ export const MasterStudentsView: React.FC<MasterStudentsViewProps> = ({
             </button>
             <button
               type="button"
-              onClick={openPromotionModal}
+              onClick={() => openPromotionModal()}
               className="inline-flex h-10 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg border border-emerald-300 bg-emerald-50 px-3.5 text-xs font-semibold text-emerald-800 transition-colors hover:bg-emerald-100"
             >
               <GraduationCap className="h-4 w-4" />
@@ -738,134 +822,184 @@ export const MasterStudentsView: React.FC<MasterStudentsViewProps> = ({
             </button>
             <button
               type="button"
-              onClick={handleDownloadTemplate}
-              className="inline-flex h-10 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg border border-slate-200 bg-white px-3 text-xs font-semibold text-slate-700 transition-colors hover:bg-slate-50"
-            >
-              <FileDown className="h-4 w-4" />
-              <span>Template Excel</span>
-            </button>
-            <div className="inline-flex items-center gap-1.5">
-              {classFilter === 'ALL' && (
-                <select
-                  value={importTargetClass}
-                  onChange={(e) => setImportTargetClass(e.target.value as ClassName)}
-                  title="Pilih kelas tujuan untuk impor Excel"
-                  className="h-10 rounded-lg border border-slate-200 bg-slate-50 px-2.5 text-xs font-medium text-slate-700 outline-none focus:border-navy-900"
-                >
-                  {CLASS_LIST.map((cls) => (
-                    <option key={cls} value={cls}>
-                      Tujuan: {cls}
-                    </option>
-                  ))}
-                </select>
-              )}
-              <button
-                type="button"
-                disabled={importing}
-                onClick={() => excelInputRef.current?.click()}
-                className="inline-flex h-10 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg border border-slate-200 bg-white px-3 text-xs font-semibold text-slate-700 transition-colors hover:bg-slate-50 disabled:opacity-50"
-              >
-                <Upload className="h-4 w-4" />
-                <span>{importing ? 'Mengimpor...' : 'Impor Excel'}</span>
-              </button>
-              <input
-                ref={excelInputRef}
-                type="file"
-                accept=".xlsx,.xls,.csv"
-                onChange={handleImportExcelFile}
-                className="hidden"
-              />
-            </div>
-            <button
-              type="button"
-              onClick={handleExportExcel}
-              className="inline-flex h-10 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg border border-slate-200 bg-white px-3 text-xs font-semibold text-slate-700 transition-colors hover:bg-slate-50"
-            >
-              <FileSpreadsheet className="h-4 w-4" />
-              <span>Ekspor Excel</span>
-            </button>
-            <button
-              type="button"
               onClick={() =>
-                printDocument({
-                  title: `Buku Induk Siswa - ${settings.schoolName}`,
-                  orientation: 'landscape',
-                })
+                setActiveSubView((prev) =>
+                  prev === 'promotion-recap' ? 'master' : 'promotion-recap'
+                )
               }
-              className="inline-flex h-10 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg border border-slate-200 bg-white px-3 text-xs font-semibold text-slate-700 transition-colors hover:bg-slate-50"
+              className={`inline-flex h-10 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg border px-3.5 text-xs font-semibold transition-colors ${
+                activeSubView === 'promotion-recap'
+                  ? 'border-navy-900 bg-navy-900 text-white'
+                  : 'border-sky-300 bg-sky-50 text-sky-900 hover:bg-sky-100'
+              }`}
             >
-              <Printer className="h-4 w-4" />
-              <span>Cetak Daftar</span>
+              <BarChart3 className="h-4 w-4" />
+              <span>Rekap Naik Kelas</span>
             </button>
+            {activeSubView === 'master' && (
+              <>
+                <button
+                  type="button"
+                  onClick={handleDownloadTemplate}
+                  className="inline-flex h-10 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg border border-slate-200 bg-white px-3 text-xs font-semibold text-slate-700 transition-colors hover:bg-slate-50"
+                >
+                  <FileDown className="h-4 w-4" />
+                  <span>Template Excel</span>
+                </button>
+                <div className="inline-flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    disabled={importing}
+                    onClick={() => excelInputRef.current?.click()}
+                    className="inline-flex h-10 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg border border-slate-200 bg-white px-3 text-xs font-semibold text-slate-700 transition-colors hover:bg-slate-50 disabled:opacity-50"
+                  >
+                    <Upload className="h-4 w-4" />
+                    <span>{importing ? 'Mengimpor...' : 'Impor Excel'}</span>
+                  </button>
+                  <input
+                    ref={excelInputRef}
+                    type="file"
+                    accept=".xlsx,.xls,.csv"
+                    onChange={handleImportExcelFile}
+                    className="hidden"
+                  />
+                </div>
+                <button
+                  type="button"
+                  onClick={handleExportExcel}
+                  className="inline-flex h-10 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg border border-slate-200 bg-white px-3 text-xs font-semibold text-slate-700 transition-colors hover:bg-slate-50"
+                >
+                  <FileSpreadsheet className="h-4 w-4" />
+                  <span>Ekspor Excel</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() =>
+                    printDocument({
+                      title: `Buku Induk Siswa - ${settings.schoolName}`,
+                      orientation: 'landscape',
+                    })
+                  }
+                  className="inline-flex h-10 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg border border-slate-200 bg-white px-3 text-xs font-semibold text-slate-700 transition-colors hover:bg-slate-50"
+                >
+                  <Printer className="h-4 w-4" />
+                  <span>Cetak Daftar</span>
+                </button>
+              </>
+            )}
           </div>
         </div>
 
-        {/* Summary Stats */}
-        <div className="mt-4 grid grid-cols-2 gap-3 sm:grid-cols-4">
-          <div className="rounded-lg border border-slate-200 bg-slate-50/70 px-3.5 py-2.5">
-            <p className="text-xs text-slate-500">Total Siswa Terdaftar</p>
-            <p className="mt-0.5 text-xl font-bold tabular-nums text-navy-900">{stats.total}</p>
-          </div>
-          <div className="rounded-lg border border-slate-200 bg-slate-50/70 px-3.5 py-2.5">
-            <p className="text-xs text-slate-500">Laki-laki (L)</p>
-            <p className="mt-0.5 text-xl font-bold tabular-nums text-slate-900">{stats.maleCount}</p>
-          </div>
-          <div className="rounded-lg border border-slate-200 bg-slate-50/70 px-3.5 py-2.5">
-            <p className="text-xs text-slate-500">Perempuan (P)</p>
-            <p className="mt-0.5 text-xl font-bold tabular-nums text-slate-900">{stats.femaleCount}</p>
-          </div>
-          <div className="rounded-lg border border-emerald-200 bg-emerald-50/60 px-3.5 py-2.5">
-            <p className="text-xs text-emerald-700">Biodata Induk Lengkap</p>
-            <p className="mt-0.5 text-xl font-bold tabular-nums text-emerald-800">{stats.completeCount}</p>
-          </div>
+        {/* Sub-view Switcher */}
+        <div className="mt-4 flex flex-wrap items-center gap-2 border-t border-slate-100 pt-3.5">
+          <button
+            type="button"
+            onClick={() => setActiveSubView('master')}
+            className={`inline-flex h-9 items-center gap-1.5 rounded-lg px-3.5 text-xs font-semibold transition-colors ${
+              activeSubView === 'master'
+                ? 'bg-navy-900 text-white shadow-xs'
+                : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
+            }`}
+          >
+            <BookOpenCheck className="h-3.5 w-3.5" />
+            <span>Buku Induk Siswa</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setActiveSubView('promotion-recap')}
+            className={`inline-flex h-9 items-center gap-1.5 rounded-lg px-3.5 text-xs font-semibold transition-colors ${
+              activeSubView === 'promotion-recap'
+                ? 'bg-navy-900 text-white shadow-xs'
+                : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
+            }`}
+          >
+            <BarChart3 className="h-3.5 w-3.5" />
+            <span>Rekap Siswa Naik Kelas</span>
+          </button>
         </div>
 
-        {/* Filter Row */}
-        <div className="mt-4 flex flex-wrap items-center gap-3">
-          <div className="relative min-w-[220px] flex-1">
-            <Search className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-slate-400" />
-            <input
-              type="text"
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder="Cari nama siswa, NIS, NISN, NIK, orang tua, atau alamat..."
-              className="h-10 w-full rounded-lg border border-slate-200 bg-white pr-3 pl-9 text-sm text-slate-800 outline-none focus:border-navy-900"
-            />
-          </div>
-          <select
-            value={classFilter}
-            onChange={(e) => setClassFilter(e.target.value as 'ALL' | ClassName)}
-            className="h-10 rounded-lg border border-slate-200 bg-white px-3 text-sm text-slate-700 outline-none focus:border-navy-900"
-          >
-            <option value="ALL">Semua Kelas ({allStudents.length})</option>
-            {CLASS_LIST.map((cls) => (
-              <option key={cls} value={cls}>
-                {cls} ({allStudents.filter((s) => s.className === cls).length})
-              </option>
-            ))}
-          </select>
-          <select
-            value={genderFilter}
-            onChange={(e) => setGenderFilter(e.target.value as 'ALL' | 'L' | 'P')}
-            className="h-10 rounded-lg border border-slate-200 bg-white px-3 text-sm text-slate-700 outline-none focus:border-navy-900"
-          >
-            <option value="ALL">Semua Jenis Kelamin</option>
-            <option value="L">Laki-laki (L)</option>
-            <option value="P">Perempuan (P)</option>
-          </select>
-          <select
-            value={statusFilter}
-            onChange={(e) => setStatusFilter(e.target.value as 'ALL' | 'ACTIVE' | 'OTHER')}
-            className="h-10 rounded-lg border border-slate-200 bg-white px-3 text-sm text-slate-700 outline-none focus:border-navy-900"
-          >
-            <option value="ALL">Semua Status</option>
-            <option value="ACTIVE">Aktif</option>
-            <option value="OTHER">Mutasi / Lulus / Keluar</option>
-          </select>
-        </div>
+        {activeSubView === 'master' && (
+          <>
+            {/* Summary Stats */}
+            <div className="mt-4 grid grid-cols-2 gap-3 sm:grid-cols-4">
+              <div className="rounded-lg border border-slate-200 bg-slate-50/70 px-3.5 py-2.5">
+                <p className="text-xs text-slate-500">Total Siswa Terdaftar</p>
+                <p className="mt-0.5 text-xl font-bold tabular-nums text-navy-900">{stats.total}</p>
+              </div>
+              <div className="rounded-lg border border-slate-200 bg-slate-50/70 px-3.5 py-2.5">
+                <p className="text-xs text-slate-500">Laki-laki (L)</p>
+                <p className="mt-0.5 text-xl font-bold tabular-nums text-slate-900">{stats.maleCount}</p>
+              </div>
+              <div className="rounded-lg border border-slate-200 bg-slate-50/70 px-3.5 py-2.5">
+                <p className="text-xs text-slate-500">Perempuan (P)</p>
+                <p className="mt-0.5 text-xl font-bold tabular-nums text-slate-900">{stats.femaleCount}</p>
+              </div>
+              <div className="rounded-lg border border-emerald-200 bg-emerald-50/60 px-3.5 py-2.5">
+                <p className="text-xs text-emerald-700">Biodata Induk Lengkap</p>
+                <p className="mt-0.5 text-xl font-bold tabular-nums text-emerald-800">{stats.completeCount}</p>
+              </div>
+            </div>
+
+            {/* Filter Row */}
+            <div className="mt-4 flex flex-wrap items-center gap-3">
+              <div className="relative min-w-[220px] flex-1">
+                <Search className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-slate-400" />
+                <input
+                  type="text"
+                  value={searchQuery}
+                  onChange={(e) => setSearchQuery(e.target.value)}
+                  placeholder="Cari nama siswa, NIS, NISN, NIK, orang tua, atau alamat..."
+                  className="h-10 w-full rounded-lg border border-slate-200 bg-white pr-3 pl-9 text-sm text-slate-800 outline-none focus:border-navy-900"
+                />
+              </div>
+              <select
+                value={classFilter}
+                onChange={(e) => setClassFilter(e.target.value as 'ALL' | ClassName)}
+                className="h-10 rounded-lg border border-slate-200 bg-white px-3 text-sm text-slate-700 outline-none focus:border-navy-900"
+              >
+                <option value="ALL">Semua Kelas ({allStudents.length})</option>
+                {CLASS_LIST.map((cls) => (
+                  <option key={cls} value={cls}>
+                    {cls} ({allStudents.filter((s) => s.className === cls).length})
+                  </option>
+                ))}
+              </select>
+              <select
+                value={genderFilter}
+                onChange={(e) => setGenderFilter(e.target.value as 'ALL' | 'L' | 'P')}
+                className="h-10 rounded-lg border border-slate-200 bg-white px-3 text-sm text-slate-700 outline-none focus:border-navy-900"
+              >
+                <option value="ALL">Semua Jenis Kelamin</option>
+                <option value="L">Laki-laki (L)</option>
+                <option value="P">Perempuan (P)</option>
+              </select>
+              <select
+                value={statusFilter}
+                onChange={(e) => setStatusFilter(e.target.value as 'ALL' | 'ACTIVE' | 'OTHER')}
+                className="h-10 rounded-lg border border-slate-200 bg-white px-3 text-sm text-slate-700 outline-none focus:border-navy-900"
+              >
+                <option value="ALL">Semua Status</option>
+                <option value="ACTIVE">Aktif</option>
+                <option value="OTHER">Mutasi / Lulus / Keluar</option>
+              </select>
+            </div>
+          </>
+        )}
       </div>
 
-      {/* Table Section */}
+      {activeSubView === 'promotion-recap' ? (
+        <PromotionRecapSection
+          allStudents={allStudents}
+          model8355ByStudent={model8355ByStudent}
+          promotionRecords={promotionRecords}
+          settings={settings}
+          teachersByClass={teachersByClass}
+          recorderName={recorderName}
+          uid={uid}
+          onOpenPromotionModal={(initialCls) => openPromotionModal(initialCls)}
+        />
+      ) : (
+      /* Table Section */
       <div
         id="induk-siswa-print-area"
         className={`rounded-xl border border-slate-200 bg-white p-5 ${
@@ -1070,6 +1204,7 @@ export const MasterStudentsView: React.FC<MasterStudentsViewProps> = ({
           )}
         </div>
       </div>
+      )}
 
       {/* Add / Edit Buku Induk Modal */}
       {formOpen && (
@@ -1713,6 +1848,83 @@ export const MasterStudentsView: React.FC<MasterStudentsViewProps> = ({
                   </span>
                 </button>
               </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Target Class Picker Modal for Excel Import when Semua Kelas is active */}
+      {pendingImport && (
+        <div className="no-print fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4">
+          <div className="w-full max-w-md rounded-xl border border-slate-200 bg-white p-5 shadow-xl">
+            <div className="flex items-center justify-between border-b border-slate-200 pb-3">
+              <h3 className="text-base font-bold text-navy-900">
+                Pilih Kelas untuk Impor Excel
+              </h3>
+              <button
+                type="button"
+                disabled={importing}
+                onClick={() => setPendingImport(null)}
+                className="flex h-8 w-8 items-center justify-center rounded-lg text-slate-400 hover:bg-slate-100 hover:text-slate-700"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <div className="mt-4 space-y-3 text-sm text-slate-700">
+              <p>
+                Ditemukan <strong>{pendingImport.rows.length} data siswa</strong> dari file{' '}
+                <strong>{pendingImport.fileName}</strong>.
+              </p>
+              <div>
+                <label className="mb-1 block text-xs font-semibold text-slate-700">
+                  Masukkan ke Rombel / Kelas:
+                </label>
+                <select
+                  value={importTargetClass}
+                  onChange={(e) => setImportTargetClass(e.target.value as ClassName)}
+                  className="h-10 w-full rounded-lg border border-slate-200 bg-white px-3 text-sm font-medium text-slate-900 outline-none focus:border-navy-900"
+                >
+                  {CLASS_LIST.map((cls) => (
+                    <option key={cls} value={cls}>
+                      {cls} ({allStudents.filter((s) => s.className === cls).length} siswa)
+                    </option>
+                  ))}
+                </select>
+              </div>
+            </div>
+
+            <div className="mt-5 flex flex-wrap items-center justify-end gap-2 border-t border-slate-100 pt-4">
+              <button
+                type="button"
+                disabled={importing}
+                onClick={() => setPendingImport(null)}
+                className="inline-flex h-9 items-center rounded-lg border border-slate-200 bg-white px-3.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+              >
+                Batal
+              </button>
+              <button
+                type="button"
+                disabled={importing}
+                onClick={() =>
+                  executeExcelImportForClass(importTargetClass, pendingImport.rows, 'append')
+                }
+                className="inline-flex h-9 items-center rounded-lg bg-navy-900 px-3.5 text-xs font-semibold text-white hover:bg-navy-800 disabled:opacity-50"
+              >
+                {importing ? 'Mengimpor...' : 'Tambahkan / Perbarui'}
+              </button>
+              {allStudents.some((s) => s.className === importTargetClass) && (
+                <button
+                  type="button"
+                  disabled={importing}
+                  onClick={() =>
+                    executeExcelImportForClass(importTargetClass, pendingImport.rows, 'replace')
+                  }
+                  className="inline-flex h-9 items-center rounded-lg bg-rose-600 px-3.5 text-xs font-semibold text-white hover:bg-rose-700 disabled:opacity-50"
+                >
+                  Ganti Semua Siswa {importTargetClass}
+                </button>
+              )}
             </div>
           </div>
         </div>

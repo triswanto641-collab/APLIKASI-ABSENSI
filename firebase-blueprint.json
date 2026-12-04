@@ -1467,6 +1467,111 @@
         "createdAt",
         "updatedAt"
       ]
+    },
+    "PromotionRecord": {
+      "title": "PromotionRecord",
+      "description": "Recorded student class promotion or retention (Naik Kelas / Lulus / Tidak Naik Kelas) per academic year and source class.",
+      "type": "object",
+      "properties": {
+        "schoolId": {
+          "type": "string",
+          "enum": ["sd_utama"]
+        },
+        "academicYear": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 30
+        },
+        "studentId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "studentName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "nis": {
+          "type": "string",
+          "maxLength": 30
+        },
+        "nisn": {
+          "type": "string",
+          "maxLength": 30
+        },
+        "sourceClass": {
+          "type": "string",
+          "enum": [
+            "Kelas 1 A",
+            "Kelas 1 B",
+            "Kelas 2 A",
+            "Kelas 2 B",
+            "Kelas 3 A",
+            "Kelas 3 B",
+            "Kelas 4 A",
+            "Kelas 4 B",
+            "Kelas 5",
+            "Kelas 6 A",
+            "Kelas 6 B"
+          ]
+        },
+        "targetClass": {
+          "type": "string",
+          "maxLength": 30
+        },
+        "outcome": {
+          "type": "string",
+          "enum": ["naik", "lulus", "tidak_naik"]
+        },
+        "notes": {
+          "type": "string",
+          "maxLength": 250
+        },
+        "recordedByName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "createdBy": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedBy": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "schoolId",
+        "academicYear",
+        "studentId",
+        "studentName",
+        "nis",
+        "nisn",
+        "sourceClass",
+        "targetClass",
+        "outcome",
+        "notes",
+        "recordedByName",
+        "createdBy",
+        "createdAt",
+        "updatedBy",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -1549,6 +1654,10 @@
     "/modul_quotas/{quotaId}": {
       "schema": { "$ref": "#/entities/ModulQuota" },
       "description": "Daily ModulKu module generation quota count per user per date."
+    },
+    "/promotion_records/{recordId}": {
+      "schema": { "$ref": "#/entities/PromotionRecord" },
+      "description": "Student promotion and retention recap records per academic year and class."
     }
   }
 }

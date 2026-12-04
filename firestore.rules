@@ -519,6 +519,34 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
+    function isValidPromotionRecord(data) {
+      return data.keys().hasAll([
+          'schoolId', 'academicYear', 'studentId', 'studentName', 'nis', 'nisn',
+          'sourceClass', 'targetClass', 'outcome', 'notes', 'recordedByName',
+          'createdBy', 'createdAt', 'updatedBy', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'schoolId', 'academicYear', 'studentId', 'studentName', 'nis', 'nisn',
+          'sourceClass', 'targetClass', 'outcome', 'notes', 'recordedByName',
+          'createdBy', 'createdAt', 'updatedBy', 'updatedAt'
+        ])
+        && isValidSchoolId(data.schoolId)
+        && data.academicYear is string && data.academicYear.size() >= 1 && data.academicYear.size() <= 30
+        && isValidId(data.studentId)
+        && data.studentName is string && data.studentName.size() >= 1 && data.studentName.size() <= 120
+        && data.nis is string && data.nis.size() <= 30
+        && data.nisn is string && data.nisn.size() <= 30
+        && isValidClassName(data.sourceClass)
+        && (data.targetClass == '' || isValidClassName(data.targetClass))
+        && data.outcome is string && data.outcome in ['naik', 'lulus', 'tidak_naik']
+        && data.notes is string && data.notes.size() <= 250
+        && data.recordedByName is string && data.recordedByName.size() >= 1 && data.recordedByName.size() <= 120
+        && isValidId(data.createdBy)
+        && data.createdAt is timestamp
+        && isValidId(data.updatedBy)
+        && data.updatedAt is timestamp;
+    }
+
     // ==================== COLLECTION RULES ====================
 
     // 1. User Profiles (PII Isolated)
@@ -1076,6 +1104,32 @@ service cloud.firestore {
         && incoming().updatedAt == request.time;
 
       allow delete: if false;
+    }
+
+    // 21. Student Promotion & Retention Recap Records
+    match /promotion_records/{recordId} {
+      allow get: if isValidId(recordId) && isSignedIn() && (resource == null || isValidSchoolId(existing().schoolId));
+      allow list: if isSignedIn() && isValidSchoolId(existing().schoolId);
+
+      allow create: if isValidId(recordId)
+        && isVerified()
+        && isValidPromotionRecord(incoming())
+        && incoming().createdBy == request.auth.uid
+        && incoming().updatedBy == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isValidId(recordId)
+        && isVerified()
+        && isValidPromotionRecord(incoming())
+        && incoming().schoolId == existing().schoolId
+        && incoming().studentId == existing().studentId
+        && incoming().createdBy == existing().createdBy
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedBy == request.auth.uid
+        && incoming().updatedAt == request.time;
+
+      allow delete: if isValidId(recordId) && isVerified() && (resource == null || isValidSchoolId(existing().schoolId));
     }
   }
 }

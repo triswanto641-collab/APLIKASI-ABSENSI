@@ -288,6 +288,26 @@ export interface Model8355Entry {
   statusNote: string;
 }
 
+export type PromotionOutcome = 'naik' | 'lulus' | 'tidak_naik';
+
+export interface PromotionRecord {
+  id: string;
+  schoolId: string;
+  academicYear: string;
+  studentId: string;
+  studentName: string;
+  nis: string;
+  nisn: string;
+  sourceClass: ClassName;
+  targetClass: ClassName | '';
+  outcome: PromotionOutcome;
+  notes: string;
+  recordedByName: string;
+  createdBy?: string;
+  createdAtMs?: number;
+  updatedAtMs?: number;
+}
+
 export interface UserProfile {
   uid: string;
   email: string;
@@ -373,6 +393,12 @@ export interface HolidayItem {
 
 export function classToSlug(className: ClassName): string {
   return className.toLowerCase().replace(/\s+/g, '_');
+}
+
+export function buildPromotionRecordId(academicYear: string, studentId: string): string {
+  const safeYear = (academicYear || 'ta').trim().replace(/[^a-zA-Z0-9]+/g, '_').replace(/^_+|_+$/g, '') || 'ta';
+  const safeStudent = (studentId || 'stu').trim().replace(/[^a-zA-Z0-9_-]+/g, '');
+  return `prm_${safeYear}_${safeStudent}`.slice(0, 120);
 }
 
 export function getLocalDateISO(date: Date = new Date()): string {
