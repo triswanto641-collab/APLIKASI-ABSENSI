@@ -6,8 +6,10 @@ import {
   BookCopy,
   BookOpen,
   CheckCircle2,
+  Download,
   FileSpreadsheet,
   Library,
+  Lock,
   Pencil,
   Plus,
   Printer,
@@ -15,6 +17,7 @@ import {
   Save,
   Search,
   Trash2,
+  Upload,
   UserCheck,
   Users,
   X,
@@ -27,10 +30,16 @@ import {
   deleteLibraryAssetInFirestore,
   deleteLibraryBookInFirestore,
   deleteLibraryLoanInFirestore,
+  importLibraryAssetsBatch,
+  importLibraryBooksBatch,
   returnLibraryBookInFirestore,
   updateLibraryAssetInFirestore,
   updateLibraryBookInFirestore,
 } from '../services/firestoreService';
+import {
+  parseLibraryAssetsExcelBuffer,
+  parseLibraryBooksExcelBuffer,
+} from '../utils/excelLibraryParser';
 import {
   CLASS_LIST,
   formatIndonesianDate,
@@ -64,6 +73,7 @@ interface LibraryViewProps {
   availableClasses?: ClassName[];
   teachersList: TeacherItem[];
   settings: SchoolSettings;
+  isAdmin: boolean;
   uid: string;
 }
 
@@ -93,10 +103,15 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
   availableClasses,
   teachersList,
   settings,
+  isAdmin,
   uid,
 }) => {
   const { showToast } = useToast();
   const { printDocument } = usePrint();
+  const bookFileInputRef = React.useRef<HTMLInputElement | null>(null);
+  const assetFileInputRef = React.useRef<HTMLInputElement | null>(null);
+  const [importingBooks, setImportingBooks] = useState(false);
+  const [importingAssets, setImportingAssets] = useState(false);
   const todayIso = useMemo(() => getLocalDateISO(), []);
   const classList = useMemo(() => {
     const base =
@@ -358,6 +373,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
   }, [books, bookSearch, bookConditionFilter]);
 
   const openAddBookModal = () => {
+    if (!isAdmin) return;
     setEditingBook(null);
     const nextNum = String(books.length + 1).padStart(3, '0');
     setBookCode(`BK-${nextNum}`);
@@ -371,6 +387,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
   };
 
   const openEditBookModal = (book: LibraryBookItem) => {
+    if (!isAdmin) return;
     setEditingBook(book);
     setBookCode(book.bookCode);
     setBookTitle(book.title);
@@ -384,6 +401,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
 
   const handleSaveBook = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (!isAdmin) return;
     if (!bookCode.trim() || !bookTitle.trim()) {
       showToast('Kode buku dan judul buku wajib diisi.', 'error');
       return;
@@ -433,6 +451,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
   };
 
   const handleDeleteBook = (book: LibraryBookItem) => {
+    if (!isAdmin) return;
     const activeBorrowedCount = activeLoansByBookId.get(book.id) || 0;
     if (activeBorrowedCount > 0) {
       showToast(
@@ -469,6 +488,121 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
         },
       ],
     });
+  };
+
+  const handleDownloadBooksTemplate = () => {
+    if (!isAdmin) return;
+    const wb = XLSX.utils.book_new();
+    const aoa = [
+      ['TEMPLATE IMPOR DATA & ASET BUKU PERPUSTAKAAN'],
+      ['Petunjuk: Ubah atau tambahkan baris data buku mulai baris ke-5 lalu simpan (.xlsx/.xls/.csv). Kondisi: Baik / Rusak Ringan / Rusak Berat.'],
+      [],
+      ['No', 'Kode Buku', 'Judul Buku', 'Kategori', 'Pengarang', 'Jumlah Total', 'Stok Tersedia', 'Kondisi'],
+      [1, 'BK-001', 'Bahasa Indonesia Kelas IV Kurikulum Merdeka', 'Buku Pelajaran', 'Kemendikbudristek', 10, 10, 'Baik'],
+      [2, 'BK-002', 'Atlas Indonesia & Dunia Lengkap', 'Referensi / Ensiklopedia', 'Pustaka Pelajar', 4, 4, 'Baik'],
+    ];
+    const ws = XLSX.utils.aoa_to_sheet(aoa);
+    ws['!cols'] = [
+      { wch: 6 },
+      { wch: 14 },
+      { wch: 38 },
+      { wch: 24 },
+      { wch: 24 },
+      { wch: 14 },
+      { wch: 14 },
+      { wch: 16 },
+    ];
+    XLSX.utils.book_append_sheet(wb, ws, 'Template Data Buku');
+    XLSX.writeFile(wb, 'Template_Data_Buku_Perpustakaan.xlsx');
+    showToast('Template Excel Data & Aset Buku berhasil diunduh.', 'success');
+  };
+
+  const handleImportBooksFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file || !isAdmin) return;
+
+    try {
+      const buffer = await file.arrayBuffer();
+      const { rows, sheetName } = parseLibraryBooksExcelBuffer(buffer, file.name);
+      const previewTitles = rows
+        .slice(0, 3)
+        .map((r) => `${r.bookCode} — ${r.title}`)
+        .join('; ');
+      const hasActiveLoans = books.some(
+        (b) => (activeLoansByBookId.get(b.id) || 0) > 0
+      );
+
+      const executeImport = async (mode: 'append' | 'replace') => {
+        setImportingBooks(true);
+        try {
+          const result = await importLibraryBooksBatch({
+            rows,
+            mode,
+            existingBooks: books,
+            activeLoansByBookId,
+            uid,
+          });
+          showToast(
+            `Impor Data Buku selesai (${result.createdCount} baru, ${result.updatedCount} diperbarui).`,
+            'success'
+          );
+        } catch (err) {
+          showToast(
+            err instanceof Error ? err.message : 'Gagal mengimpor data buku dari Excel.',
+            'error'
+          );
+        } finally {
+          setImportingBooks(false);
+        }
+      };
+
+      const buttons: ConfirmModalButton[] = [
+        { label: 'Batal', variant: 'secondary' },
+        {
+          label: 'Tambahkan / Perbarui',
+          variant: 'primary',
+          onClick: () => executeImport('append'),
+        },
+      ];
+
+      if (!hasActiveLoans) {
+        buttons.push({
+          label: 'Ganti Semua Data Buku',
+          variant: 'danger',
+          onClick: () => executeImport('replace'),
+        });
+      }
+
+      setConfirmState({
+        open: true,
+        title: 'Konfirmasi Impor Data Buku',
+        message: (
+          <div className="space-y-2 text-xs text-slate-700">
+            <p>
+              Ditemukan <strong>{rows.length}</strong> data buku dari sheet{' '}
+              <strong>{sheetName}</strong> ({file.name}).
+            </p>
+            <p className="rounded-lg bg-slate-50 p-2 text-[11px] text-slate-600">
+              Pratinjau: {previewTitles}
+              {rows.length > 3 ? ` (+${rows.length - 3} lainnya)` : ''}
+            </p>
+            <p>
+              Pilih <strong>Tambahkan / Perbarui</strong> untuk menambah buku baru dan memperbarui kode buku yang sama,
+              {hasActiveLoans
+                ? ' (mode Ganti Semua dinonaktifkan karena masih ada buku yang sedang dipinjam).'
+                : ' atau Ganti Semua Data Buku untuk mengganti seluruh katalog.'}
+            </p>
+          </div>
+        ),
+        buttons,
+      });
+    } catch (err) {
+      showToast(
+        err instanceof Error ? err.message : 'Gagal membaca file Excel data buku.',
+        'error'
+      );
+    }
   };
 
   // ==================== TAB 3: ASET PERPUSTAKAAN LAINNYA ====================
@@ -586,6 +720,107 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
         },
       ],
     });
+  };
+
+  const handleDownloadAssetsTemplate = () => {
+    const wb = XLSX.utils.book_new();
+    const aoa = [
+      ['TEMPLATE IMPOR ASET NON-BUKU RUANG PERPUSTAKAAN'],
+      ['Petunjuk: Ubah atau tambahkan baris data inventaris mulai baris ke-5 lalu simpan (.xlsx/.xls/.csv). Kondisi: Baik / Rusak Ringan / Rusak Berat.'],
+      [],
+      ['No', 'Kode Aset', 'Nama Barang', 'Jumlah', 'Kondisi', 'Keterangan'],
+      [1, 'AST-001', 'Rak Buku Besi 5 Susun', 4, 'Baik', 'Sudut baca kelas tinggi'],
+      [2, 'AST-002', 'Meja Baca Kayu Panjang', 6, 'Baik', 'Area baca utama'],
+    ];
+    const ws = XLSX.utils.aoa_to_sheet(aoa);
+    ws['!cols'] = [
+      { wch: 6 },
+      { wch: 14 },
+      { wch: 32 },
+      { wch: 10 },
+      { wch: 16 },
+      { wch: 32 },
+    ];
+    XLSX.utils.book_append_sheet(wb, ws, 'Template Aset Perpustakaan');
+    XLSX.writeFile(wb, 'Template_Aset_Perpustakaan.xlsx');
+    showToast('Template Excel Aset Perpustakaan berhasil diunduh.', 'success');
+  };
+
+  const handleImportAssetsFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+
+    try {
+      const buffer = await file.arrayBuffer();
+      const { rows, sheetName } = parseLibraryAssetsExcelBuffer(buffer, file.name);
+      const previewNames = rows
+        .slice(0, 3)
+        .map((r) => `${r.assetCode} — ${r.assetName}`)
+        .join('; ');
+
+      const executeImport = async (mode: 'append' | 'replace') => {
+        setImportingAssets(true);
+        try {
+          const result = await importLibraryAssetsBatch({
+            rows,
+            mode,
+            existingAssets: assets,
+            uid,
+          });
+          showToast(
+            `Impor Aset Perpustakaan selesai (${result.createdCount} baru, ${result.updatedCount} diperbarui).`,
+            'success'
+          );
+        } catch (err) {
+          showToast(
+            err instanceof Error ? err.message : 'Gagal mengimpor data aset dari Excel.',
+            'error'
+          );
+        } finally {
+          setImportingAssets(false);
+        }
+      };
+
+      setConfirmState({
+        open: true,
+        title: 'Konfirmasi Impor Aset Perpustakaan',
+        message: (
+          <div className="space-y-2 text-xs text-slate-700">
+            <p>
+              Ditemukan <strong>{rows.length}</strong> data aset non-buku dari sheet{' '}
+              <strong>{sheetName}</strong> ({file.name}).
+            </p>
+            <p className="rounded-lg bg-slate-50 p-2 text-[11px] text-slate-600">
+              Pratinjau: {previewNames}
+              {rows.length > 3 ? ` (+${rows.length - 3} lainnya)` : ''}
+            </p>
+            <p>
+              Pilih <strong>Tambahkan / Perbarui</strong> untuk menambah barang baru dan memperbarui kode aset yang sama, atau{' '}
+              <strong>Ganti Semua Data Aset</strong> untuk mengganti seluruh daftar inventaris.
+            </p>
+          </div>
+        ),
+        buttons: [
+          { label: 'Batal', variant: 'secondary' },
+          {
+            label: 'Tambahkan / Perbarui',
+            variant: 'primary',
+            onClick: () => executeImport('append'),
+          },
+          {
+            label: 'Ganti Semua Data Aset',
+            variant: 'danger',
+            onClick: () => executeImport('replace'),
+          },
+        ],
+      });
+    } catch (err) {
+      showToast(
+        err instanceof Error ? err.message : 'Gagal membaca file Excel aset perpustakaan.',
+        'error'
+      );
+    }
   };
 
   // ==================== EXPORT EXCEL ====================
@@ -961,7 +1196,9 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
                 </select>
                 {books.length === 0 && (
                   <p className="mt-1 text-[11px] text-amber-700">
-                    Belum ada koleksi buku. Tambahkan buku di tab &ldquo;Data &amp; Aset Buku&rdquo; terlebih dahulu.
+                    {isAdmin
+                      ? 'Belum ada koleksi buku. Tambahkan buku di tab "Data & Aset Buku" terlebih dahulu.'
+                      : 'Belum ada koleksi buku. Hubungi Admin Sekolah untuk menambahkan koleksi buku.'}
                   </p>
                 )}
               </div>
@@ -1231,15 +1468,52 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
               </select>
             </div>
 
-            <button
-              type="button"
-              onClick={openAddBookModal}
-              className="inline-flex h-10 items-center gap-1.5 rounded-lg bg-navy-900 px-4 text-xs font-semibold text-white transition-colors hover:bg-navy-800"
-            >
-              <Plus className="h-4 w-4" />
-              <span>Tambah Buku</span>
-            </button>
+            {isAdmin && (
+              <div className="flex flex-wrap items-center gap-2">
+                <input
+                  ref={bookFileInputRef}
+                  type="file"
+                  accept=".xlsx,.xls,.csv"
+                  onChange={handleImportBooksFile}
+                  className="hidden"
+                />
+                <button
+                  type="button"
+                  onClick={handleDownloadBooksTemplate}
+                  className="inline-flex h-10 items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 text-xs font-semibold text-slate-700 transition-colors hover:bg-slate-50"
+                >
+                  <Download className="h-4 w-4 text-navy-800" />
+                  <span>Template Excel</span>
+                </button>
+                <button
+                  type="button"
+                  disabled={importingBooks}
+                  onClick={() => bookFileInputRef.current?.click()}
+                  className="inline-flex h-10 items-center gap-1.5 rounded-lg border border-emerald-200 bg-emerald-50 px-3 text-xs font-semibold text-emerald-800 transition-colors hover:bg-emerald-100 disabled:opacity-50"
+                >
+                  <Upload className="h-4 w-4" />
+                  <span>{importingBooks ? 'Mengimpor...' : 'Impor Excel'}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={openAddBookModal}
+                  className="inline-flex h-10 items-center gap-1.5 rounded-lg bg-navy-900 px-4 text-xs font-semibold text-white transition-colors hover:bg-navy-800"
+                >
+                  <Plus className="h-4 w-4" />
+                  <span>Tambah Buku</span>
+                </button>
+              </div>
+            )}
           </div>
+
+          {!isAdmin && (
+            <div className="no-print mb-4 flex items-center gap-2.5 rounded-lg border border-slate-200 bg-slate-50 px-3.5 py-2.5 text-xs text-slate-700">
+              <Lock className="h-4 w-4 shrink-0 text-navy-800" />
+              <span>
+                <strong>Mode Lihat Saja:</strong> Data &amp; Aset Buku hanya dapat ditambah, diimpor, atau diperbarui oleh <strong>Admin Sekolah</strong>.
+              </span>
+            </div>
+          )}
 
           {filteredBooks.length === 0 ? (
             <div className="rounded-lg border border-dashed border-slate-200 py-12 text-center">
@@ -1250,7 +1524,9 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
                   : 'Tidak ada buku yang sesuai filter/pencarian'}
               </p>
               <p className="mt-1 text-xs text-slate-500">
-                Klik tombol &ldquo;Tambah Buku&rdquo; untuk mendata buku perpustakaan.
+                {isAdmin
+                  ? 'Klik tombol "Tambah Buku" atau gunakan "Impor Excel" untuk mendata buku perpustakaan.'
+                  : 'Hubungi Admin Sekolah apabila koleksi buku belum tersedia.'}
               </p>
             </div>
           ) : (
@@ -1266,7 +1542,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
                     <th className="px-3 py-2.5 text-center">Jumlah Total</th>
                     <th className="px-3 py-2.5 text-center">Stok Tersedia</th>
                     <th className="px-3 py-2.5 text-center">Kondisi</th>
-                    <th className="no-print w-24 px-3 py-2.5 text-right">Aksi</th>
+                    {isAdmin && <th className="no-print w-24 px-3 py-2.5 text-right">Aksi</th>}
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">
@@ -1306,26 +1582,28 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
                           {book.condition}
                         </span>
                       </td>
-                      <td className="no-print px-3 py-2.5 text-right">
-                        <div className="inline-flex items-center gap-1">
-                          <button
-                            type="button"
-                            onClick={() => openEditBookModal(book)}
-                            title="Edit Buku"
-                            className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-600 transition-colors hover:bg-slate-100 hover:text-navy-900"
-                          >
-                            <Pencil className="h-3.5 w-3.5" />
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => handleDeleteBook(book)}
-                            title="Hapus Buku"
-                            className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-slate-200 bg-white text-rose-600 transition-colors hover:bg-rose-50"
-                          >
-                            <Trash2 className="h-3.5 w-3.5" />
-                          </button>
-                        </div>
-                      </td>
+                      {isAdmin && (
+                        <td className="no-print px-3 py-2.5 text-right">
+                          <div className="inline-flex items-center gap-1">
+                            <button
+                              type="button"
+                              onClick={() => openEditBookModal(book)}
+                              title="Edit Buku"
+                              className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-600 transition-colors hover:bg-slate-100 hover:text-navy-900"
+                            >
+                              <Pencil className="h-3.5 w-3.5" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => handleDeleteBook(book)}
+                              title="Hapus Buku"
+                              className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-slate-200 bg-white text-rose-600 transition-colors hover:bg-rose-50"
+                            >
+                              <Trash2 className="h-3.5 w-3.5" />
+                            </button>
+                          </div>
+                        </td>
+                      )}
                     </tr>
                   ))}
                 </tbody>
@@ -1379,14 +1657,40 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
               </select>
             </div>
 
-            <button
-              type="button"
-              onClick={openAddAssetModal}
-              className="inline-flex h-10 items-center gap-1.5 rounded-lg bg-navy-900 px-4 text-xs font-semibold text-white transition-colors hover:bg-navy-800"
-            >
-              <Plus className="h-4 w-4" />
-              <span>Tambah Aset Non-Buku</span>
-            </button>
+            <div className="flex flex-wrap items-center gap-2">
+              <input
+                ref={assetFileInputRef}
+                type="file"
+                accept=".xlsx,.xls,.csv"
+                onChange={handleImportAssetsFile}
+                className="hidden"
+              />
+              <button
+                type="button"
+                onClick={handleDownloadAssetsTemplate}
+                className="inline-flex h-10 items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 text-xs font-semibold text-slate-700 transition-colors hover:bg-slate-50"
+              >
+                <Download className="h-4 w-4 text-navy-800" />
+                <span>Template Excel</span>
+              </button>
+              <button
+                type="button"
+                disabled={importingAssets}
+                onClick={() => assetFileInputRef.current?.click()}
+                className="inline-flex h-10 items-center gap-1.5 rounded-lg border border-emerald-200 bg-emerald-50 px-3 text-xs font-semibold text-emerald-800 transition-colors hover:bg-emerald-100 disabled:opacity-50"
+              >
+                <Upload className="h-4 w-4" />
+                <span>{importingAssets ? 'Mengimpor...' : 'Impor Excel'}</span>
+              </button>
+              <button
+                type="button"
+                onClick={openAddAssetModal}
+                className="inline-flex h-10 items-center gap-1.5 rounded-lg bg-navy-900 px-4 text-xs font-semibold text-white transition-colors hover:bg-navy-800"
+              >
+                <Plus className="h-4 w-4" />
+                <span>Tambah Aset Non-Buku</span>
+              </button>
+            </div>
           </div>
 
           {filteredAssets.length === 0 ? (
@@ -1468,7 +1772,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
       )}
 
       {/* Modal Tambah / Edit Buku */}
-      {bookModalOpen && (
+      {bookModalOpen && isAdmin && (
         <div className="no-print fixed inset-0 z-50 flex items-center justify-center overflow-y-auto bg-slate-900/50 p-4">
           <div className="my-8 w-full max-w-lg rounded-xl border border-slate-200 bg-white shadow-xl">
             <div className="flex items-center justify-between border-b border-slate-200 px-5 py-4">

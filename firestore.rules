@@ -966,13 +966,13 @@ service cloud.firestore {
       allow delete: if isValidId(caseId) && isVerified() && isValidSchoolId(existing().schoolId);
     }
 
-    // 12. Model 8355 Extended Student Register (1:1 with students/{studentId})
+    // 12. Model 8355 Extended Student Register (1:1 with students/{studentId}, Admin-Only Write)
     match /model_8355/{entryId} {
       allow get: if isValidId(entryId) && isSignedIn() && (resource == null || isValidSchoolId(existing().schoolId));
       allow list: if isSignedIn() && isValidSchoolId(existing().schoolId);
 
       allow create: if isValidId(entryId)
-        && isVerified()
+        && isAdmin()
         && isValidModel8355Entry(incoming())
         && incoming().studentId == entryId
         && incoming().updatedBy == request.auth.uid
@@ -980,23 +980,15 @@ service cloud.firestore {
         && exists(/databases/$(database)/documents/students/$(incoming().studentId));
 
       allow update: if isValidId(entryId)
+        && isAdmin()
         && isValidModel8355Entry(incoming())
-        && isVerified()
         && incoming().schoolId == existing().schoolId
         && incoming().studentId == existing().studentId
         && incoming().updatedBy == request.auth.uid
         && incoming().updatedAt == request.time
-        && (
-          isAdmin()
-          || incoming().diff(existing()).affectedKeys().hasOnly([
-            'gender', 'birthPlace', 'birthDate', 'nik', 'religion',
-            'fatherName', 'motherName', 'parentName', 'address', 'statusNote',
-            'updatedBy', 'updatedAt'
-          ])
-        )
         && exists(/databases/$(database)/documents/students/$(incoming().studentId));
 
-      allow delete: if isValidId(entryId) && isVerified() && (resource == null || isValidSchoolId(existing().schoolId));
+      allow delete: if isValidId(entryId) && isAdmin() && (resource == null || isValidSchoolId(existing().schoolId));
     }
 
     // 13. Lesson Schedules / Jadwal Pelajaran per Rombel (Shared School Administration)
@@ -1250,13 +1242,13 @@ service cloud.firestore {
       allow delete: if isValidId(recordId) && isAdmin() && (resource == null || isValidSchoolId(existing().schoolId));
     }
 
-    // 22. School Library Books Collection
+    // 22. School Library Books Collection (Admin Write; Non-Admin Stock Circulation Only)
     match /library_books/{bookId} {
       allow get: if isValidId(bookId) && isSignedIn() && (resource == null || isValidSchoolId(existing().schoolId));
       allow list: if isSignedIn() && isValidSchoolId(existing().schoolId);
 
       allow create: if isValidId(bookId)
-        && isVerified()
+        && isAdmin()
         && isValidLibraryBook(incoming())
         && incoming().createdBy == request.auth.uid
         && incoming().updatedBy == request.auth.uid
@@ -1273,14 +1265,20 @@ service cloud.firestore {
         && incoming().updatedAt == request.time
         && (
           isAdmin()
-          || incoming().diff(existing()).affectedKeys().hasOnly([
-            'bookCode', 'title', 'category', 'author',
-            'totalCopies', 'availableStock', 'condition',
-            'updatedBy', 'updatedAt'
-          ])
+          || (
+            incoming().bookCode == existing().bookCode
+            && incoming().title == existing().title
+            && incoming().category == existing().category
+            && incoming().author == existing().author
+            && incoming().totalCopies == existing().totalCopies
+            && incoming().condition == existing().condition
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'availableStock', 'updatedBy', 'updatedAt'
+            ])
+          )
         );
 
-      allow delete: if isValidId(bookId) && isVerified() && (resource == null || isValidSchoolId(existing().schoolId));
+      allow delete: if isValidId(bookId) && isAdmin() && (resource == null || isValidSchoolId(existing().schoolId));
     }
 
     // 23. School Library Circulation Loans

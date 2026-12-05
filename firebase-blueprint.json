@@ -1906,7 +1906,7 @@
     },
     "/model_8355/{studentId}": {
       "schema": { "$ref": "#/entities/Model8355Entry" },
-      "description": "Extended student identity details for Model 8355 administration roster."
+      "description": "Extended student identity details for Model 8355 administration roster (signed-in read, Admin-only write)."
     },
     "/lesson_schedules/{scheduleId}": {
       "schema": { "$ref": "#/entities/LessonSchedule" },
@@ -1946,7 +1946,7 @@
     },
     "/library_books/{bookId}": {
       "schema": { "$ref": "#/entities/LibraryBook" },
-      "description": "School library book collection and available stock records."
+      "description": "School library book collection and available stock records (Admin-managed metadata; circulation transactions update availableStock)."
     },
     "/library_loans/{loanId}": {
       "schema": { "$ref": "#/entities/LibraryLoan" },

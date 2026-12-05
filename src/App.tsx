@@ -1637,6 +1637,16 @@ export default function App() {
   }, [activeTab, activeCustomMenu]);
 
   useEffect(() => {
+    if (
+      !isAdminUser &&
+      (activeTab === 'ptk' || activeTab === 'master-students' || activeTab === 'homeroom')
+    ) {
+      setActiveTab('home');
+      setDataMasterOpen(false);
+    }
+  }, [isAdminUser, activeTab]);
+
+  useEffect(() => {
     document.title = `${appConfig.appName} — ${settings.schoolName}`;
   }, [appConfig.appName, settings.schoolName]);
 
@@ -1689,7 +1699,7 @@ export default function App() {
     firebaseUser.emailVerified &&
       (firebaseUser.email || '').trim().toLowerCase() === ADMIN_EMAIL
   );
-  const isAdmin = userProfile?.role === 'admin';
+  const isAdmin = isAdminUser;
   const userRoleLabel = isAdmin ? 'Admin' : 'Guru / User';
   const isAbsensiTab = activeTab === 'daily' || activeTab === 'recap' || activeTab === 'students';
   const isLibraryTab =
@@ -1801,68 +1811,70 @@ export default function App() {
             </button>
           </div>
 
-          <div className="mb-3 space-y-1">
-            <button
-              type="button"
-              onClick={() => setDataMasterOpen((prev) => !prev)}
-              aria-expanded={dataMasterOpen}
-              className={`flex w-full items-center justify-between rounded-lg px-3 py-2.5 text-left text-sm font-medium transition-colors ${
-                dataMasterOpen || activeTab === 'ptk' || activeTab === 'master-students'
-                  ? 'bg-white/10 text-white'
-                  : 'text-blue-100/90 hover:bg-white/10 hover:text-white'
-              }`}
-            >
-              <span className="flex items-center gap-2.5 truncate">
-                <Database className="h-4 w-4 shrink-0" />
-                <span className="truncate">Data Master</span>
-              </span>
-              <span className="ml-2 flex shrink-0 items-center text-blue-200/80">
-                {dataMasterOpen ? (
-                  <ChevronDown className="h-4 w-4" />
-                ) : (
-                  <ChevronRight className="h-4 w-4" />
-                )}
-              </span>
-            </button>
+          {isAdmin && (
+            <div className="mb-3 space-y-1">
+              <button
+                type="button"
+                onClick={() => setDataMasterOpen((prev) => !prev)}
+                aria-expanded={dataMasterOpen}
+                className={`flex w-full items-center justify-between rounded-lg px-3 py-2.5 text-left text-sm font-medium transition-colors ${
+                  dataMasterOpen || activeTab === 'ptk' || activeTab === 'master-students'
+                    ? 'bg-white/10 text-white'
+                    : 'text-blue-100/90 hover:bg-white/10 hover:text-white'
+                }`}
+              >
+                <span className="flex items-center gap-2.5 truncate">
+                  <Database className="h-4 w-4 shrink-0" />
+                  <span className="truncate">Data Master</span>
+                </span>
+                <span className="ml-2 flex shrink-0 items-center text-blue-200/80">
+                  {dataMasterOpen ? (
+                    <ChevronDown className="h-4 w-4" />
+                  ) : (
+                    <ChevronRight className="h-4 w-4" />
+                  )}
+                </span>
+              </button>
 
-            {dataMasterOpen && (
-              <div className="mt-1.5 ml-2 space-y-1 border-l border-white/15 pl-2.5">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setActiveTab('ptk');
-                    setActiveCustomMenuId(null);
-                    setMobileSidebarOpen(false);
-                  }}
-                  className={`flex w-full items-center gap-2.5 rounded-lg px-3 py-2 text-left text-sm font-medium transition-colors ${
-                    activeTab === 'ptk'
-                      ? 'bg-white text-navy-900 shadow-sm'
-                      : 'text-blue-100/90 hover:bg-white/10 hover:text-white'
-                  }`}
-                >
-                  <Briefcase className="h-4 w-4 shrink-0" />
-                  <span className="truncate">PTK</span>
-                </button>
+              {dataMasterOpen && (
+                <div className="mt-1.5 ml-2 space-y-1 border-l border-white/15 pl-2.5">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setActiveTab('ptk');
+                      setActiveCustomMenuId(null);
+                      setMobileSidebarOpen(false);
+                    }}
+                    className={`flex w-full items-center gap-2.5 rounded-lg px-3 py-2 text-left text-sm font-medium transition-colors ${
+                      activeTab === 'ptk'
+                        ? 'bg-white text-navy-900 shadow-sm'
+                        : 'text-blue-100/90 hover:bg-white/10 hover:text-white'
+                    }`}
+                  >
+                    <Briefcase className="h-4 w-4 shrink-0" />
+                    <span className="truncate">PTK</span>
+                  </button>
 
-                <button
-                  type="button"
-                  onClick={() => {
-                    setActiveTab('master-students');
-                    setActiveCustomMenuId(null);
-                    setMobileSidebarOpen(false);
-                  }}
-                  className={`flex w-full items-center gap-2.5 rounded-lg px-3 py-2 text-left text-sm font-medium transition-colors ${
-                    activeTab === 'master-students'
-                      ? 'bg-white text-navy-900 shadow-sm'
-                      : 'text-blue-100/90 hover:bg-white/10 hover:text-white'
-                  }`}
-                >
-                  <BookOpenCheck className="h-4 w-4 shrink-0" />
-                  <span className="truncate">Siswa</span>
-                </button>
-              </div>
-            )}
-          </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setActiveTab('master-students');
+                      setActiveCustomMenuId(null);
+                      setMobileSidebarOpen(false);
+                    }}
+                    className={`flex w-full items-center gap-2.5 rounded-lg px-3 py-2 text-left text-sm font-medium transition-colors ${
+                      activeTab === 'master-students'
+                        ? 'bg-white text-navy-900 shadow-sm'
+                        : 'text-blue-100/90 hover:bg-white/10 hover:text-white'
+                    }`}
+                  >
+                    <BookOpenCheck className="h-4 w-4 shrink-0" />
+                    <span className="truncate">Siswa</span>
+                  </button>
+                </div>
+              )}
+            </div>
+          )}
 
           <div className="mb-3 space-y-1 border-t border-white/10 pt-3">
             <button
@@ -2428,7 +2440,9 @@ export default function App() {
                   ? settings.schoolName
                   : activeTeacher?.name
                   ? `Wali Kelas: ${activeTeacher.name}`
-                  : 'Wali Kelas: Belum diatur (atur Rombel Tugas di Data Master > PTK)'}
+                  : isAdmin
+                  ? 'Wali Kelas: Belum diatur (atur Rombel Tugas di Data Master > PTK)'
+                  : 'Wali Kelas: Belum diatur'}
               </p>
             </div>
           </div>
@@ -2512,7 +2526,7 @@ export default function App() {
               />
             )}
 
-            {activeTab === 'ptk' && (
+            {activeTab === 'ptk' && isAdmin && (
               <MasterPtkView
                 teachersList={teachersList}
                 settings={settings}
@@ -2523,7 +2537,7 @@ export default function App() {
               />
             )}
 
-            {activeTab === 'master-students' && (
+            {activeTab === 'master-students' && isAdmin && (
               <MasterStudentsView
                 allStudents={allStudents}
                 model8355ByStudent={model8355ByStudent}
@@ -2594,11 +2608,15 @@ export default function App() {
                 settings={settings}
                 teacher={activeTeacher}
                 uid={uid}
-                onGoToMasterStudents={() => {
-                  setDataMasterOpen(true);
-                  setActiveTab('master-students');
-                  setActiveCustomMenuId(null);
-                }}
+                onGoToMasterStudents={
+                  isAdmin
+                    ? () => {
+                        setDataMasterOpen(true);
+                        setActiveTab('master-students');
+                        setActiveCustomMenuId(null);
+                      }
+                    : undefined
+                }
               />
             )}
 
@@ -2623,7 +2641,7 @@ export default function App() {
               />
             )}
 
-            {activeTab === 'homeroom' && (
+            {activeTab === 'homeroom' && isAdmin && (
               <HomeroomSettingsView
                 teachersByClass={syncedTeachersByClass}
                 existingTeacherClasses={existingTeacherClasses}
@@ -2654,12 +2672,17 @@ export default function App() {
                 teachersByClass={syncedTeachersByClass}
                 activeClass={activeClass}
                 onClassChange={setActiveClass}
+                isAdmin={isAdmin}
                 uid={uid}
-                onGoToMasterStudents={() => {
-                  setDataMasterOpen(true);
-                  setActiveTab('master-students');
-                  setActiveCustomMenuId(null);
-                }}
+                onGoToMasterStudents={
+                  isAdmin
+                    ? () => {
+                        setDataMasterOpen(true);
+                        setActiveTab('master-students');
+                        setActiveCustomMenuId(null);
+                      }
+                    : undefined
+                }
               />
             )}
 
@@ -2726,6 +2749,7 @@ export default function App() {
                 availableClasses={availableClasses}
                 teachersList={teachersList}
                 settings={settings}
+                isAdmin={isAdmin}
                 uid={uid}
               />
             )}

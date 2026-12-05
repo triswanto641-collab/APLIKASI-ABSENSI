@@ -41,7 +41,9 @@ import {
   type HomeroomTeacher,
   type LessonScheduleItem,
   type LetterType,
+  type LibraryAssetItem,
   type LibraryBookCategory,
+  type LibraryBookItem,
   type LibraryBorrowerType,
   type LibraryCondition,
   type Model8355Entry,
@@ -54,6 +56,10 @@ import {
   type TeacherItem,
   type UserProfile,
 } from '../types';
+import type {
+  LibraryAssetImportRow,
+  LibraryBookImportRow,
+} from '../utils/excelLibraryParser';
 
 function clampStr(value: string | undefined | null, max: number): string {
   return String(value ?? '').trim().slice(0, max);
@@ -330,18 +336,12 @@ async function commitBatchedOperations(
 
 export async function deleteStudentAndAttendance(studentId: string): Promise<void> {
   try {
-    const [attSnap, m8355Snap] = await Promise.all([
-      getDocs(query(collection(db, 'attendance'), where('schoolId', '==', SCHOOL_ID))),
-      getDocs(query(collection(db, 'model_8355'), where('schoolId', '==', SCHOOL_ID))),
-    ]);
+    const attSnap = await getDocs(
+      query(collection(db, 'attendance'), where('schoolId', '==', SCHOOL_ID))
+    );
     const ops: Array<(batch: ReturnType<typeof writeBatch>) => void> = [];
     attSnap.forEach((d) => {
       if (d.data().studentId === studentId) {
-        ops.push((b) => b.delete(d.ref));
-      }
-    });
-    m8355Snap.forEach((d) => {
-      if (d.id === studentId || d.data().studentId === studentId) {
         ops.push((b) => b.delete(d.ref));
       }
     });
@@ -350,26 +350,38 @@ export async function deleteStudentAndAttendance(studentId: string): Promise<voi
   } catch (error) {
     handleFirestoreError(error, OperationType.DELETE, `students/${studentId}`);
   }
+
+  // Cleanup Model 8355 best-effort (only succeeds for Admin; ignored for Guru)
+  try {
+    const m8355Snap = await getDocs(
+      query(collection(db, 'model_8355'), where('schoolId', '==', SCHOOL_ID))
+    );
+    const modelOps: Array<(batch: ReturnType<typeof writeBatch>) => void> = [];
+    m8355Snap.forEach((d) => {
+      if (d.id === studentId || d.data().studentId === studentId) {
+        modelOps.push((b) => b.delete(d.ref));
+      }
+    });
+    if (modelOps.length > 0) {
+      await commitBatchedOperations(modelOps, `model_8355/${studentId}`);
+    }
+  } catch {
+    // Non-admin teachers do not hold write access on model_8355
+  }
 }
 
 export async function clearClassStudentsAndAttendance(
   className: ClassName,
   classStudents: Student[]
 ): Promise<void> {
+  const studentIdSet = new Set(classStudents.map((s) => s.id));
   try {
-    const studentIdSet = new Set(classStudents.map((s) => s.id));
-    const [attSnap, m8355Snap] = await Promise.all([
-      getDocs(query(collection(db, 'attendance'), where('schoolId', '==', SCHOOL_ID))),
-      getDocs(query(collection(db, 'model_8355'), where('schoolId', '==', SCHOOL_ID))),
-    ]);
+    const attSnap = await getDocs(
+      query(collection(db, 'attendance'), where('schoolId', '==', SCHOOL_ID))
+    );
     const ops: Array<(batch: ReturnType<typeof writeBatch>) => void> = [];
     attSnap.forEach((d) => {
       if (d.data().className === className || studentIdSet.has(String(d.data().studentId || ''))) {
-        ops.push((b) => b.delete(d.ref));
-      }
-    });
-    m8355Snap.forEach((d) => {
-      if (studentIdSet.has(d.id) || studentIdSet.has(String(d.data().studentId || ''))) {
         ops.push((b) => b.delete(d.ref));
       }
     });
@@ -379,6 +391,24 @@ export async function clearClassStudentsAndAttendance(
     await commitBatchedOperations(ops, 'students');
   } catch (error) {
     handleFirestoreError(error, OperationType.DELETE, 'students');
+  }
+
+  // Cleanup Model 8355 best-effort (only succeeds for Admin; ignored for Guru)
+  try {
+    const m8355Snap = await getDocs(
+      query(collection(db, 'model_8355'), where('schoolId', '==', SCHOOL_ID))
+    );
+    const modelOps: Array<(batch: ReturnType<typeof writeBatch>) => void> = [];
+    m8355Snap.forEach((d) => {
+      if (studentIdSet.has(d.id) || studentIdSet.has(String(d.data().studentId || ''))) {
+        modelOps.push((b) => b.delete(d.ref));
+      }
+    });
+    if (modelOps.length > 0) {
+      await commitBatchedOperations(modelOps, 'model_8355');
+    }
+  } catch {
+    // Non-admin teachers do not hold write access on model_8355
   }
 }
 
@@ -2810,6 +2840,207 @@ export async function deleteLibraryAssetInFirestore(assetId: string): Promise<vo
   } catch (error) {
     handleFirestoreError(error, OperationType.DELETE, path);
   }
+}
+
+export async function importLibraryBooksBatch(params: {
+  rows: LibraryBookImportRow[];
+  mode: 'append' | 'replace';
+  existingBooks: LibraryBookItem[];
+  activeLoansByBookId: Map<string, number>;
+  uid: string;
+}): Promise<{ createdCount: number; updatedCount: number }> {
+  const { rows, mode, existingBooks, activeLoansByBookId, uid } = params;
+  if (rows.length === 0) {
+    return { createdCount: 0, updatedCount: 0 };
+  }
+
+  const ops: Array<(batch: ReturnType<typeof writeBatch>) => void> = [];
+  let createdCount = 0;
+  let updatedCount = 0;
+
+  if (mode === 'replace') {
+    const hasBorrowed = existingBooks.some(
+      (book) => (activeLoansByBookId.get(book.id) || 0) > 0
+    );
+    if (hasBorrowed) {
+      throw new Error(
+        'Tidak dapat mengganti seluruh data buku karena masih ada buku yang sedang dipinjam pada menu Sirkulasi. Gunakan mode "Tambahkan / Perbarui" atau kembalikan buku terlebih dahulu.'
+      );
+    }
+
+    existingBooks.forEach((book) => {
+      const ref = doc(db, 'library_books', book.id);
+      ops.push((b) => b.delete(ref));
+    });
+  }
+
+  const existingByCode = new Map<string, LibraryBookItem>();
+  if (mode === 'append') {
+    existingBooks.forEach((book) => {
+      const codeKey = book.bookCode.trim().toLowerCase();
+      if (codeKey && !existingByCode.has(codeKey)) {
+        existingByCode.set(codeKey, book);
+      }
+    });
+  }
+
+  const consumedIds = new Set<string>();
+
+  rows.forEach((row, idx) => {
+    const safeCode = clampStr(row.bookCode, 40) || `BK-${String(idx + 1).padStart(3, '0')}`;
+    const safeTitle = clampStr(row.title, 200) || 'Judul Buku';
+    const safeCategory = normalizeLibraryBookCategory(row.category);
+    const safeAuthor = clampStr(row.author, 120) || '-';
+    const safeCondition = normalizeLibraryCondition(row.condition);
+    const safeTotal = normalizeLibraryCount(row.totalCopies, 1, 10000);
+
+    const codeKey = safeCode.toLowerCase();
+    const matched = mode === 'append' ? existingByCode.get(codeKey) : undefined;
+
+    if (matched && !consumedIds.has(matched.id)) {
+      consumedIds.add(matched.id);
+      const activeBorrowed = activeLoansByBookId.get(matched.id) || 0;
+      const effectiveTotal = Math.max(safeTotal, activeBorrowed);
+      const maxAvailable = Math.max(0, effectiveTotal - activeBorrowed);
+      const requestedAvailable = Number.isFinite(row.availableStock)
+        ? Math.round(row.availableStock)
+        : maxAvailable;
+      const safeAvailable = Math.max(0, Math.min(maxAvailable, requestedAvailable));
+
+      updatedCount++;
+      const ref = doc(db, 'library_books', matched.id);
+      ops.push((b) =>
+        b.update(ref, {
+          bookCode: safeCode,
+          title: safeTitle,
+          category: safeCategory,
+          author: safeAuthor,
+          totalCopies: effectiveTotal,
+          availableStock: safeAvailable,
+          condition: safeCondition,
+          updatedBy: uid,
+          updatedAt: serverTimestamp(),
+        })
+      );
+    } else {
+      const rawAvail = Number.isFinite(row.availableStock)
+        ? Math.round(row.availableStock)
+        : safeTotal;
+      const safeAvailable = Math.max(0, Math.min(safeTotal, rawAvail));
+      createdCount++;
+      const id = generateSafeId('bk');
+      const ref = doc(db, 'library_books', id);
+      ops.push((b) =>
+        b.set(ref, {
+          schoolId: SCHOOL_ID,
+          bookCode: safeCode,
+          title: safeTitle,
+          category: safeCategory,
+          author: safeAuthor,
+          totalCopies: safeTotal,
+          availableStock: safeAvailable,
+          condition: safeCondition,
+          createdBy: uid,
+          createdAt: serverTimestamp(),
+          updatedBy: uid,
+          updatedAt: serverTimestamp(),
+        })
+      );
+    }
+  });
+
+  if (ops.length > 0) {
+    await commitBatchedOperations(ops, 'library_books', 200);
+  }
+
+  return { createdCount, updatedCount };
+}
+
+export async function importLibraryAssetsBatch(params: {
+  rows: LibraryAssetImportRow[];
+  mode: 'append' | 'replace';
+  existingAssets: LibraryAssetItem[];
+  uid: string;
+}): Promise<{ createdCount: number; updatedCount: number }> {
+  const { rows, mode, existingAssets, uid } = params;
+  if (rows.length === 0) {
+    return { createdCount: 0, updatedCount: 0 };
+  }
+
+  const ops: Array<(batch: ReturnType<typeof writeBatch>) => void> = [];
+  let createdCount = 0;
+  let updatedCount = 0;
+
+  if (mode === 'replace') {
+    existingAssets.forEach((asset) => {
+      const ref = doc(db, 'library_assets', asset.id);
+      ops.push((b) => b.delete(ref));
+    });
+  }
+
+  const existingByCode = new Map<string, LibraryAssetItem>();
+  if (mode === 'append') {
+    existingAssets.forEach((asset) => {
+      const codeKey = asset.assetCode.trim().toLowerCase();
+      if (codeKey && !existingByCode.has(codeKey)) {
+        existingByCode.set(codeKey, asset);
+      }
+    });
+  }
+
+  const consumedIds = new Set<string>();
+
+  rows.forEach((row, idx) => {
+    const safeCode = clampStr(row.assetCode, 40) || `AST-${String(idx + 1).padStart(3, '0')}`;
+    const safeName = clampStr(row.assetName, 120) || 'Inventaris Perpustakaan';
+    const safeQuantity = normalizeLibraryCount(row.quantity, 1, 10000);
+    const safeCondition = normalizeLibraryCondition(row.condition);
+    const safeNotes = clampStr(row.notes, 250);
+
+    const codeKey = safeCode.toLowerCase();
+    const matched = mode === 'append' ? existingByCode.get(codeKey) : undefined;
+
+    if (matched && !consumedIds.has(matched.id)) {
+      consumedIds.add(matched.id);
+      updatedCount++;
+      const ref = doc(db, 'library_assets', matched.id);
+      ops.push((b) =>
+        b.update(ref, {
+          assetCode: safeCode,
+          assetName: safeName,
+          quantity: safeQuantity,
+          condition: safeCondition,
+          notes: safeNotes,
+          updatedBy: uid,
+          updatedAt: serverTimestamp(),
+        })
+      );
+    } else {
+      createdCount++;
+      const id = generateSafeId('ast');
+      const ref = doc(db, 'library_assets', id);
+      ops.push((b) =>
+        b.set(ref, {
+          schoolId: SCHOOL_ID,
+          assetCode: safeCode,
+          assetName: safeName,
+          quantity: safeQuantity,
+          condition: safeCondition,
+          notes: safeNotes,
+          createdBy: uid,
+          createdAt: serverTimestamp(),
+          updatedBy: uid,
+          updatedAt: serverTimestamp(),
+        })
+      );
+    }
+  });
+
+  if (ops.length > 0) {
+    await commitBatchedOperations(ops, 'library_assets', 200);
+  }
+
+  return { createdCount, updatedCount };
 }
 
 export async function createModulArchiveInFirestore(params: {

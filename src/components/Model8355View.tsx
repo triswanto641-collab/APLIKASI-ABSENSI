@@ -4,6 +4,7 @@ import {
   FileSpreadsheet,
   FileText,
   FolderOpen,
+  Lock,
   Pencil,
   Printer,
   Save,
@@ -40,6 +41,7 @@ interface Model8355ViewProps {
   teachersByClass: Partial<Record<ClassName, HomeroomTeacher>>;
   activeClass: ClassName;
   onClassChange: (cls: ClassName) => void;
+  isAdmin: boolean;
   uid: string;
   onGoToMasterStudents?: () => void;
 }
@@ -61,6 +63,7 @@ export const Model8355View: React.FC<Model8355ViewProps> = ({
   teachersByClass,
   activeClass,
   onClassChange,
+  isAdmin,
   uid,
   onGoToMasterStudents,
 }) => {
@@ -187,6 +190,7 @@ export const Model8355View: React.FC<Model8355ViewProps> = ({
   );
 
   const openEditModal = (stu: Student) => {
+    if (!isAdmin) return;
     const existing = model8355ByStudent[stu.id];
     setEditingStudent(stu);
     setGender(existing?.gender || '');
@@ -202,7 +206,7 @@ export const Model8355View: React.FC<Model8355ViewProps> = ({
 
   const handleSaveEntry = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!editingStudent) return;
+    if (!isAdmin || !editingStudent) return;
 
     setSaving(true);
     try {
@@ -421,7 +425,11 @@ export const Model8355View: React.FC<Model8355ViewProps> = ({
             <div>
               <h2 className="text-base font-bold text-navy-900 sm:text-lg">Model 8355</h2>
               <p className="mt-0.5 text-xs text-slate-500">
-                {settings.schoolName} · Data diambil otomatis dari Data Master → Siswa ke setiap rombel/kelas · Umur otomatis per tanggal ({todayIso}).
+                {settings.schoolName} ·{' '}
+                {isAdmin
+                  ? 'Data diambil otomatis dari Data Master → Siswa ke setiap rombel/kelas'
+                  : 'Data identitas siswa per rombel/kelas (Mode Lihat Saja)'}{' '}
+                · Umur otomatis per tanggal ({todayIso}).
               </p>
             </div>
           </div>
@@ -522,6 +530,15 @@ export const Model8355View: React.FC<Model8355ViewProps> = ({
           </div>
         </div>
       </div>
+
+      {!isAdmin && (
+        <div className="no-print flex items-center gap-2.5 rounded-lg border border-slate-200 bg-slate-50 px-4 py-3 text-xs text-slate-700">
+          <Lock className="h-4 w-4 shrink-0 text-navy-800" />
+          <span>
+            <strong>Mode Lihat Saja:</strong> Data identitas siswa pada Model 8355 hanya dapat diperbarui atau diedit oleh <strong>Admin Sekolah</strong>. Anda tetap dapat melihat, mengekspor Excel, maupun mencetak laporan.
+          </span>
+        </div>
+      )}
 
       {/* Filter & Excel Import Toolbar (Class View) */}
       {viewMode === 'class' && (
@@ -625,7 +642,9 @@ export const Model8355View: React.FC<Model8355ViewProps> = ({
                 Belum ada siswa terdaftar di {activeClass}
               </h3>
               <p className="mx-auto mt-1 max-w-md text-sm text-slate-500">
-                Data siswa pada Model 8355 diambil otomatis dari menu Data Master → Siswa dan langsung dikelompokkan sesuai rombel/kelas masing-masing.
+                {isAdmin
+                  ? 'Data siswa pada Model 8355 diambil otomatis dari menu Data Master → Siswa dan langsung dikelompokkan sesuai rombel/kelas masing-masing.'
+                  : 'Belum ada data siswa yang tersedia untuk kelas ini. Hubungi Admin Sekolah untuk melengkapi data siswa.'}
               </p>
               {onGoToMasterStudents && (
                 <div className="mt-5 flex flex-wrap items-center justify-center gap-3">
@@ -664,13 +683,13 @@ export const Model8355View: React.FC<Model8355ViewProps> = ({
                       <th className="min-w-[140px] px-2.5 py-3">Nama Ayah</th>
                       <th className="min-w-[140px] px-2.5 py-3">Nama Ibu</th>
                       <th className="w-28 px-2.5 py-3">Umur</th>
-                      <th className="no-print w-24 px-3 py-3 text-right">Aksi</th>
+                      {isAdmin && <th className="no-print w-24 px-3 py-3 text-right">Aksi</th>}
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100">
                     {filteredClassStudents.length === 0 ? (
                       <tr>
-                        <td colSpan={14} className="px-4 py-8 text-center text-sm text-slate-500">
+                        <td colSpan={isAdmin ? 14 : 13} className="px-4 py-8 text-center text-sm text-slate-500">
                           Tidak ditemukan siswa yang sesuai dengan kata kunci pencarian.
                         </td>
                       </tr>
@@ -724,16 +743,18 @@ export const Model8355View: React.FC<Model8355ViewProps> = ({
                             >
                               {age ? age.shortLabel : '-'}
                             </td>
-                            <td className="no-print px-3 py-2 text-right">
-                              <button
-                                type="button"
-                                onClick={() => openEditModal(stu)}
-                                className="inline-flex h-8 items-center gap-1 whitespace-nowrap rounded-md border border-slate-200 bg-white px-2.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
-                              >
-                                <Pencil className="h-3.5 w-3.5" />
-                                <span>Isi / Edit</span>
-                              </button>
-                            </td>
+                            {isAdmin && (
+                              <td className="no-print px-3 py-2 text-right">
+                                <button
+                                  type="button"
+                                  onClick={() => openEditModal(stu)}
+                                  className="inline-flex h-8 items-center gap-1 whitespace-nowrap rounded-md border border-slate-200 bg-white px-2.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
+                                >
+                                  <Pencil className="h-3.5 w-3.5" />
+                                  <span>Isi / Edit</span>
+                                </button>
+                              </td>
+                            )}
                           </tr>
                         );
                       })
@@ -853,7 +874,7 @@ export const Model8355View: React.FC<Model8355ViewProps> = ({
       </div>
 
       {/* Edit Extended Model 8355 Data Modal */}
-      {editingStudent && (
+      {editingStudent && isAdmin && (
         <div
           className="no-print fixed inset-0 z-50 flex items-center justify-center bg-slate-950/50 p-4 backdrop-blur-[1px]"
           role="dialog"
