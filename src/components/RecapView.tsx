@@ -22,6 +22,7 @@ import { useToast } from './Toast';
 interface RecapViewProps {
   activeClass: ClassName;
   onClassChange: (cls: ClassName) => void;
+  allowedClasses?: ClassName[];
   selectedMonth: number;
   selectedYear: number;
   onMonthChange: (month: number) => void;
@@ -37,6 +38,7 @@ interface RecapViewProps {
 export const RecapView: React.FC<RecapViewProps> = ({
   activeClass,
   onClassChange,
+  allowedClasses,
   selectedMonth,
   selectedYear,
   onMonthChange,
@@ -51,6 +53,14 @@ export const RecapView: React.FC<RecapViewProps> = ({
   const { showToast } = useToast();
   const { printDocument } = usePrint();
   const [mode, setMode] = useState<'matrix' | 'summary'>('matrix');
+
+  const classList = useMemo(() => {
+    const base = allowedClasses && allowedClasses.length > 0 ? [...allowedClasses] : [...CLASS_LIST];
+    if (activeClass && !base.includes(activeClass)) {
+      base.unshift(activeClass);
+    }
+    return base;
+  }, [allowedClasses, activeClass]);
 
   const currentYear = new Date().getFullYear();
   const yearOptions = useMemo(() => {
@@ -380,9 +390,10 @@ export const RecapView: React.FC<RecapViewProps> = ({
               id="recap-class-select"
               value={activeClass}
               onChange={(e) => onClassChange(e.target.value as ClassName)}
-              className="h-10 w-full rounded-lg border border-slate-200 bg-white px-3 text-sm font-medium text-slate-900 focus:border-navy-700 focus:outline-none focus:ring-2 focus:ring-navy-700/15"
+              disabled={classList.length <= 1}
+              className="h-10 w-full rounded-lg border border-slate-200 bg-white px-3 text-sm font-medium text-slate-900 focus:border-navy-700 focus:outline-none focus:ring-2 focus:ring-navy-700/15 disabled:bg-slate-50 disabled:text-slate-700"
             >
-              {CLASS_LIST.map((cls) => (
+              {classList.map((cls) => (
                 <option key={cls} value={cls}>
                   {cls}
                 </option>

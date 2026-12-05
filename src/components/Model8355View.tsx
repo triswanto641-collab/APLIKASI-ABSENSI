@@ -34,6 +34,7 @@ import { useToast } from './Toast';
 
 interface Model8355ViewProps {
   allStudents: Student[];
+  availableClasses?: ClassName[];
   model8355ByStudent: Record<string, Model8355Entry>;
   settings: SchoolSettings;
   teachersByClass: Partial<Record<ClassName, HomeroomTeacher>>;
@@ -54,6 +55,7 @@ const RELIGION_OPTIONS = [
 
 export const Model8355View: React.FC<Model8355ViewProps> = ({
   allStudents,
+  availableClasses,
   model8355ByStudent,
   settings,
   teachersByClass,
@@ -62,6 +64,10 @@ export const Model8355View: React.FC<Model8355ViewProps> = ({
   uid,
   onGoToMasterStudents,
 }) => {
+  const classList = useMemo(
+    () => (availableClasses && availableClasses.length > 0 ? availableClasses : [...CLASS_LIST]),
+    [availableClasses]
+  );
   const { showToast } = useToast();
   const { printDocument } = usePrint();
 
@@ -138,7 +144,7 @@ export const Model8355View: React.FC<Model8355ViewProps> = ({
   }, [classStudents, model8355ByStudent]);
 
   const schoolSummaryRows = useMemo(() => {
-    return CLASS_LIST.map((cls, idx) => {
+    return classList.map((cls, idx) => {
       const list = allStudents.filter((s) => s.className === cls);
       let male = 0;
       let female = 0;
@@ -159,7 +165,7 @@ export const Model8355View: React.FC<Model8355ViewProps> = ({
         total: list.length,
       };
     });
-  }, [allStudents, model8355ByStudent, teachersByClass]);
+  }, [allStudents, model8355ByStudent, teachersByClass, classList]);
 
   const grandTotals = useMemo(() => {
     return schoolSummaryRows.reduce(
@@ -528,7 +534,7 @@ export const Model8355View: React.FC<Model8355ViewProps> = ({
                 onChange={(e) => onClassChange(e.target.value as ClassName)}
                 className="h-10 rounded-lg border border-slate-200 bg-white px-3 text-sm font-medium text-slate-900 focus:border-navy-700 focus:outline-none focus:ring-2 focus:ring-navy-700/15"
               >
-                {CLASS_LIST.map((cls) => (
+                {classList.map((cls) => (
                   <option key={cls} value={cls}>
                     {cls}
                   </option>

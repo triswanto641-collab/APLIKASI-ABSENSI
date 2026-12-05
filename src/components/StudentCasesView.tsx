@@ -37,6 +37,7 @@ import { useToast } from './Toast';
 interface StudentCasesViewProps {
   cases: StudentCase[];
   allStudents: Student[];
+  availableClasses?: ClassName[];
   model8355ByStudent?: Record<string, Model8355Entry>;
   settings: SchoolSettings;
   teachersList?: TeacherItem[];
@@ -64,6 +65,7 @@ function getNextCaseNumber(cases: StudentCase[]): string {
 export const StudentCasesView: React.FC<StudentCasesViewProps> = ({
   cases,
   allStudents,
+  availableClasses,
   model8355ByStudent = {},
   settings,
   teachersList = [],
@@ -72,6 +74,18 @@ export const StudentCasesView: React.FC<StudentCasesViewProps> = ({
 }) => {
   const { showToast } = useToast();
   const { printDocument } = usePrint();
+  const classList = useMemo(() => {
+    const base =
+      availableClasses && availableClasses.length > 0 ? [...availableClasses] : [...CLASS_LIST];
+    const seen = new Set(base.map((c) => c.toLowerCase()));
+    allStudents.forEach((s) => {
+      if (s.className && !seen.has(s.className.toLowerCase())) {
+        seen.add(s.className.toLowerCase());
+        base.push(s.className);
+      }
+    });
+    return base;
+  }, [availableClasses, allStudents]);
 
   const [editingId, setEditingId] = useState<string | null>(null);
   const [caseNumber, setCaseNumber] = useState<string>(() => getNextCaseNumber(cases));
@@ -104,16 +118,17 @@ export const StudentCasesView: React.FC<StudentCasesViewProps> = ({
 
   const studentsByClassMap = useMemo(() => {
     const map: Record<string, Student[]> = {};
-    CLASS_LIST.forEach((cls) => {
+    classList.forEach((cls) => {
       map[cls] = [];
     });
     allStudents.forEach((stu) => {
-      if (map[stu.className]) {
-        map[stu.className].push(stu);
+      if (!map[stu.className]) {
+        map[stu.className] = [];
       }
+      map[stu.className].push(stu);
     });
     return map;
-  }, [allStudents]);
+  }, [allStudents, classList]);
 
   const studentsInSelectedClass = useMemo(() => {
     if (!className) return allStudents;
@@ -643,7 +658,7 @@ export const StudentCasesView: React.FC<StudentCasesViewProps> = ({
               className="h-10 w-full rounded-lg border border-slate-200 bg-white px-3 text-sm text-slate-900 focus:border-navy-700 focus:outline-none focus:ring-2 focus:ring-navy-700/15"
             >
               <option value="">-- Semua Kelas ({allStudents.length} siswa) --</option>
-              {CLASS_LIST.map((cls) => {
+              {classList.map((cls) => {
                 const count = (studentsByClassMap[cls] || []).length;
                 return (
                   <option key={cls} value={cls}>
@@ -693,7 +708,7 @@ export const StudentCasesView: React.FC<StudentCasesViewProps> = ({
                       </option>
                     );
                   })
-                : CLASS_LIST.map((cls) => {
+                : classList.map((cls) => {
                     const list = studentsByClassMap[cls] || [];
                     if (list.length === 0) return null;
                     return (
@@ -822,7 +837,7 @@ export const StudentCasesView: React.FC<StudentCasesViewProps> = ({
             className="h-10 rounded-lg border border-slate-200 bg-white px-3 text-sm text-slate-800 focus:border-navy-700 focus:outline-none"
           >
             <option value="ALL">Semua Kelas</option>
-            {CLASS_LIST.map((cls) => (
+            {classList.map((cls) => (
               <option key={cls} value={cls}>
                 {cls}
               </option>

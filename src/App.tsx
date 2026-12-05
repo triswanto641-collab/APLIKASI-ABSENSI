@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { onAuthStateChanged, signInWithPopup, signOut, type User } from 'firebase/auth';
-import { collection, doc, onSnapshot, query, where } from 'firebase/firestore';
+import { collection, doc, getDoc, getDocs, onSnapshot, query, where } from 'firebase/firestore';
 import {
   Armchair,
   ArrowLeftRight,
@@ -70,6 +70,7 @@ import { ensureUserProfile } from './services/firestoreService';
 import {
   ADMIN_EMAIL,
   APP_LOGO_URL,
+  buildAvailableClassList,
   CLASS_LIST,
   CLOUDFLARE_DASHBOARD_URL,
   DEFAULT_APP_CONFIG,
@@ -78,7 +79,10 @@ import {
   getLocalDateISO,
   LETTER_TYPES,
   LIBRARY_CONDITION_OPTIONS,
+  normalizeClassLabel,
+  parseAssignedClassFromNotes,
   SARPRAS_ROOMS,
+  SARPRAS_SPECIAL_ROOMS,
   SCHEDULE_DAYS,
   SCHOOL_ID,
   SI_NYIUR_WEB_URL,
@@ -135,12 +139,17 @@ function saveSeenAnnouncementMs(uid: string, ts: number): void {
 
 export default function App() {
   const { showToast } = useToast();
+  const showToastRef = useRef(showToast);
+  showToastRef.current = showToast;
 
   // Auth State
   const [authReady, setAuthReady] = useState(false);
+  const [authVerificationLoading, setAuthVerificationLoading] = useState(false);
   const [firebaseUser, setFirebaseUser] = useState<User | null>(null);
   const [userProfile, setUserProfile] = useState<UserProfile | null>(null);
   const [authError, setAuthError] = useState<string | null>(null);
+  const authCheckSeqRef = useRef(0);
+  const justLoggedInRef = useRef(false);
 
   // Navigation & UI State
   const [activeClass, setActiveClass] = useState<ClassName>(CLASS_LIST[0]);
@@ -203,31 +212,13 @@ export default function App() {
     throw fatalError;
   }
 
-  // Listen to Firebase Auth State
+  // Listen to Firebase Auth State & Verify Registration
   useEffect(() => {
     const unsubscribe = onAuthStateChanged(auth, (user) => {
-      setFirebaseUser(user);
-      if (user) {
-        const isBootAdmin =
-          (user.email || '').trim().toLowerCase() === ADMIN_EMAIL && user.emailVerified;
-        setUserProfile({
-          uid: user.uid,
-          email: user.email || '',
-          displayName: user.displayName || user.email?.split('@')[0] || 'Pengguna',
-          role: isBootAdmin ? 'admin' : 'user',
-        });
-        setAuthError(null);
-        setLastSeenAnnouncementMs(readSeenAnnouncementMs(user.uid));
-        setAuthReady(true);
+      const seq = ++authCheckSeqRef.current;
 
-        void ensureUserProfile(user)
-          .then((profile) => {
-            setUserProfile(profile);
-          })
-          .catch((err) => {
-            console.warn('Background user profile sync skipped:', err);
-          });
-      } else {
+      const resetSignedOutState = () => {
+        setFirebaseUser(null);
         setUserProfile(null);
         setLastSeenAnnouncementMs(0);
         setSettings(DEFAULT_SCHOOL_SETTINGS);
@@ -258,8 +249,146 @@ export default function App() {
         setAllStudents([]);
         setAllAttendanceRecords([]);
         setCustomHolidays([]);
+        setAuthVerificationLoading(false);
         setAuthReady(true);
+      };
+
+      if (!user) {
+        resetSignedOutState();
+        return;
       }
+
+      const verifyAndBootUser = async () => {
+        setAuthVerificationLoading(true);
+        const emailLower = (user.email || '').trim().toLowerCase();
+        const isBootAdmin = Boolean(emailLower === ADMIN_EMAIL && user.emailVerified);
+
+        if (!user.emailVerified || !emailLower) {
+          justLoggedInRef.current = false;
+          setAuthError(
+            'Akun Google Anda belum terverifikasi. Gunakan akun Google / belajar.id yang valid dan terverifikasi.'
+          );
+          try {
+            await signOut(auth);
+          } catch {
+            // Ignore signOut failure
+          }
+          if (seq === authCheckSeqRef.current) {
+            resetSignedOutState();
+          }
+          return;
+        }
+
+        let grantedExplicitAdmin = false;
+        if (!isBootAdmin) {
+          try {
+            const [adminSnap, accSnap] = await Promise.all([
+              getDoc(doc(db, 'admins', user.uid)),
+              getDocs(
+                query(collection(db, 'teacher_accounts'), where('email', '==', emailLower))
+              ),
+            ]);
+
+            if (seq !== authCheckSeqRef.current) return;
+
+            grantedExplicitAdmin = adminSnap.exists();
+            if (!grantedExplicitAdmin) {
+              const matchingAccounts = accSnap.docs
+                .map((d) => d.data())
+                .filter((d) => !d.schoolId || d.schoolId === SCHOOL_ID);
+
+              if (matchingAccounts.length === 0) {
+                justLoggedInRef.current = false;
+                setAuthError(
+                  `Akun Anda (${emailLower}) tidak terdaftar di daftar Akun Guru SI-NYIUR. Silakan hubungi Admin Sekolah untuk mendaftarkan email Anda pada menu Pengaturan Sekolah > Akun Guru.`
+                );
+                try {
+                  await signOut(auth);
+                } catch {
+                  // Ignore signOut failure
+                }
+                if (seq === authCheckSeqRef.current) {
+                  resetSignedOutState();
+                }
+                return;
+              }
+
+              const hasActiveAccount = matchingAccounts.some((acc) => acc.isActive !== false);
+              if (!hasActiveAccount) {
+                justLoggedInRef.current = false;
+                setAuthError(
+                  `Akun Guru Anda (${emailLower}) berstatus Nonaktif. Silakan hubungi Admin Sekolah untuk mengaktifkan kembali akun Anda.`
+                );
+                try {
+                  await signOut(auth);
+                } catch {
+                  // Ignore signOut failure
+                }
+                if (seq === authCheckSeqRef.current) {
+                  resetSignedOutState();
+                }
+                return;
+              }
+            }
+          } catch (verifyErr) {
+            console.warn('Gagal memverifikasi pendaftaran akun guru:', verifyErr);
+            if (seq !== authCheckSeqRef.current) return;
+            justLoggedInRef.current = false;
+            setAuthError(
+              'Gagal memverifikasi status pendaftaran akun Anda. Pastikan koneksi internet aktif lalu coba masuk kembali.'
+            );
+            try {
+              await signOut(auth);
+            } catch {
+              // Ignore signOut failure
+            }
+            if (seq === authCheckSeqRef.current) {
+              resetSignedOutState();
+            }
+            return;
+          }
+        }
+
+        if (seq !== authCheckSeqRef.current) return;
+
+        const initialRole: 'admin' | 'user' =
+          isBootAdmin || grantedExplicitAdmin ? 'admin' : 'user';
+
+        setFirebaseUser(user);
+        setUserProfile({
+          uid: user.uid,
+          email: user.email || '',
+          displayName: user.displayName || user.email?.split('@')[0] || 'Pengguna',
+          role: initialRole,
+        });
+        setAuthError(null);
+        setLastSeenAnnouncementMs(readSeenAnnouncementMs(user.uid));
+        setAuthVerificationLoading(false);
+        setAuthReady(true);
+
+        if (justLoggedInRef.current) {
+          justLoggedInRef.current = false;
+          setActiveTab('home');
+          setDataMasterOpen(false);
+          setAdministrasiSekolahOpen(false);
+          setAdministrasiKelasOpen(false);
+          setLibraryMenuOpen(false);
+          setAbsensiMenuOpen(false);
+          showToastRef.current('Berhasil masuk dan menyinkronkan data dari Cloud Firestore.', 'success');
+        }
+
+        void ensureUserProfile(user)
+          .then((profile) => {
+            if (seq === authCheckSeqRef.current) {
+              setUserProfile(profile);
+            }
+          })
+          .catch((err) => {
+            console.warn('Background user profile sync skipped:', err);
+          });
+      };
+
+      void verifyAndBootUser();
     });
     return () => unsubscribe();
   }, []);
@@ -273,6 +402,11 @@ export default function App() {
       (snap) => {
         if (snap.exists()) {
           const d = snap.data();
+          const parsedClassList = Array.isArray(d.classList)
+            ? (d.classList as unknown[])
+                .map((c) => normalizeClassLabel(String(c ?? '')))
+                .filter(Boolean)
+            : undefined;
           setHasExistingSettings(true);
           setSettings({
             schoolId: d.schoolId || SCHOOL_ID,
@@ -283,6 +417,8 @@ export default function App() {
             semester: d.semester === 'Genap' ? 'Genap' : 'Ganjil',
             principalName: d.principalName ?? '',
             principalNip: d.principalNip ?? '',
+            classList:
+              parsedClassList && parsedClassList.length > 0 ? parsedClassList : undefined,
           });
         } else {
           setHasExistingSettings(false);
@@ -305,8 +441,8 @@ export default function App() {
         const nextSet = new Set<ClassName>();
         snap.forEach((docSnap) => {
           const d = docSnap.data();
-          const cls = d.className as ClassName;
-          if (CLASS_LIST.includes(cls)) {
+          const cls = normalizeClassLabel(String(d.className || ''));
+          if (cls) {
             nextSet.add(cls);
             nextMap[cls] = {
               schoolId: d.schoolId,
@@ -638,9 +774,7 @@ export default function App() {
             schoolId: d.schoolId || SCHOOL_ID,
             caseNumber: String(d.caseNumber || ''),
             studentName: String(d.studentName || ''),
-            className: (CLASS_LIST as readonly string[]).includes(d.className)
-              ? (d.className as ClassName)
-              : '',
+            className: normalizeClassLabel(String(d.className || '')),
             caseNote: String(d.caseNote || ''),
             caseDate: String(d.caseDate || ''),
             dutyTeacher: String(d.dutyTeacher || d.reporterName || ''),
@@ -705,7 +839,8 @@ export default function App() {
         const list: LessonScheduleItem[] = [];
         snap.forEach((docSnap) => {
           const d = docSnap.data();
-          if (!(CLASS_LIST as readonly string[]).includes(d.className)) return;
+          const cls = normalizeClassLabel(String(d.className || ''));
+          if (!cls) return;
           if (!(SCHEDULE_DAYS as readonly string[]).includes(d.day)) return;
           const day = d.day as ScheduleDay;
           const createdAtMs =
@@ -715,7 +850,7 @@ export default function App() {
           list.push({
             id: docSnap.id,
             schoolId: d.schoolId || SCHOOL_ID,
-            className: d.className as ClassName,
+            className: cls,
             day,
             semester: d.semester === 'Genap' ? 'Genap' : 'Ganjil',
             periodNumber: typeof d.periodNumber === 'number' ? d.periodNumber : 1,
@@ -729,13 +864,17 @@ export default function App() {
             updatedAtMs,
           });
         });
-        list.sort(
-          (a, b) =>
-            CLASS_LIST.indexOf(a.className) - CLASS_LIST.indexOf(b.className) ||
+        list.sort((a, b) => {
+          const ia = (CLASS_LIST as readonly string[]).indexOf(a.className);
+          const ib = (CLASS_LIST as readonly string[]).indexOf(b.className);
+          return (
+            (ia === -1 ? 999 : ia) - (ib === -1 ? 999 : ib) ||
+            a.className.localeCompare(b.className, 'id') ||
             SCHEDULE_DAYS.indexOf(a.day) - SCHEDULE_DAYS.indexOf(b.day) ||
             a.periodNumber - b.periodNumber ||
             a.startTime.localeCompare(b.startTime)
-        );
+          );
+        });
         setLessonSchedules(list);
       },
       (error) => {
@@ -753,7 +892,8 @@ export default function App() {
         const list: SarprasAssetItem[] = [];
         snap.forEach((docSnap) => {
           const d = docSnap.data();
-          if (!(SARPRAS_ROOMS as readonly string[]).includes(d.room)) return;
+          const room = normalizeClassLabel(String(d.room || ''));
+          if (!room) return;
           const createdAtMs =
             typeof d.createdAt?.toMillis === 'function' ? d.createdAt.toMillis() : 0;
           const updatedAtMs =
@@ -761,7 +901,7 @@ export default function App() {
           list.push({
             id: docSnap.id,
             schoolId: d.schoolId || SCHOOL_ID,
-            room: d.room as SarprasRoom,
+            room,
             assetName: String(d.assetName || ''),
             quantity: typeof d.quantity === 'number' && d.quantity >= 1 ? d.quantity : 1,
             condition: d.condition === 'Rusak' ? 'Rusak' : 'Baik',
@@ -771,11 +911,15 @@ export default function App() {
             updatedAtMs,
           });
         });
-        list.sort(
-          (a, b) =>
-            SARPRAS_ROOMS.indexOf(a.room) - SARPRAS_ROOMS.indexOf(b.room) ||
+        list.sort((a, b) => {
+          const ia = (SARPRAS_ROOMS as readonly string[]).indexOf(a.room);
+          const ib = (SARPRAS_ROOMS as readonly string[]).indexOf(b.room);
+          return (
+            (ia === -1 ? 999 : ia) - (ib === -1 ? 999 : ib) ||
+            a.room.localeCompare(b.room, 'id') ||
             a.assetName.localeCompare(b.assetName, 'id')
-        );
+          );
+        });
         setSarprasAssets(list);
       },
       (error) => {
@@ -907,9 +1051,7 @@ export default function App() {
             nip: String(d.nip || ''),
             position: String(d.position || 'Guru Kelas'),
             subject: String(d.subject || ''),
-            assignedClass: (CLASS_LIST as readonly string[]).includes(d.assignedClass)
-              ? (d.assignedClass as ClassName)
-              : '',
+            assignedClass: normalizeClassLabel(String(d.assignedClass || '')),
             isActive: d.isActive !== false,
             createdBy: d.createdBy,
             createdAtMs,
@@ -934,7 +1076,8 @@ export default function App() {
         const list: PromotionRecord[] = [];
         snap.forEach((docSnap) => {
           const d = docSnap.data();
-          if (!(CLASS_LIST as readonly string[]).includes(d.sourceClass)) return;
+          const srcCls = normalizeClassLabel(String(d.sourceClass || ''));
+          if (!srcCls) return;
           const createdAtMs =
             typeof d.createdAt?.toMillis === 'function' ? d.createdAt.toMillis() : 0;
           const updatedAtMs =
@@ -953,10 +1096,8 @@ export default function App() {
             studentName: String(d.studentName || ''),
             nis: String(d.nis || '-'),
             nisn: String(d.nisn || '-'),
-            sourceClass: d.sourceClass as ClassName,
-            targetClass: (CLASS_LIST as readonly string[]).includes(d.targetClass)
-              ? (d.targetClass as ClassName)
-              : '',
+            sourceClass: srcCls,
+            targetClass: normalizeClassLabel(String(d.targetClass || '')),
             outcome,
             notes: String(d.notes || ''),
             recordedByName: String(d.recordedByName || 'Guru / Admin'),
@@ -965,12 +1106,16 @@ export default function App() {
             updatedAtMs,
           });
         });
-        list.sort(
-          (a, b) =>
+        list.sort((a, b) => {
+          const ia = (CLASS_LIST as readonly string[]).indexOf(a.sourceClass);
+          const ib = (CLASS_LIST as readonly string[]).indexOf(b.sourceClass);
+          return (
             b.academicYear.localeCompare(a.academicYear) ||
-            CLASS_LIST.indexOf(a.sourceClass) - CLASS_LIST.indexOf(b.sourceClass) ||
+            (ia === -1 ? 999 : ia) - (ib === -1 ? 999 : ib) ||
+            a.sourceClass.localeCompare(b.sourceClass, 'id') ||
             a.studentName.localeCompare(b.studentName, 'id')
-        );
+          );
+        });
         setPromotionRecords(list);
       },
       (error) => {
@@ -1207,6 +1352,7 @@ export default function App() {
                 email: String(d.email || ''),
                 role: d.role === 'admin' ? 'admin' : 'user',
                 isActive: d.isActive !== false,
+                assignedClass: normalizeClassLabel(String(d.assignedClass || '')),
                 notes: String(d.notes || ''),
                 createdBy: d.createdBy,
                 createdAtMs,
@@ -1296,16 +1442,11 @@ export default function App() {
 
   const handleGoogleLogin = async () => {
     setAuthError(null);
+    justLoggedInRef.current = true;
     try {
       await signInWithPopup(auth, googleProvider);
-      setActiveTab('home');
-      setDataMasterOpen(false);
-      setAdministrasiSekolahOpen(false);
-      setAdministrasiKelasOpen(false);
-      setLibraryMenuOpen(false);
-      setAbsensiMenuOpen(false);
-      showToast('Berhasil masuk dan menyinkronkan data dari Cloud Firestore.', 'success');
     } catch (err: unknown) {
+      justLoggedInRef.current = false;
       const code = (err as { code?: string })?.code || '';
       const rawMsg = err instanceof Error ? err.message : 'Gagal masuk dengan Google.';
       if (code === 'auth/popup-closed-by-user' || rawMsg.includes('popup-closed-by-user')) {
@@ -1333,6 +1474,7 @@ export default function App() {
 
   const handleLogout = async () => {
     try {
+      justLoggedInRef.current = false;
       await signOut(auth);
       setActiveTab('home');
       setDataMasterOpen(false);
@@ -1347,10 +1489,95 @@ export default function App() {
     }
   };
 
+  const availableClasses = useMemo(
+    () =>
+      buildAvailableClassList({
+        persistedClassList: settings.classList,
+        extraClasses: [
+          ...allStudents.map((s) => s.className),
+          ...teachersList.map((t) => t.assignedClass),
+          ...Object.keys(teachersByClass),
+          ...lessonSchedules.map((l) => l.className),
+          ...teacherAccounts.map((a) => a.assignedClass),
+        ],
+      }),
+    [settings.classList, allStudents, teachersList, teachersByClass, lessonSchedules, teacherAccounts]
+  );
+
+  const isAdminUser =
+    userProfile?.role === 'admin' ||
+    Boolean(
+      firebaseUser?.emailVerified &&
+        (firebaseUser.email || '').trim().toLowerCase() === ADMIN_EMAIL
+    );
+
+  const teacherRestrictedClass = useMemo<ClassName | ''>(() => {
+    if (!firebaseUser || isAdminUser) return '';
+    const userEmailLower = (firebaseUser.email || '').trim().toLowerCase();
+    if (!userEmailLower) return '';
+    const matchedAcc =
+      teacherAccounts.find(
+        (a) => a.email.trim().toLowerCase() === userEmailLower && a.isActive
+      ) ||
+      teacherAccounts.find((a) => a.email.trim().toLowerCase() === userEmailLower);
+    if (!matchedAcc) return '';
+    const directCls = normalizeClassLabel(matchedAcc.assignedClass || '');
+    if (directCls) return directCls;
+    const notesCls = parseAssignedClassFromNotes(matchedAcc.notes || '', availableClasses);
+    if (notesCls) return notesCls;
+    const accNameLower = matchedAcc.teacherName.trim().toLowerCase();
+    if (accNameLower) {
+      const matchedPtk = teachersList.find(
+        (t) => t.isActive && t.name.trim().toLowerCase() === accNameLower && t.assignedClass
+      );
+      if (matchedPtk?.assignedClass) {
+        return normalizeClassLabel(matchedPtk.assignedClass);
+      }
+    }
+    return '';
+  }, [firebaseUser, isAdminUser, teacherAccounts, availableClasses, teachersList]);
+
+  const absensiClasses = useMemo<ClassName[]>(() => {
+    if (!isAdminUser && teacherRestrictedClass) {
+      return [teacherRestrictedClass];
+    }
+    return availableClasses;
+  }, [isAdminUser, teacherRestrictedClass, availableClasses]);
+
+  const isAbsensiTabCurrent =
+    activeTab === 'daily' || activeTab === 'recap' || activeTab === 'students';
+
+  useEffect(() => {
+    if (!isAdminUser && teacherRestrictedClass && isAbsensiTabCurrent) {
+      if (activeClass !== teacherRestrictedClass) {
+        setActiveClass(teacherRestrictedClass);
+      }
+      return;
+    }
+    const validPool = isAbsensiTabCurrent ? absensiClasses : availableClasses;
+    if (validPool.length > 0 && !validPool.includes(activeClass)) {
+      setActiveClass(validPool[0]);
+    }
+  }, [
+    isAdminUser,
+    teacherRestrictedClass,
+    isAbsensiTabCurrent,
+    absensiClasses,
+    availableClasses,
+    activeClass,
+  ]);
+
+  useEffect(() => {
+    const validRooms = [...availableClasses, ...SARPRAS_SPECIAL_ROOMS];
+    if (validRooms.length > 0 && !validRooms.includes(activeSarprasRoom)) {
+      setActiveSarprasRoom(validRooms[0]);
+    }
+  }, [availableClasses, activeSarprasRoom]);
+
   // Sinkronisasi Wali Kelas otomatis dari Data PTK (Rombel Tugas), dengan fallback data homeroom_teachers lama
   const syncedTeachersByClass = useMemo<Partial<Record<ClassName, HomeroomTeacher>>>(() => {
     const merged: Partial<Record<ClassName, HomeroomTeacher>> = { ...teachersByClass };
-    CLASS_LIST.forEach((cls) => {
+    availableClasses.forEach((cls) => {
       const activeAssigned = teachersList.filter(
         (t) => t.isActive && t.assignedClass === cls && t.name.trim()
       );
@@ -1369,7 +1596,7 @@ export default function App() {
       }
     });
     return merged;
-  }, [teachersByClass, teachersList]);
+  }, [teachersByClass, teachersList, availableClasses]);
 
   const activeClassStudents = useMemo(
     () => allStudents.filter((s) => s.className === activeClass),
@@ -1438,12 +1665,16 @@ export default function App() {
     }).length;
   }, [activeTab, announcements, lastSeenAnnouncementMs]);
 
-  if (!authReady) {
+  if (!authReady || authVerificationLoading) {
     return (
       <div className="flex min-h-screen items-center justify-center bg-slate-50">
         <div className="text-center">
           <div className="mx-auto h-10 w-10 animate-spin rounded-full border-2 border-navy-900 border-t-transparent" />
-          <p className="mt-3 text-sm font-medium text-slate-600">Memuat sesi dan database sekolah...</p>
+          <p className="mt-3 text-sm font-medium text-slate-600">
+            {authVerificationLoading
+              ? 'Memverifikasi pendaftaran akun pada sistem sekolah...'
+              : 'Memuat sesi dan database sekolah...'}
+          </p>
         </div>
       </div>
     );
@@ -1813,9 +2044,9 @@ export default function App() {
                   {absensiMenuOpen && (
                     <nav
                       className="mt-1.5 ml-2 space-y-1 border-l border-white/15 pl-2.5"
-                      aria-label="Daftar Kelas 1 A sampai 6 B"
+                      aria-label="Daftar Kelas"
                     >
-                      {CLASS_LIST.map((cls) => {
+                      {absensiClasses.map((cls) => {
                         const isSelectedClass = cls === activeClass;
                         const isHighlighted = isSelectedClass && isAbsensiTab;
                         return (
@@ -2260,6 +2491,7 @@ export default function App() {
                 settings={settings}
                 appConfig={appConfig}
                 allStudents={allStudents}
+                availableClasses={availableClasses}
                 model8355ByStudent={model8355ByStudent}
                 customHolidays={customHolidays}
                 latestAnnouncement={announcements[0]}
@@ -2284,6 +2516,8 @@ export default function App() {
               <MasterPtkView
                 teachersList={teachersList}
                 settings={settings}
+                hasExistingSettings={hasExistingSettings}
+                availableClasses={availableClasses}
                 isAdmin={isAdmin}
                 uid={uid}
               />
@@ -2295,6 +2529,7 @@ export default function App() {
                 model8355ByStudent={model8355ByStudent}
                 promotionRecords={promotionRecords}
                 settings={settings}
+                availableClasses={availableClasses}
                 teachersByClass={syncedTeachersByClass}
                 isAdmin={isAdmin}
                 recorderName={userProfile?.displayName || firebaseUser.displayName || 'Guru / Admin'}
@@ -2337,6 +2572,7 @@ export default function App() {
               <RecapView
                 activeClass={activeClass}
                 onClassChange={setActiveClass}
+                allowedClasses={absensiClasses}
                 selectedMonth={recapMonth}
                 selectedYear={recapYear}
                 onMonthChange={setRecapMonth}
@@ -2376,6 +2612,7 @@ export default function App() {
                 isAdmin={isAdmin}
                 isBootstrappedAdmin={isBootstrappedAdmin}
                 teachersByClass={syncedTeachersByClass}
+                availableClasses={availableClasses}
                 teachersList={teachersList}
                 teacherAccounts={teacherAccounts}
                 registeredUsers={registeredUsers}
@@ -2390,6 +2627,7 @@ export default function App() {
               <HomeroomSettingsView
                 teachersByClass={syncedTeachersByClass}
                 existingTeacherClasses={existingTeacherClasses}
+                availableClasses={availableClasses}
                 uid={uid}
               />
             )}
@@ -2400,6 +2638,7 @@ export default function App() {
                 allStudents={allStudents}
                 model8355ByStudent={model8355ByStudent}
                 settings={settings}
+                availableClasses={availableClasses}
                 teachersList={teachersList}
                 reporterName={userProfile?.displayName || firebaseUser.displayName || 'Guru / Admin'}
                 uid={uid}
@@ -2411,6 +2650,7 @@ export default function App() {
                 allStudents={allStudents}
                 model8355ByStudent={model8355ByStudent}
                 settings={settings}
+                availableClasses={availableClasses}
                 teachersByClass={syncedTeachersByClass}
                 activeClass={activeClass}
                 onClassChange={setActiveClass}
@@ -2427,6 +2667,7 @@ export default function App() {
               <LessonSchedulesView
                 schedules={lessonSchedules}
                 settings={settings}
+                availableClasses={availableClasses}
                 teachersByClass={syncedTeachersByClass}
                 teachersList={teachersList}
                 activeClass={activeClass}
@@ -2439,6 +2680,7 @@ export default function App() {
               <SarprasView
                 assets={sarprasAssets}
                 settings={settings}
+                availableClasses={availableClasses}
                 teachersByClass={syncedTeachersByClass}
                 activeRoom={activeSarprasRoom}
                 onRoomChange={setActiveSarprasRoom}
@@ -2481,6 +2723,7 @@ export default function App() {
                 loans={libraryLoans}
                 assets={libraryAssets}
                 allStudents={allStudents}
+                availableClasses={availableClasses}
                 teachersList={teachersList}
                 settings={settings}
                 uid={uid}

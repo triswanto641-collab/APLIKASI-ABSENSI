@@ -108,6 +108,10 @@
           "type": "string",
           "maxLength": 40
         },
+        "classList": {
+          "type": "array",
+          "description": "Ordered list of school class/rombel names (up to 40 entries)."
+        },
         "updatedBy": {
           "type": "string",
           "minLength": 1,
@@ -144,19 +148,8 @@
         },
         "className": {
           "type": "string",
-          "enum": [
-            "Kelas 1 A",
-            "Kelas 1 B",
-            "Kelas 2 A",
-            "Kelas 2 B",
-            "Kelas 3 A",
-            "Kelas 3 B",
-            "Kelas 4 A",
-            "Kelas 4 B",
-            "Kelas 5",
-            "Kelas 6 A",
-            "Kelas 6 B"
-          ]
+          "minLength": 1,
+          "maxLength": 40
         },
         "name": {
           "type": "string",
@@ -191,19 +184,8 @@
         },
         "className": {
           "type": "string",
-          "enum": [
-            "Kelas 1 A",
-            "Kelas 1 B",
-            "Kelas 2 A",
-            "Kelas 2 B",
-            "Kelas 3 A",
-            "Kelas 3 B",
-            "Kelas 4 A",
-            "Kelas 4 B",
-            "Kelas 5",
-            "Kelas 6 A",
-            "Kelas 6 B"
-          ]
+          "minLength": 1,
+          "maxLength": 40
         },
         "nis": {
           "type": "string",
@@ -269,19 +251,8 @@
         },
         "className": {
           "type": "string",
-          "enum": [
-            "Kelas 1 A",
-            "Kelas 1 B",
-            "Kelas 2 A",
-            "Kelas 2 B",
-            "Kelas 3 A",
-            "Kelas 3 B",
-            "Kelas 4 A",
-            "Kelas 4 B",
-            "Kelas 5",
-            "Kelas 6 A",
-            "Kelas 6 B"
-          ]
+          "minLength": 1,
+          "maxLength": 40
         },
         "date": {
           "type": "string",
@@ -671,7 +642,7 @@
         },
         "className": {
           "type": "string",
-          "maxLength": 30
+          "maxLength": 40
         },
         "caseNote": {
           "type": "string",
@@ -827,19 +798,8 @@
         },
         "className": {
           "type": "string",
-          "enum": [
-            "Kelas 1 A",
-            "Kelas 1 B",
-            "Kelas 2 A",
-            "Kelas 2 B",
-            "Kelas 3 A",
-            "Kelas 3 B",
-            "Kelas 4 A",
-            "Kelas 4 B",
-            "Kelas 5",
-            "Kelas 6 A",
-            "Kelas 6 B"
-          ]
+          "minLength": 1,
+          "maxLength": 40
         },
         "day": {
           "type": "string",
@@ -942,7 +902,7 @@
         },
         "assignedClass": {
           "type": "string",
-          "maxLength": 30
+          "maxLength": 40
         },
         "isActive": {
           "type": "boolean"
@@ -1010,6 +970,10 @@
         "isActive": {
           "type": "boolean"
         },
+        "assignedClass": {
+          "type": "string",
+          "maxLength": 40
+        },
         "notes": {
           "type": "string",
           "maxLength": 150
@@ -1050,7 +1014,7 @@
     },
     "SarprasAsset": {
       "title": "SarprasAsset",
-      "description": "School facility and infrastructure asset inventory per room (Kelas 1 A - 6 B, Ruang Guru, Ruang Kepala Sekolah).",
+      "description": "School facility and infrastructure asset inventory per room (dynamic classes, Ruang Guru, Ruang Kepala Sekolah).",
       "type": "object",
       "properties": {
         "schoolId": {
@@ -1060,21 +1024,8 @@
         },
         "room": {
           "type": "string",
-          "enum": [
-            "Kelas 1 A",
-            "Kelas 1 B",
-            "Kelas 2 A",
-            "Kelas 2 B",
-            "Kelas 3 A",
-            "Kelas 3 B",
-            "Kelas 4 A",
-            "Kelas 4 B",
-            "Kelas 5",
-            "Kelas 6 A",
-            "Kelas 6 B",
-            "Ruang Guru",
-            "Ruang Kepala Sekolah"
-          ]
+          "minLength": 1,
+          "maxLength": 40
         },
         "assetName": {
           "type": "string",
@@ -1503,23 +1454,12 @@
         },
         "sourceClass": {
           "type": "string",
-          "enum": [
-            "Kelas 1 A",
-            "Kelas 1 B",
-            "Kelas 2 A",
-            "Kelas 2 B",
-            "Kelas 3 A",
-            "Kelas 3 B",
-            "Kelas 4 A",
-            "Kelas 4 B",
-            "Kelas 5",
-            "Kelas 6 A",
-            "Kelas 6 B"
-          ]
+          "minLength": 1,
+          "maxLength": 40
         },
         "targetClass": {
           "type": "string",
-          "maxLength": 30
+          "maxLength": 40
         },
         "outcome": {
           "type": "string",

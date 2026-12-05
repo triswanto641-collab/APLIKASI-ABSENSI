@@ -246,11 +246,14 @@ export async function exportClassSchedulePdfF4(params: {
 export async function exportAllSchedulesSummaryPdfF4(params: {
   schedules: LessonScheduleItem[];
   teachersByClass: Partial<Record<ClassName, HomeroomTeacher>>;
+  availableClasses?: ClassName[];
   settings: SchoolSettings;
   todayDisplay: string;
   semester?: 'Ganjil' | 'Genap';
 }): Promise<string> {
-  const { schedules, teachersByClass, settings, todayDisplay, semester } = params;
+  const { schedules, teachersByClass, availableClasses, settings, todayDisplay, semester } = params;
+  const classList =
+    availableClasses && availableClasses.length > 0 ? availableClasses : [...CLASS_LIST];
   const activeSemester = semester || settings.semester;
 
   const doc = new jsPDF({
@@ -264,11 +267,11 @@ export async function exportAllSchedulesSummaryPdfF4(params: {
     doc,
     logoDataUrl,
     settings,
-    'REKAP JADWAL PELAJARAN SEMUA ROMBEL (KELAS 1A - 6B)',
+    'REKAP JADWAL PELAJARAN SEMUA ROMBEL',
     `Tahun Pelajaran ${settings.academicYear} · Semester ${activeSemester} · Dicetak ${todayDisplay} (Kertas F4)`
   );
 
-  const body = CLASS_LIST.map((cls, idx) => {
+  const body = classList.map((cls, idx) => {
     const classItems = schedules.filter((s) => s.className === cls);
     const dayCounts = SCHEDULE_DAYS.map(
       (day) => `${classItems.filter((s) => s.day === day).length} JP`

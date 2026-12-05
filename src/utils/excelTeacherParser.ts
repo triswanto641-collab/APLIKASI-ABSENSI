@@ -41,7 +41,8 @@ function getFormattedOrRawCellString(
 }
 
 function normalizeTeacherClassName(raw: string): ClassName | '' {
-  const cleaned = raw.trim().toLowerCase().replace(/\s+/g, '');
+  const trimmed = raw.trim().replace(/\s+/g, ' ').slice(0, 40);
+  const cleaned = trimmed.toLowerCase().replace(/\s+/g, '');
   if (!cleaned || cleaned === '-' || cleaned.includes('lintas') || cleaned.includes('semua')) {
     return '';
   }
@@ -52,7 +53,7 @@ function normalizeTeacherClassName(raw: string): ClassName | '' {
       return cls;
     }
   }
-  return '';
+  return trimmed;
 }
 
 function parseTeacherActiveStatus(raw: string): boolean {

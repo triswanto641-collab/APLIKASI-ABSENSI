@@ -12,7 +12,7 @@ export const CLASS_LIST = [
   'Kelas 6 B',
 ] as const;
 
-export type ClassName = (typeof CLASS_LIST)[number];
+export type ClassName = string;
 
 export const MONTH_NAMES = [
   'Januari',
@@ -47,7 +47,7 @@ export const SCHOOL_LOGO_URL = '/assets/aistudio/logo_baru_sd_2_e4a73bd9.png';
 export const LOGIN_SCHOOL_LOGO_URL = '/assets/aistudio/LOGO_SEKOLAH_VERSI_3_730b6b19.png';
 export const TUT_WURI_LOGO_URL = '/assets/aistudio/Logo-Tut-Wuri-Handayani-PNG-Warna_89d0e38f.png';
 export const PEMDA_SAMBAS_LOGO_URL = '/assets/aistudio/LOGO-KABUPATEN-SAMBAS_c319ab6e.png';
-export const APP_LOGO_URL = '/assets/aistudio/Gemini_Generated_Image_1keufl1keufl1keu_19490dd8.jpeg';
+export const APP_LOGO_URL = '/logo-sinyiur.png';
 export const APP_VERSION = '2.1.0';
 export const DEVELOPER_PHOTO_URL = '/assets/aistudio/11111111111111_2b5757cb.png';
 export const SCHOOL_VISION_IMAGE_URL = '/assets/aistudio/WhatsApp_Image_2026-11-06_at_10.44.17_e048538d.jpeg';
@@ -144,7 +144,7 @@ export interface SchoolLetter {
 export const SARPRAS_SPECIAL_ROOMS = ['Ruang Guru', 'Ruang Kepala Sekolah'] as const;
 export const SARPRAS_ROOMS = [...CLASS_LIST, ...SARPRAS_SPECIAL_ROOMS] as const;
 
-export type SarprasRoom = (typeof SARPRAS_ROOMS)[number];
+export type SarprasRoom = string;
 export type SarprasCondition = 'Baik' | 'Rusak';
 
 export interface SarprasAssetItem {
@@ -406,6 +406,7 @@ export interface SchoolSettings {
   semester: 'Ganjil' | 'Genap';
   principalName: string;
   principalNip: string;
+  classList?: ClassName[];
 }
 
 export interface HomeroomTeacher {
@@ -436,6 +437,7 @@ export interface TeacherAccountItem {
   email: string;
   role: 'admin' | 'user';
   isActive: boolean;
+  assignedClass?: ClassName | '';
   notes: string;
   createdBy?: string;
   createdAtMs?: number;
@@ -474,7 +476,107 @@ export interface HolidayItem {
 }
 
 export function classToSlug(className: ClassName): string {
-  return className.toLowerCase().replace(/\s+/g, '_');
+  const safe = className
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '_')
+    .replace(/^_+|_+$/g, '');
+  return safe || 'kelas';
+}
+
+export function normalizeClassLabel(raw: string | undefined | null): string {
+  return String(raw ?? '')
+    .trim()
+    .replace(/\s+/g, ' ')
+    .slice(0, 40);
+}
+
+export function getShortClassLabel(className: string): string {
+  const clean = normalizeClassLabel(className);
+  if (!clean) return '-';
+  const stripped = clean.replace(/^kelas\s+/i, '').trim();
+  return (stripped || clean).slice(0, 26);
+}
+
+export function buildAvailableClassList(params: {
+  persistedClassList?: string[];
+  extraClasses?: Array<string | undefined | null>;
+}): ClassName[] {
+  const seen = new Set<string>();
+  const result: ClassName[] = [];
+
+  const pushUnique = (raw: string | undefined | null) => {
+    const clean = normalizeClassLabel(raw);
+    if (!clean) return;
+    const key = clean.toLowerCase();
+    if (seen.has(key)) return;
+    seen.add(key);
+    result.push(clean);
+  };
+
+  if (params.persistedClassList && params.persistedClassList.length > 0) {
+    params.persistedClassList.forEach(pushUnique);
+  }
+  if (result.length === 0) {
+    CLASS_LIST.forEach(pushUnique);
+  }
+  if (params.extraClasses) {
+    params.extraClasses.forEach(pushUnique);
+  }
+
+  return result;
+}
+
+export function getNextClassDefault(
+  sourceClass: string,
+  availableClasses: ClassName[]
+): ClassName | '' {
+  const clean = normalizeClassLabel(sourceClass);
+  const gradeMatch = /(\d+)/.exec(clean);
+  if (gradeMatch) {
+    const grade = Number(gradeMatch[1]);
+    if (grade >= 6) return '';
+    const nextGrade = grade + 1;
+    const afterNum = clean.slice(gradeMatch.index + gradeMatch[0].length).trim().toLowerCase();
+    const candidates = availableClasses.filter((cls) => {
+      const m = /(\d+)/.exec(cls);
+      return m ? Number(m[1]) === nextGrade : false;
+    });
+    if (candidates.length > 0) {
+      if (afterNum) {
+        const suffixMatch = candidates.find((cls) => {
+          const m = /(\d+)/.exec(cls);
+          const sfx = m ? cls.slice(m.index + m[0].length).trim().toLowerCase() : '';
+          return sfx === afterNum;
+        });
+        if (suffixMatch) return suffixMatch;
+      }
+      return candidates[0];
+    }
+  }
+  const idx = availableClasses.indexOf(clean);
+  if (idx >= 0 && idx < availableClasses.length - 1) {
+    return availableClasses[idx + 1];
+  }
+  return '';
+}
+
+export function parseAssignedClassFromNotes(
+  notes: string,
+  availableClasses: ClassName[]
+): ClassName | '' {
+  const raw = String(notes ?? '').trim().toLowerCase().replace(/\s+/g, ' ');
+  if (!raw) return '';
+  const sorted = [...availableClasses].sort((a, b) => b.length - a.length);
+  for (const cls of sorted) {
+    const clsLower = cls.toLowerCase();
+    const clsCompact = clsLower.replace(/\s+/g, '');
+    const rawCompact = raw.replace(/\s+/g, '');
+    if (raw.includes(clsLower) || rawCompact.includes(clsCompact)) {
+      return cls;
+    }
+  }
+  return '';
 }
 
 export function buildPromotionRecordId(academicYear: string, studentId: string): string {

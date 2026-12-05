@@ -25,6 +25,7 @@ import {
   CLASS_LIST,
   formatIndonesianDate,
   getLocalDateISO,
+  getNextClassDefault,
   SCHOOL_LOGO_URL,
   type ClassName,
   type HomeroomTeacher,
@@ -41,6 +42,7 @@ import { useToast } from './Toast';
 
 interface PromotionRecapSectionProps {
   allStudents: Student[];
+  availableClasses?: ClassName[];
   model8355ByStudent: Record<string, Model8355Entry>;
   promotionRecords: PromotionRecord[];
   settings: SchoolSettings;
@@ -68,37 +70,30 @@ function formatPercent(value: number): string {
   return `${Number.isInteger(rounded) ? rounded.toFixed(0) : rounded.toFixed(1).replace('.', ',')}%`;
 }
 
-function getDefaultTargetForClass(sourceClass: ClassName): {
+function isGrade6Class(cls: ClassName): boolean {
+  return /\b6\b/.test(cls) || /kelas\s*6/i.test(cls);
+}
+
+function getDefaultTargetForClass(
+  sourceClass: ClassName,
+  classList: ClassName[]
+): {
   defaultOutcome: PromotionOutcome;
   defaultTarget: ClassName | '';
 } {
-  switch (sourceClass) {
-    case 'Kelas 1 A':
-      return { defaultOutcome: 'naik', defaultTarget: 'Kelas 2 A' };
-    case 'Kelas 1 B':
-      return { defaultOutcome: 'naik', defaultTarget: 'Kelas 2 B' };
-    case 'Kelas 2 A':
-      return { defaultOutcome: 'naik', defaultTarget: 'Kelas 3 A' };
-    case 'Kelas 2 B':
-      return { defaultOutcome: 'naik', defaultTarget: 'Kelas 3 B' };
-    case 'Kelas 3 A':
-      return { defaultOutcome: 'naik', defaultTarget: 'Kelas 4 A' };
-    case 'Kelas 3 B':
-      return { defaultOutcome: 'naik', defaultTarget: 'Kelas 4 B' };
-    case 'Kelas 4 A':
-    case 'Kelas 4 B':
-      return { defaultOutcome: 'naik', defaultTarget: 'Kelas 5' };
-    case 'Kelas 5':
-      return { defaultOutcome: 'naik', defaultTarget: 'Kelas 6 A' };
-    case 'Kelas 6 A':
-    case 'Kelas 6 B':
-    default:
-      return { defaultOutcome: 'lulus', defaultTarget: '' };
+  if (isGrade6Class(sourceClass)) {
+    return { defaultOutcome: 'lulus', defaultTarget: '' };
   }
+  const next = getNextClassDefault(sourceClass, classList);
+  if (next) {
+    return { defaultOutcome: 'naik', defaultTarget: next };
+  }
+  return { defaultOutcome: 'lulus', defaultTarget: '' };
 }
 
 export const PromotionRecapSection: React.FC<PromotionRecapSectionProps> = ({
   allStudents,
+  availableClasses,
   model8355ByStudent,
   promotionRecords,
   settings,
@@ -111,6 +106,24 @@ export const PromotionRecapSection: React.FC<PromotionRecapSectionProps> = ({
   const { showToast } = useToast();
   const { printDocument } = usePrint();
   const todayIso = useMemo(() => getLocalDateISO(), []);
+  const classList = useMemo(() => {
+    const base =
+      availableClasses && availableClasses.length > 0 ? [...availableClasses] : [...CLASS_LIST];
+    const seen = new Set(base.map((c) => c.toLowerCase()));
+    allStudents.forEach((s) => {
+      if (s.className && !seen.has(s.className.toLowerCase())) {
+        seen.add(s.className.toLowerCase());
+        base.push(s.className);
+      }
+    });
+    promotionRecords.forEach((r) => {
+      if (r.sourceClass && !seen.has(r.sourceClass.toLowerCase())) {
+        seen.add(r.sourceClass.toLowerCase());
+        base.push(r.sourceClass);
+      }
+    });
+    return base;
+  }, [availableClasses, allStudents, promotionRecords]);
 
   const availableYears = useMemo(() => {
     const set = new Set<string>();
@@ -176,7 +189,7 @@ export const PromotionRecapSection: React.FC<PromotionRecapSectionProps> = ({
   }, [recordsInScope]);
 
   const classBreakdown = useMemo(() => {
-    return CLASS_LIST.map((cls) => {
+    return classList.map((cls) => {
       const classRecs = recordsForYear.filter((r) => r.sourceClass === cls);
       const promoted = classRecs.filter((r) => r.outcome !== 'tidak_naik').length;
       const retained = classRecs.filter((r) => r.outcome === 'tidak_naik').length;
@@ -192,7 +205,7 @@ export const PromotionRecapSection: React.FC<PromotionRecapSectionProps> = ({
         retainedPct,
       };
     });
-  }, [recordsForYear]);
+  }, [recordsForYear, classList]);
 
   const filteredDetailRecords = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -212,7 +225,7 @@ export const PromotionRecapSection: React.FC<PromotionRecapSectionProps> = ({
 
   const enterEditModeForClass = (cls: ClassName) => {
     if (!isAdmin) return;
-    const { defaultOutcome, defaultTarget } = getDefaultTargetForClass(cls);
+    const { defaultOutcome, defaultTarget } = getDefaultTargetForClass(cls, classList);
     const existingByStudentId = new Map<string, PromotionRecord>();
     recordsForYear
       .filter((r) => r.sourceClass === cls)
@@ -270,7 +283,7 @@ export const PromotionRecapSection: React.FC<PromotionRecapSectionProps> = ({
 
   const handleSetAllEditOutcome = (outcome: PromotionOutcome) => {
     const targetCls =
-      selectedClass !== 'ALL' ? getDefaultTargetForClass(selectedClass).defaultTarget : '';
+      selectedClass !== 'ALL' ? getDefaultTargetForClass(selectedClass, classList).defaultTarget : '';
     setEditRows((prev) =>
       prev.map((row) => ({
         ...row,
@@ -301,7 +314,7 @@ export const PromotionRecapSection: React.FC<PromotionRecapSectionProps> = ({
             ? selectedClass
             : row.outcome === 'lulus'
             ? ''
-            : row.targetClass || getDefaultTargetForClass(selectedClass).defaultTarget,
+            : row.targetClass || getDefaultTargetForClass(selectedClass, classList).defaultTarget,
         outcome: row.outcome,
         notes: row.notes,
       }));
@@ -560,7 +573,7 @@ export const PromotionRecapSection: React.FC<PromotionRecapSectionProps> = ({
               className="h-10 w-full rounded-lg border border-slate-200 bg-white px-3 text-sm font-medium text-slate-800 outline-none focus:border-navy-900"
             >
               <option value="ALL">Semua Kelas ({recordsForYear.length} tercatat)</option>
-              {CLASS_LIST.map((cls) => {
+              {classList.map((cls) => {
                 const count = recordsForYear.filter((r) => r.sourceClass === cls).length;
                 return (
                   <option key={cls} value={cls}>
@@ -622,15 +635,11 @@ export const PromotionRecapSection: React.FC<PromotionRecapSectionProps> = ({
               <button
                 type="button"
                 onClick={() =>
-                  handleSetAllEditOutcome(
-                    selectedClass === 'Kelas 6 A' || selectedClass === 'Kelas 6 B'
-                      ? 'lulus'
-                      : 'naik'
-                  )
+                  handleSetAllEditOutcome(isGrade6Class(selectedClass) ? 'lulus' : 'naik')
                 }
                 className="rounded-lg border border-emerald-200 bg-emerald-50 px-2.5 py-1.5 text-xs font-semibold text-emerald-800 hover:bg-emerald-100"
               >
-                Semua {selectedClass === 'Kelas 6 A' || selectedClass === 'Kelas 6 B' ? 'Lulus' : 'Naik Kelas'}
+                Semua {isGrade6Class(selectedClass) ? 'Lulus' : 'Naik Kelas'}
               </button>
               <button
                 type="button"
@@ -651,7 +660,7 @@ export const PromotionRecapSection: React.FC<PromotionRecapSectionProps> = ({
 
           <div className="mt-4 max-h-96 divide-y divide-slate-100 overflow-y-auto rounded-xl border border-slate-200">
             {editRows.map((row, idx) => {
-              const isGrade6 = selectedClass === 'Kelas 6 A' || selectedClass === 'Kelas 6 B';
+              const isGrade6 = isGrade6Class(selectedClass);
               return (
                 <div
                   key={row.studentId}
@@ -672,7 +681,7 @@ export const PromotionRecapSection: React.FC<PromotionRecapSectionProps> = ({
                       value={row.outcome}
                       onChange={(e) => {
                         const nextOutcome = e.target.value as PromotionOutcome;
-                        const def = getDefaultTargetForClass(selectedClass);
+                        const def = getDefaultTargetForClass(selectedClass, classList);
                         setEditRows((prev) =>
                           prev.map((item) =>
                             item.studentId === row.studentId
@@ -716,7 +725,7 @@ export const PromotionRecapSection: React.FC<PromotionRecapSectionProps> = ({
                         }}
                         className="h-9 rounded-lg border border-slate-200 bg-white px-2 text-xs font-medium text-slate-700 outline-none focus:border-navy-900"
                       >
-                        {CLASS_LIST.map((cls) => (
+                        {classList.map((cls) => (
                           <option key={cls} value={cls}>
                             → {cls}
                           </option>

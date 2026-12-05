@@ -34,6 +34,7 @@ import {
   CLASS_LIST,
   formatIndonesianDate,
   getLocalDateISO,
+  getNextClassDefault,
   SCHOOL_LOGO_URL,
   type ClassName,
   type HomeroomTeacher,
@@ -51,6 +52,7 @@ import { useToast } from './Toast';
 
 interface MasterStudentsViewProps {
   allStudents: Student[];
+  availableClasses?: ClassName[];
   model8355ByStudent: Record<string, Model8355Entry>;
   promotionRecords: PromotionRecord[];
   settings: SchoolSettings;
@@ -71,37 +73,27 @@ const RELIGION_OPTIONS = [
 
 const STATUS_OPTIONS = ['Aktif', 'Mutasi Keluar', 'Lulus', 'Keluar'] as const;
 
-function getDefaultPromotionTarget(sourceClass: ClassName): {
+function getDefaultPromotionTarget(
+  sourceClass: ClassName,
+  classList: ClassName[]
+): {
   mode: 'promote' | 'graduate';
   targetClass: ClassName;
 } {
-  switch (sourceClass) {
-    case 'Kelas 1 A':
-      return { mode: 'promote', targetClass: 'Kelas 2 A' };
-    case 'Kelas 1 B':
-      return { mode: 'promote', targetClass: 'Kelas 2 B' };
-    case 'Kelas 2 A':
-      return { mode: 'promote', targetClass: 'Kelas 3 A' };
-    case 'Kelas 2 B':
-      return { mode: 'promote', targetClass: 'Kelas 3 B' };
-    case 'Kelas 3 A':
-      return { mode: 'promote', targetClass: 'Kelas 4 A' };
-    case 'Kelas 3 B':
-      return { mode: 'promote', targetClass: 'Kelas 4 B' };
-    case 'Kelas 4 A':
-    case 'Kelas 4 B':
-      return { mode: 'promote', targetClass: 'Kelas 5' };
-    case 'Kelas 5':
-      return { mode: 'promote', targetClass: 'Kelas 6 A' };
-    case 'Kelas 6 A':
-    case 'Kelas 6 B':
-    default:
-      return { mode: 'graduate', targetClass: sourceClass };
+  const isGrade6 = /\b6\b/.test(sourceClass) || /kelas\s*6/i.test(sourceClass);
+  if (isGrade6) {
+    return { mode: 'graduate', targetClass: sourceClass };
   }
+  const next = getNextClassDefault(sourceClass, classList);
+  if (next) {
+    return { mode: 'promote', targetClass: next };
+  }
+  return { mode: 'graduate', targetClass: sourceClass };
 }
 
 export const MasterStudentsView: React.FC<MasterStudentsViewProps> = ({
   allStudents,
+  availableClasses,
   model8355ByStudent,
   promotionRecords,
   settings,
@@ -110,6 +102,18 @@ export const MasterStudentsView: React.FC<MasterStudentsViewProps> = ({
   recorderName = 'Guru / Admin',
   uid,
 }) => {
+  const classList = useMemo(() => {
+    const base =
+      availableClasses && availableClasses.length > 0 ? [...availableClasses] : [...CLASS_LIST];
+    const seen = new Set(base.map((c) => c.toLowerCase()));
+    allStudents.forEach((s) => {
+      if (s.className && !seen.has(s.className.toLowerCase())) {
+        seen.add(s.className.toLowerCase());
+        base.push(s.className);
+      }
+    });
+    return base;
+  }, [availableClasses, allStudents]);
   const { showToast } = useToast();
   const { printDocument } = usePrint();
   const excelInputRef = useRef<HTMLInputElement | null>(null);
@@ -195,9 +199,9 @@ export const MasterStudentsView: React.FC<MasterStudentsViewProps> = ({
 
   const classOrderMap = useMemo(() => {
     const map = new Map<ClassName, number>();
-    CLASS_LIST.forEach((c, idx) => map.set(c, idx));
+    classList.forEach((c, idx) => map.set(c, idx));
     return map;
-  }, []);
+  }, [classList]);
 
   const filteredStudents = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -241,7 +245,7 @@ export const MasterStudentsView: React.FC<MasterStudentsViewProps> = ({
   }, [allStudents, promoSourceClass]);
 
   const applyPromotionSourceClass = (sourceCls: ClassName) => {
-    const def = getDefaultPromotionTarget(sourceCls);
+    const def = getDefaultPromotionTarget(sourceCls, classList);
     setPromoSourceClass(sourceCls);
     setPromoMode(def.mode);
     setPromoTargetClass(def.targetClass);
@@ -267,9 +271,9 @@ export const MasterStudentsView: React.FC<MasterStudentsViewProps> = ({
       initialClassOverride ||
       (classFilter !== 'ALL'
         ? classFilter
-        : [...CLASS_LIST]
+        : [...classList]
             .reverse()
-            .find((cls) => allStudents.some((s) => s.className === cls)) || CLASS_LIST[0]);
+            .find((cls) => allStudents.some((s) => s.className === cls)) || classList[0]);
     applyPromotionSourceClass(initialSource);
     setPromoOpen(true);
   };
@@ -428,7 +432,7 @@ export const MasterStudentsView: React.FC<MasterStudentsViewProps> = ({
   const openAddModal = () => {
     if (!isAdmin) return;
     setEditingStudent(null);
-    setFormClassName(classFilter !== 'ALL' ? classFilter : CLASS_LIST[0]);
+    setFormClassName(classFilter !== 'ALL' ? classFilter : classList[0]);
     setFormNis('');
     setFormNisn('');
     setFormName('');
@@ -983,7 +987,7 @@ export const MasterStudentsView: React.FC<MasterStudentsViewProps> = ({
                 className="h-10 rounded-lg border border-slate-200 bg-white px-3 text-sm text-slate-700 outline-none focus:border-navy-900"
               >
                 <option value="ALL">Semua Kelas ({allStudents.length})</option>
-                {CLASS_LIST.map((cls) => (
+                {classList.map((cls) => (
                   <option key={cls} value={cls}>
                     {cls} ({allStudents.filter((s) => s.className === cls).length})
                   </option>
@@ -1015,6 +1019,7 @@ export const MasterStudentsView: React.FC<MasterStudentsViewProps> = ({
       {activeSubView === 'promotion-recap' ? (
         <PromotionRecapSection
           allStudents={allStudents}
+          availableClasses={classList}
           model8355ByStudent={model8355ByStudent}
           promotionRecords={promotionRecords}
           settings={settings}
@@ -1278,7 +1283,7 @@ export const MasterStudentsView: React.FC<MasterStudentsViewProps> = ({
                     onChange={(e) => setFormClassName(e.target.value as ClassName)}
                     className="h-10 w-full rounded-lg border border-slate-200 bg-white px-3 text-sm text-slate-900 outline-none focus:border-navy-900"
                   >
-                    {CLASS_LIST.map((cls) => (
+                    {classList.map((cls) => (
                       <option key={cls} value={cls}>
                         {cls}
                       </option>
@@ -1648,7 +1653,7 @@ export const MasterStudentsView: React.FC<MasterStudentsViewProps> = ({
                     onChange={(e) => applyPromotionSourceClass(e.target.value as ClassName)}
                     className="h-10 w-full rounded-lg border border-slate-200 bg-white px-3 text-sm font-medium text-slate-900 outline-none focus:border-navy-900"
                   >
-                    {CLASS_LIST.map((cls) => {
+                    {classList.map((cls) => {
                       const count = allStudents.filter((s) => s.className === cls).length;
                       return (
                         <option key={cls} value={cls}>
@@ -1689,7 +1694,7 @@ export const MasterStudentsView: React.FC<MasterStudentsViewProps> = ({
                         }}
                         className="h-10 min-w-[140px] flex-1 rounded-lg border border-slate-200 bg-white px-3 text-sm font-semibold text-emerald-800 outline-none focus:border-navy-900"
                       >
-                        {CLASS_LIST.map((cls) => (
+                        {classList.map((cls) => (
                           <option key={cls} value={cls} disabled={cls === promoSourceClass}>
                             {cls} ({allStudents.filter((s) => s.className === cls).length} siswa)
                           </option>
@@ -1915,7 +1920,7 @@ export const MasterStudentsView: React.FC<MasterStudentsViewProps> = ({
                   onChange={(e) => setImportTargetClass(e.target.value as ClassName)}
                   className="h-10 w-full rounded-lg border border-slate-200 bg-white px-3 text-sm font-medium text-slate-900 outline-none focus:border-navy-900"
                 >
-                  {CLASS_LIST.map((cls) => (
+                  {classList.map((cls) => (
                     <option key={cls} value={cls}>
                       {cls} ({allStudents.filter((s) => s.className === cls).length} siswa)
                     </option>

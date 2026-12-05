@@ -19,13 +19,16 @@ import * as XLSX from 'xlsx';
 import {
   createTeacherInFirestore,
   deleteTeacherInFirestore,
+  ensureClassInSchoolSettings,
   importTeachersBatch,
+  renameClassInFirestore,
   updateTeacherInFirestore,
 } from '../services/firestoreService';
 import {
   CLASS_LIST,
   formatIndonesianDate,
   getLocalDateISO,
+  normalizeClassLabel,
   SCHOOL_LOGO_URL,
   type ClassName,
   type SchoolSettings,
@@ -38,6 +41,8 @@ import { useToast } from './Toast';
 
 interface MasterPtkViewProps {
   teachersList: TeacherItem[];
+  availableClasses?: ClassName[];
+  hasExistingSettings?: boolean;
   settings: SchoolSettings;
   isAdmin: boolean;
   uid: string;
@@ -75,10 +80,16 @@ function isTendikPosition(position: string): boolean {
 
 export const MasterPtkView: React.FC<MasterPtkViewProps> = ({
   teachersList,
+  availableClasses,
+  hasExistingSettings = false,
   settings,
   isAdmin,
   uid,
 }) => {
+  const classList = useMemo(
+    () => (availableClasses && availableClasses.length > 0 ? availableClasses : [...CLASS_LIST]),
+    [availableClasses]
+  );
   const { showToast } = useToast();
   const { printDocument } = usePrint();
   const excelInputRef = useRef<HTMLInputElement | null>(null);
@@ -96,6 +107,8 @@ export const MasterPtkView: React.FC<MasterPtkViewProps> = ({
   const [positionInput, setPositionInput] = useState<string>('Guru Kelas');
   const [subjectInput, setSubjectInput] = useState('');
   const [assignedClassInput, setAssignedClassInput] = useState<ClassName | ''>('');
+  const [originalAssignedClass, setOriginalAssignedClass] = useState<ClassName | ''>('');
+  const [cascadeRename, setCascadeRename] = useState(true);
   const [activeInput, setActiveInput] = useState(true);
   const [saving, setSaving] = useState(false);
 
@@ -152,6 +165,8 @@ export const MasterPtkView: React.FC<MasterPtkViewProps> = ({
     setPositionInput('Guru Kelas');
     setSubjectInput('');
     setAssignedClassInput('');
+    setOriginalAssignedClass('');
+    setCascadeRename(true);
     setActiveInput(true);
     setModalOpen(true);
   };
@@ -164,6 +179,8 @@ export const MasterPtkView: React.FC<MasterPtkViewProps> = ({
     setPositionInput(item.position || 'Guru Kelas');
     setSubjectInput(item.subject);
     setAssignedClassInput(item.assignedClass);
+    setOriginalAssignedClass(item.assignedClass);
+    setCascadeRename(true);
     setActiveInput(item.isActive);
     setModalOpen(true);
   };
@@ -176,6 +193,20 @@ export const MasterPtkView: React.FC<MasterPtkViewProps> = ({
       showToast('Nama lengkap PTK wajib diisi.', 'error');
       return;
     }
+    const cleanAssignedClass = normalizeClassLabel(assignedClassInput);
+    const oldCleanClass = normalizeClassLabel(originalAssignedClass);
+    const shouldCascadeRename = Boolean(
+      editingId &&
+        cascadeRename &&
+        oldCleanClass &&
+        cleanAssignedClass &&
+        oldCleanClass !== cleanAssignedClass
+    );
+    const isNewCustomClass = Boolean(
+      cleanAssignedClass &&
+        !classList.some((c) => c.toLowerCase() === cleanAssignedClass.toLowerCase())
+    );
+
     setSaving(true);
     try {
       if (editingId) {
@@ -185,21 +216,54 @@ export const MasterPtkView: React.FC<MasterPtkViewProps> = ({
           nip: nipInput.trim(),
           position: positionInput.trim() || 'Guru Kelas',
           subject: subjectInput.trim(),
-          assignedClass: assignedClassInput,
+          assignedClass: cleanAssignedClass,
           isActive: activeInput,
           uid,
         });
-        showToast(`Data PTK "${cleanName}" berhasil diperbarui.`, 'success');
+        if (shouldCascadeRename) {
+          const res = await renameClassInFirestore({
+            oldClassName: oldCleanClass,
+            newClassName: cleanAssignedClass,
+            currentClassList: classList,
+            settings,
+            hasExistingSettings,
+            uid,
+          });
+          showToast(
+            `Data PTK "${cleanName}" diperbarui & kelas "${oldCleanClass}" → "${cleanAssignedClass}" disinkronkan (${res.updatedDocs} data terkait).`,
+            'success'
+          );
+        } else {
+          if (isNewCustomClass) {
+            await ensureClassInSchoolSettings({
+              className: cleanAssignedClass,
+              currentClassList: classList,
+              settings,
+              hasExistingSettings,
+              uid,
+            });
+          }
+          showToast(`Data PTK "${cleanName}" berhasil diperbarui.`, 'success');
+        }
       } else {
         await createTeacherInFirestore({
           name: cleanName,
           nip: nipInput.trim(),
           position: positionInput.trim() || 'Guru Kelas',
           subject: subjectInput.trim(),
-          assignedClass: assignedClassInput,
+          assignedClass: cleanAssignedClass,
           isActive: activeInput,
           uid,
         });
+        if (isNewCustomClass) {
+          await ensureClassInSchoolSettings({
+            className: cleanAssignedClass,
+            currentClassList: classList,
+            settings,
+            hasExistingSettings,
+            uid,
+          });
+        }
         showToast(`PTK "${cleanName}" berhasil ditambahkan ke database.`, 'success');
       }
       setModalOpen(false);
@@ -327,6 +391,26 @@ export const MasterPtkView: React.FC<MasterPtkViewProps> = ({
               existingTeachers: teachersList,
               uid,
             });
+            const uniqueNewClasses = Array.from(
+              new Set(
+                rows
+                  .map((r) => normalizeClassLabel(r.assignedClass))
+                  .filter(
+                    (c) =>
+                      Boolean(c) &&
+                      !classList.some((existing) => existing.toLowerCase() === c.toLowerCase())
+                  )
+              )
+            );
+            for (const customCls of uniqueNewClasses) {
+              await ensureClassInSchoolSettings({
+                className: customCls,
+                currentClassList: classList,
+                settings,
+                hasExistingSettings,
+                uid,
+              });
+            }
             showToast(
               `Impor PTK selesai: ${res.createdCount} ditambah, ${res.updatedCount} diperbarui.`,
               'success'
@@ -546,7 +630,7 @@ export const MasterPtkView: React.FC<MasterPtkViewProps> = ({
           </p>
           <span className="inline-flex items-center gap-1.5 text-xs text-slate-500">
             <UserCheck className="h-3.5 w-3.5 text-emerald-600" />
-            Terhubung otomatis dengan Guru Piket &amp; Pengaturan Sekolah
+            Terhubung otomatis ke Buku Induk, Absensi, Kasus, Perpustakaan &amp; Akun Guru
           </span>
         </div>
 
@@ -741,20 +825,68 @@ export const MasterPtkView: React.FC<MasterPtkViewProps> = ({
                   <label className="mb-1 block text-xs font-semibold text-slate-700">
                     Rombel Tugas
                   </label>
-                  <select
-                    value={assignedClassInput}
-                    onChange={(e) => setAssignedClassInput(e.target.value as ClassName | '')}
-                    className="h-10 w-full rounded-lg border border-slate-200 bg-white px-3 text-sm text-slate-900 outline-none focus:border-navy-900"
-                  >
-                    <option value="">Lintas Kelas / Non-Rombel</option>
-                    {CLASS_LIST.map((cls) => (
-                      <option key={cls} value={cls}>
-                        {cls}
-                      </option>
-                    ))}
-                  </select>
+                  <div className="space-y-2">
+                    <select
+                      aria-label="Pilih Rombel Tugas cepat"
+                      value={
+                        assignedClassInput === ''
+                          ? ''
+                          : classList.includes(assignedClassInput)
+                          ? assignedClassInput
+                          : '__MANUAL__'
+                      }
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        if (val === '__MANUAL__') {
+                          if (!assignedClassInput) setAssignedClassInput('');
+                        } else {
+                          setAssignedClassInput(val as ClassName | '');
+                        }
+                      }}
+                      className="h-10 w-full rounded-lg border border-slate-200 bg-white px-3 text-sm text-slate-900 outline-none focus:border-navy-900"
+                    >
+                      <option value="">Lintas Kelas / Non-Rombel</option>
+                      {classList.map((cls) => (
+                        <option key={cls} value={cls}>
+                          {cls}
+                        </option>
+                      ))}
+                      {assignedClassInput !== '' && !classList.includes(assignedClassInput) && (
+                        <option value="__MANUAL__">Custom: {assignedClassInput}</option>
+                      )}
+                    </select>
+                    <input
+                      type="text"
+                      maxLength={40}
+                      value={assignedClassInput}
+                      onChange={(e) => setAssignedClassInput(e.target.value)}
+                      placeholder="Atau ketik / ubah nama kelas manual (misal: Kelas 1 C)"
+                      className="h-9 w-full rounded-lg border border-slate-200 px-3 text-xs text-slate-900 placeholder:text-slate-400 outline-none focus:border-navy-900"
+                    />
+                  </div>
                 </div>
               </div>
+
+              {editingId &&
+                normalizeClassLabel(originalAssignedClass) &&
+                normalizeClassLabel(assignedClassInput) &&
+                normalizeClassLabel(assignedClassInput) !==
+                  normalizeClassLabel(originalAssignedClass) && (
+                  <label className="flex cursor-pointer items-start gap-2.5 rounded-lg border border-sky-200 bg-sky-50/80 px-3 py-2.5 text-xs text-sky-950">
+                    <input
+                      type="checkbox"
+                      checked={cascadeRename}
+                      onChange={(e) => setCascadeRename(e.target.checked)}
+                      className="mt-0.5 h-4 w-4 rounded border-sky-400 text-navy-900"
+                    />
+                    <span>
+                      Sinkronkan perubahan nama kelas{' '}
+                      <strong>{normalizeClassLabel(originalAssignedClass)}</strong> →{' '}
+                      <strong>{normalizeClassLabel(assignedClassInput)}</strong> ke Buku Induk Siswa,
+                      Administrasi Kelas, Absensi, Buku Kasus, Perpustakaan, Jadwal &amp; Akun Guru
+                    </span>
+                  </label>
+                )}
 
               <label className="flex cursor-pointer items-center gap-2.5 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2.5 text-sm text-slate-700">
                 <input

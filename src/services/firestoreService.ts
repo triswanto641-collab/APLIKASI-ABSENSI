@@ -26,6 +26,8 @@ import {
   LETTER_TYPES,
   LIBRARY_BOOK_CATEGORIES,
   LIBRARY_CONDITION_OPTIONS,
+  normalizeClassLabel,
+  SARPRAS_SPECIAL_ROOMS,
   SCHEDULE_DAYS,
   SARPRAS_ROOMS,
   SCHOOL_ID,
@@ -101,8 +103,7 @@ export async function ensureUserProfile(user: User): Promise<UserProfile> {
       lastLoginAt: serverTimestamp(),
     });
 
-    const resolvedRole: 'admin' | 'user' =
-      isExplicitAdmin || existing.role === 'admin' ? 'admin' : 'user';
+    const resolvedRole: 'admin' | 'user' = isExplicitAdmin ? 'admin' : 'user';
 
     return {
       uid: user.uid,
@@ -126,9 +127,10 @@ export async function saveSchoolSettingsAndTeachers(params: {
   hasExistingSettings: boolean;
   teachers: Record<ClassName, { name: string; nip: string }>;
   existingTeacherClasses: Set<ClassName>;
+  classes?: ClassName[];
   uid: string;
 }): Promise<void> {
-  const { settings, hasExistingSettings, teachers, existingTeacherClasses, uid } = params;
+  const { settings, hasExistingSettings, teachers, existingTeacherClasses, classes, uid } = params;
   const batch = writeBatch(db);
   const settingsRef = doc(db, 'school_settings', 'main');
 
@@ -153,7 +155,8 @@ export async function saveSchoolSettingsAndTeachers(params: {
     });
   }
 
-  CLASS_LIST.forEach((cls) => {
+  const targetClasses = classes && classes.length > 0 ? classes : [...CLASS_LIST];
+  targetClasses.forEach((cls) => {
     const slug = classToSlug(cls);
     const tRef = doc(db, 'homeroom_teachers', slug);
     const tData = teachers[cls] || { name: '', nip: '' };
@@ -218,12 +221,14 @@ export async function saveSchoolSettingsOnly(params: {
 export async function saveHomeroomTeachersOnly(params: {
   teachers: Record<ClassName, { name: string; nip: string }>;
   existingTeacherClasses: Set<ClassName>;
+  classes?: ClassName[];
   uid: string;
 }): Promise<void> {
-  const { teachers, existingTeacherClasses, uid } = params;
+  const { teachers, existingTeacherClasses, classes, uid } = params;
   const batch = writeBatch(db);
+  const targetClasses = classes && classes.length > 0 ? classes : [...CLASS_LIST];
 
-  CLASS_LIST.forEach((cls) => {
+  targetClasses.forEach((cls) => {
     const slug = classToSlug(cls);
     const tRef = doc(db, 'homeroom_teachers', slug);
     const tData = teachers[cls] || { name: '', nip: '' };
@@ -502,9 +507,18 @@ export async function migrateLegacyLocalStorageToFirestore(params: {
   const parsed = JSON.parse(params.rawJson);
   const { uid, hasExistingSettings, existingTeacherClasses } = params;
 
+  const legacyClassKeys = Array.from(
+    new Set<ClassName>([
+      ...CLASS_LIST,
+      ...Object.keys(parsed.settings?.homeroomTeachers || {}).map((c) => normalizeClassLabel(c)).filter(Boolean),
+      ...Object.keys(parsed.students || {}).map((c) => normalizeClassLabel(c)).filter(Boolean),
+      ...Object.keys(parsed.attendance || {}).map((c) => normalizeClassLabel(c)).filter(Boolean),
+    ])
+  );
+
   if (parsed.settings) {
     const teachersObj = {} as Record<ClassName, { name: string; nip: string }>;
-    CLASS_LIST.forEach((cls) => {
+    legacyClassKeys.forEach((cls) => {
       const t = parsed.settings?.homeroomTeachers?.[cls];
       teachersObj[cls] = {
         name: clampStr(t?.name, 120),
@@ -526,6 +540,7 @@ export async function migrateLegacyLocalStorageToFirestore(params: {
       hasExistingSettings,
       teachers: teachersObj,
       existingTeacherClasses,
+      classes: legacyClassKeys,
       uid,
     });
   }
@@ -534,7 +549,7 @@ export async function migrateLegacyLocalStorageToFirestore(params: {
   const studentOps: Array<(batch: ReturnType<typeof writeBatch>) => void> = [];
   let studentCount = 0;
 
-  CLASS_LIST.forEach((cls) => {
+  legacyClassKeys.forEach((cls) => {
     const list = Array.isArray(parsed.students?.[cls]) ? parsed.students[cls] : [];
     list.forEach((stu: { id?: string; nis?: string; nisn?: string; name?: string }, idx: number) => {
       const newId = generateSafeId('stu');
@@ -565,7 +580,7 @@ export async function migrateLegacyLocalStorageToFirestore(params: {
   const attOps: Array<(batch: ReturnType<typeof writeBatch>) => void> = [];
   let attendanceCount = 0;
 
-  CLASS_LIST.forEach((cls) => {
+  legacyClassKeys.forEach((cls) => {
     const classAtt = parsed.attendance?.[cls];
     if (!classAtt || typeof classAtt !== 'object') return;
     Object.entries(classAtt).forEach(([dateStr, dayMap]) => {
@@ -887,9 +902,7 @@ export async function deleteAnnouncementInFirestore(announcementId: string): Pro
 }
 
 function normalizeOptionalClassName(raw: string | undefined | null): ClassName | '' {
-  const trimmed = String(raw ?? '').trim();
-  if (!trimmed) return '';
-  return (CLASS_LIST as readonly string[]).includes(trimmed) ? (trimmed as ClassName) : '';
+  return normalizeClassLabel(raw);
 }
 
 function clampDateIso(raw: string | undefined | null): string {
@@ -1266,10 +1279,13 @@ export async function promoteStudentsBatchInFirestore(params: {
   // mode === 'promote'
   const movingIds = new Set(items.map((item) => item.student.id));
   const nextOrderByClass = new Map<ClassName, number>();
-  CLASS_LIST.forEach((cls) => {
-    const remaining = allStudents.filter((s) => s.className === cls && !movingIds.has(s.id));
-    const maxIdx = remaining.reduce((max, s) => Math.max(max, (s.orderIndex || 0) + 1), 0);
-    nextOrderByClass.set(cls, maxIdx);
+  allStudents.forEach((s) => {
+    if (movingIds.has(s.id)) return;
+    const prevMax = nextOrderByClass.get(s.className) ?? 0;
+    const candidate = Math.max(0, (s.orderIndex || 0) + 1);
+    if (candidate > prevMax) {
+      nextOrderByClass.set(s.className, candidate);
+    }
   });
 
   const studentOps: Array<(batch: ReturnType<typeof writeBatch>) => void> = [];
@@ -1333,9 +1349,7 @@ function normalizeScheduleDay(raw: string | undefined | null): ScheduleDay {
 }
 
 function normalizeClassNameStrict(raw: string | undefined | null): ClassName {
-  return (CLASS_LIST as readonly string[]).includes(String(raw ?? '').trim())
-    ? (String(raw).trim() as ClassName)
-    : CLASS_LIST[0];
+  return normalizeClassLabel(raw) || CLASS_LIST[0];
 }
 
 function clampPeriodNumber(raw: number | undefined | null): number {
@@ -1523,8 +1537,7 @@ export async function saveClassSemesterSchedulesInFirestore(params: {
 }
 
 function normalizeAssignedClass(raw: string | undefined | null): ClassName | '' {
-  const trimmed = clampStr(raw, 30);
-  return (CLASS_LIST as readonly string[]).includes(trimmed) ? (trimmed as ClassName) : '';
+  return normalizeClassLabel(raw);
 }
 
 export async function createTeacherInFirestore(params: {
@@ -1698,6 +1711,7 @@ export async function createTeacherAccountInFirestore(params: {
   email: string;
   role: 'admin' | 'user';
   isActive: boolean;
+  assignedClass?: ClassName | '';
   notes: string;
   uid: string;
 }): Promise<string> {
@@ -1711,6 +1725,7 @@ export async function createTeacherAccountInFirestore(params: {
       email: cleanEmail,
       role: params.role === 'admin' ? 'admin' : 'user',
       isActive: Boolean(params.isActive),
+      assignedClass: normalizeAssignedClass(params.assignedClass),
       notes: clampStr(params.notes, 150),
       createdBy: params.uid,
       createdAt: serverTimestamp(),
@@ -1729,6 +1744,7 @@ export async function updateTeacherAccountInFirestore(params: {
   email: string;
   role: 'admin' | 'user';
   isActive: boolean;
+  assignedClass?: ClassName | '';
   notes: string;
   uid: string;
 }): Promise<void> {
@@ -1740,6 +1756,7 @@ export async function updateTeacherAccountInFirestore(params: {
       email: cleanEmail,
       role: params.role === 'admin' ? 'admin' : 'user',
       isActive: Boolean(params.isActive),
+      assignedClass: normalizeAssignedClass(params.assignedClass),
       notes: clampStr(params.notes, 150),
       updatedBy: params.uid,
       updatedAt: serverTimestamp(),
@@ -1796,9 +1813,11 @@ export async function updateSignedInUserRoleInFirestore(params: {
 
 
 function normalizeSarprasRoom(raw: string): SarprasRoom {
-  return (SARPRAS_ROOMS as readonly string[]).includes(raw)
-    ? (raw as SarprasRoom)
-    : SARPRAS_ROOMS[0];
+  const clean = clampStr(raw, 60);
+  if ((SARPRAS_SPECIAL_ROOMS as readonly string[]).includes(clean)) {
+    return clean;
+  }
+  return normalizeClassLabel(clean) || SARPRAS_ROOMS[0];
 }
 
 function normalizeSarprasQuantity(val: number): number {
@@ -2347,10 +2366,9 @@ export async function savePromotionRecordsBatchInFirestore(params: {
         : entry.outcome === 'tidak_naik'
         ? 'tidak_naik'
         : 'naik';
-    const safeTargetClass: ClassName | '' =
-      entry.targetClass && (CLASS_LIST as readonly string[]).includes(entry.targetClass)
-        ? entry.targetClass
-        : '';
+    const safeTargetClass: ClassName | '' = entry.targetClass
+      ? normalizeClassLabel(entry.targetClass)
+      : '';
 
     const updatePayload = {
       schoolId: SCHOOL_ID,
@@ -2846,6 +2864,347 @@ export async function deleteModulArchiveInFirestore(archiveId: string): Promise<
   } catch (error) {
     handleFirestoreError(error, OperationType.DELETE, path);
   }
+}
+
+export async function ensureClassInSchoolSettings(params: {
+  className: ClassName;
+  currentClassList: ClassName[];
+  settings: SchoolSettings;
+  hasExistingSettings: boolean;
+  uid: string;
+}): Promise<void> {
+  const clean = normalizeClassLabel(params.className);
+  if (!clean) return;
+  const baseList =
+    params.currentClassList.length > 0 ? [...params.currentClassList] : [...CLASS_LIST];
+  if (baseList.some((c) => c.toLowerCase() === clean.toLowerCase())) return;
+  const nextList = [...baseList, clean].slice(0, 40);
+  const settingsRef = doc(db, 'school_settings', 'main');
+  try {
+    if (params.hasExistingSettings) {
+      await updateDoc(settingsRef, {
+        classList: nextList,
+        updatedBy: params.uid,
+        updatedAt: serverTimestamp(),
+      });
+    } else {
+      await setDoc(settingsRef, {
+        schoolId: SCHOOL_ID,
+        schoolName: clampStr(params.settings.schoolName, 150) || 'SD Negeri',
+        schoolAddress: clampStr(params.settings.schoolAddress, 250),
+        city: clampStr(params.settings.city, 100) || 'Jakarta',
+        academicYear: clampStr(params.settings.academicYear, 30) || '2026/2027',
+        semester: params.settings.semester === 'Genap' ? 'Genap' : 'Ganjil',
+        principalName: clampStr(params.settings.principalName, 120),
+        principalNip: clampStr(params.settings.principalNip, 40),
+        classList: nextList,
+        updatedBy: params.uid,
+        updatedAt: serverTimestamp(),
+      });
+    }
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, 'school_settings/main');
+  }
+}
+
+export async function renameClassInFirestore(params: {
+  oldClassName: ClassName;
+  newClassName: ClassName;
+  currentClassList: ClassName[];
+  settings: SchoolSettings;
+  hasExistingSettings: boolean;
+  uid: string;
+}): Promise<{ updatedDocs: number }> {
+  const oldCls = normalizeClassLabel(params.oldClassName);
+  const newCls = normalizeClassLabel(params.newClassName);
+  if (!oldCls || !newCls || oldCls === newCls) {
+    return { updatedDocs: 0 };
+  }
+
+  let updatedDocs = 0;
+
+  const [
+    stuSnap,
+    attSnap,
+    caseSnap,
+    promoSnap,
+    schSnap,
+    sarprasSnap,
+    teachersSnap,
+    accSnap,
+    loansSnap,
+    homeroomSnap,
+  ] = await Promise.all([
+    getDocs(query(collection(db, 'students'), where('schoolId', '==', SCHOOL_ID))),
+    getDocs(query(collection(db, 'attendance'), where('schoolId', '==', SCHOOL_ID))),
+    getDocs(query(collection(db, 'student_cases'), where('schoolId', '==', SCHOOL_ID))),
+    getDocs(query(collection(db, 'promotion_records'), where('schoolId', '==', SCHOOL_ID))),
+    getDocs(query(collection(db, 'lesson_schedules'), where('schoolId', '==', SCHOOL_ID))),
+    getDocs(query(collection(db, 'sarpras_assets'), where('schoolId', '==', SCHOOL_ID))),
+    getDocs(query(collection(db, 'teachers'), where('schoolId', '==', SCHOOL_ID))),
+    getDocs(query(collection(db, 'teacher_accounts'), where('schoolId', '==', SCHOOL_ID))),
+    getDocs(query(collection(db, 'library_loans'), where('schoolId', '==', SCHOOL_ID))),
+    getDocs(query(collection(db, 'homeroom_teachers'), where('schoolId', '==', SCHOOL_ID))),
+  ]);
+
+  const stuOps: Array<(batch: ReturnType<typeof writeBatch>) => void> = [];
+  stuSnap.forEach((d) => {
+    if (normalizeClassLabel(String(d.data().className || '')) === oldCls) {
+      updatedDocs++;
+      stuOps.push((b) =>
+        b.update(d.ref, {
+          className: newCls,
+          updatedBy: params.uid,
+          updatedAt: serverTimestamp(),
+        })
+      );
+    }
+  });
+  if (stuOps.length > 0) await commitBatchedOperations(stuOps, 'students', 10);
+
+  const attOps: Array<(batch: ReturnType<typeof writeBatch>) => void> = [];
+  attSnap.forEach((d) => {
+    if (normalizeClassLabel(String(d.data().className || '')) === oldCls) {
+      updatedDocs++;
+      attOps.push((b) =>
+        b.update(d.ref, {
+          className: newCls,
+          updatedBy: params.uid,
+          updatedAt: serverTimestamp(),
+        })
+      );
+    }
+  });
+  if (attOps.length > 0) await commitBatchedOperations(attOps, 'attendance', 5);
+
+  const caseOps: Array<(batch: ReturnType<typeof writeBatch>) => void> = [];
+  caseSnap.forEach((d) => {
+    if (normalizeClassLabel(String(d.data().className || '')) === oldCls) {
+      updatedDocs++;
+      caseOps.push((b) =>
+        b.update(d.ref, {
+          className: newCls,
+          updatedBy: params.uid,
+          updatedAt: serverTimestamp(),
+        })
+      );
+    }
+  });
+  if (caseOps.length > 0) await commitBatchedOperations(caseOps, 'student_cases', 50);
+
+  const promoOps: Array<(batch: ReturnType<typeof writeBatch>) => void> = [];
+  promoSnap.forEach((d) => {
+    const data = d.data();
+    const src = normalizeClassLabel(String(data.sourceClass || ''));
+    const tgt = normalizeClassLabel(String(data.targetClass || ''));
+    if (src === oldCls || tgt === oldCls) {
+      updatedDocs++;
+      promoOps.push((b) =>
+        b.update(d.ref, {
+          sourceClass: src === oldCls ? newCls : src,
+          targetClass: tgt === oldCls ? newCls : tgt,
+          updatedBy: params.uid,
+          updatedAt: serverTimestamp(),
+        })
+      );
+    }
+  });
+  if (promoOps.length > 0) await commitBatchedOperations(promoOps, 'promotion_records', 50);
+
+  const schOps: Array<(batch: ReturnType<typeof writeBatch>) => void> = [];
+  schSnap.forEach((d) => {
+    if (normalizeClassLabel(String(d.data().className || '')) === oldCls) {
+      updatedDocs++;
+      schOps.push((b) =>
+        b.update(d.ref, {
+          className: newCls,
+          updatedBy: params.uid,
+          updatedAt: serverTimestamp(),
+        })
+      );
+    }
+  });
+  if (schOps.length > 0) await commitBatchedOperations(schOps, 'lesson_schedules', 50);
+
+  const sarprasOps: Array<(batch: ReturnType<typeof writeBatch>) => void> = [];
+  sarprasSnap.forEach((d) => {
+    if (normalizeClassLabel(String(d.data().room || '')) === oldCls) {
+      updatedDocs++;
+      sarprasOps.push((b) =>
+        b.update(d.ref, {
+          room: newCls,
+          updatedBy: params.uid,
+          updatedAt: serverTimestamp(),
+        })
+      );
+    }
+  });
+  if (sarprasOps.length > 0) await commitBatchedOperations(sarprasOps, 'sarpras_assets', 50);
+
+  const tchOps: Array<(batch: ReturnType<typeof writeBatch>) => void> = [];
+  teachersSnap.forEach((d) => {
+    if (normalizeClassLabel(String(d.data().assignedClass || '')) === oldCls) {
+      updatedDocs++;
+      tchOps.push((b) =>
+        b.update(d.ref, {
+          assignedClass: newCls,
+          updatedBy: params.uid,
+          updatedAt: serverTimestamp(),
+        })
+      );
+    }
+  });
+  if (tchOps.length > 0) await commitBatchedOperations(tchOps, 'teachers', 50);
+
+  const accOps: Array<(batch: ReturnType<typeof writeBatch>) => void> = [];
+  accSnap.forEach((d) => {
+    const data = d.data();
+    const curAssigned = normalizeClassLabel(String(data.assignedClass || ''));
+    const curNotes = String(data.notes || '');
+    const assignedMatched = curAssigned === oldCls;
+    const notesMatched = curNotes.toLowerCase().includes(oldCls.toLowerCase());
+    if (assignedMatched || notesMatched) {
+      updatedDocs++;
+      const escapedOld = oldCls.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      const nextNotes = notesMatched
+        ? curNotes.replace(new RegExp(escapedOld, 'gi'), newCls).slice(0, 150)
+        : curNotes;
+      accOps.push((b) =>
+        b.update(d.ref, {
+          assignedClass: assignedMatched ? newCls : curAssigned,
+          notes: nextNotes,
+          updatedBy: params.uid,
+          updatedAt: serverTimestamp(),
+        })
+      );
+    }
+  });
+  if (accOps.length > 0) await commitBatchedOperations(accOps, 'teacher_accounts', 50);
+
+  const loanOps: Array<(batch: ReturnType<typeof writeBatch>) => void> = [];
+  loansSnap.forEach((d) => {
+    const info = String(d.data().borrowerInfo || '');
+    const prefixMatch =
+      info === oldCls || info.startsWith(`${oldCls} `) || info.includes(`(${oldCls})`);
+    if (prefixMatch) {
+      updatedDocs++;
+      const escapedOld = oldCls.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      const nextInfo = info.replace(new RegExp(escapedOld, 'g'), newCls).slice(0, 80);
+      loanOps.push((b) =>
+        b.update(d.ref, {
+          borrowerInfo: nextInfo,
+          updatedBy: params.uid,
+          updatedAt: serverTimestamp(),
+        })
+      );
+    }
+  });
+  if (loanOps.length > 0) await commitBatchedOperations(loanOps, 'library_loans', 50);
+
+  const homeroomOps: Array<(batch: ReturnType<typeof writeBatch>) => void> = [];
+  const existingHomeroomSlugs = new Set<string>();
+  let oldHomeroomDoc: { id: string; ref: ReturnType<typeof doc>; name: string; nip: string } | null =
+    null;
+  homeroomSnap.forEach((d) => {
+    existingHomeroomSlugs.add(d.id);
+    if (normalizeClassLabel(String(d.data().className || '')) === oldCls) {
+      oldHomeroomDoc = {
+        id: d.id,
+        ref: d.ref,
+        name: clampStr(String(d.data().name || ''), 120),
+        nip: clampStr(String(d.data().nip || ''), 40),
+      };
+    }
+  });
+  if (oldHomeroomDoc) {
+    updatedDocs++;
+    const newSlug = classToSlug(newCls);
+    const newRef = doc(db, 'homeroom_teachers', newSlug);
+    const foundDoc = oldHomeroomDoc as {
+      id: string;
+      ref: ReturnType<typeof doc>;
+      name: string;
+      nip: string;
+    };
+    if (foundDoc.id === newSlug) {
+      homeroomOps.push((b) =>
+        b.update(foundDoc.ref, {
+          className: newCls,
+          updatedBy: params.uid,
+          updatedAt: serverTimestamp(),
+        })
+      );
+    } else {
+      if (existingHomeroomSlugs.has(newSlug)) {
+        homeroomOps.push((b) =>
+          b.update(newRef, {
+            className: newCls,
+            name: foundDoc.name,
+            nip: foundDoc.nip,
+            updatedBy: params.uid,
+            updatedAt: serverTimestamp(),
+          })
+        );
+      } else {
+        homeroomOps.push((b) =>
+          b.set(newRef, {
+            schoolId: SCHOOL_ID,
+            className: newCls,
+            name: foundDoc.name,
+            nip: foundDoc.nip,
+            updatedBy: params.uid,
+            updatedAt: serverTimestamp(),
+          })
+        );
+      }
+      homeroomOps.push((b) => b.delete(foundDoc.ref));
+    }
+  }
+  if (homeroomOps.length > 0) await commitBatchedOperations(homeroomOps, 'homeroom_teachers', 20);
+
+  // Persist renamed class list into school_settings/main so UI tabs/lists reflect the rename
+  const baseList =
+    params.currentClassList.length > 0 ? [...params.currentClassList] : [...CLASS_LIST];
+  const seen = new Set<string>();
+  const nextList: ClassName[] = [];
+  let replaced = false;
+  baseList.forEach((item) => {
+    const mapped = item === oldCls ? newCls : item;
+    if (item === oldCls) replaced = true;
+    const key = mapped.toLowerCase();
+    if (!seen.has(key)) {
+      seen.add(key);
+      nextList.push(mapped);
+    }
+  });
+  if (!replaced && !seen.has(newCls.toLowerCase())) {
+    nextList.push(newCls);
+  }
+
+  const settingsRef = doc(db, 'school_settings', 'main');
+  if (params.hasExistingSettings) {
+    await updateDoc(settingsRef, {
+      classList: nextList.slice(0, 40),
+      updatedBy: params.uid,
+      updatedAt: serverTimestamp(),
+    });
+  } else {
+    await setDoc(settingsRef, {
+      schoolId: SCHOOL_ID,
+      schoolName: clampStr(params.settings.schoolName, 150) || 'SD Negeri',
+      schoolAddress: clampStr(params.settings.schoolAddress, 250),
+      city: clampStr(params.settings.city, 100) || 'Jakarta',
+      academicYear: clampStr(params.settings.academicYear, 30) || '2026/2027',
+      semester: params.settings.semester === 'Genap' ? 'Genap' : 'Ganjil',
+      principalName: clampStr(params.settings.principalName, 120),
+      principalNip: clampStr(params.settings.principalNip, 40),
+      classList: nextList.slice(0, 40),
+      updatedBy: params.uid,
+      updatedAt: serverTimestamp(),
+    });
+  }
+
+  return { updatedDocs };
 }
 
 export type { HomeroomTeacher };

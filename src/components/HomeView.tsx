@@ -11,6 +11,7 @@ import {
 } from 'lucide-react';
 import {
   CLASS_LIST,
+  getShortClassLabel,
   SCHOOL_LOGO_URL,
   SCHOOL_VISION_IMAGE_URL,
   type AnnouncementItem,
@@ -27,25 +28,12 @@ interface HomeViewProps {
   settings: SchoolSettings;
   appConfig: AppConfig;
   allStudents: Student[];
+  availableClasses?: ClassName[];
   model8355ByStudent?: Record<string, Model8355Entry>;
   customHolidays: HolidayItem[];
   latestAnnouncement?: AnnouncementItem;
   onOpenAnnouncements?: () => void;
 }
-
-const SHORT_ROMBEL_LABEL: Record<ClassName, string> = {
-  'Kelas 1 A': '1A',
-  'Kelas 1 B': '1B',
-  'Kelas 2 A': '2A',
-  'Kelas 2 B': '2B',
-  'Kelas 3 A': '3A',
-  'Kelas 3 B': '3B',
-  'Kelas 4 A': '4A',
-  'Kelas 4 B': '4B',
-  'Kelas 5': '5',
-  'Kelas 6 A': '6A',
-  'Kelas 6 B': '6B',
-};
 
 const MISI_SEKOLAH = [
   'Membiasakan peserta didik mengamalkan ajaran agama dan menunjukkan akhlak mulia dalam kehidupan sehari-hari.',
@@ -71,33 +59,28 @@ export const HomeView: React.FC<HomeViewProps> = ({
   settings,
   appConfig,
   allStudents,
+  availableClasses,
   model8355ByStudent = {},
   latestAnnouncement,
   onOpenAnnouncements,
 }) => {
   const [posterZoomOpen, setPosterZoomOpen] = useState(false);
 
+  const classList = useMemo(
+    () => (availableClasses && availableClasses.length > 0 ? availableClasses : [...CLASS_LIST]),
+    [availableClasses]
+  );
+
   const rombelCounts = useMemo(() => {
-    const counts: Record<ClassName, number> = {
-      'Kelas 1 A': 0,
-      'Kelas 1 B': 0,
-      'Kelas 2 A': 0,
-      'Kelas 2 B': 0,
-      'Kelas 3 A': 0,
-      'Kelas 3 B': 0,
-      'Kelas 4 A': 0,
-      'Kelas 4 B': 0,
-      'Kelas 5': 0,
-      'Kelas 6 A': 0,
-      'Kelas 6 B': 0,
-    };
+    const counts: Record<ClassName, number> = {};
+    classList.forEach((cls) => {
+      counts[cls] = 0;
+    });
     allStudents.forEach((student) => {
-      if (counts[student.className] !== undefined) {
-        counts[student.className]++;
-      }
+      counts[student.className] = (counts[student.className] || 0) + 1;
     });
     return counts;
-  }, [allStudents]);
+  }, [allStudents, classList]);
 
   const genderCounts = useMemo(() => {
     let male = 0;
@@ -184,17 +167,18 @@ export const HomeView: React.FC<HomeViewProps> = ({
             <GraduationCap className="h-3.5 w-3.5 text-navy-700" />
           </div>
           <p className="mt-0.5 font-mono text-lg font-bold tabular-nums text-navy-900">
-            {CLASS_LIST.length}
+            {classList.length}
           </p>
           <div className="mt-2 grid grid-cols-4 gap-1 sm:grid-cols-6">
-            {CLASS_LIST.map((cls) => (
+            {classList.map((cls) => (
               <div
                 key={cls}
-                className="flex items-center justify-between rounded border border-slate-200 bg-slate-50/80 px-2 py-1 text-[11px]"
+                className="flex items-center justify-between gap-1 rounded border border-slate-200 bg-slate-50/80 px-2 py-1 text-[11px]"
+                title={cls}
               >
-                <span className="font-medium text-slate-600">{SHORT_ROMBEL_LABEL[cls]}:</span>
+                <span className="truncate font-medium text-slate-600">{getShortClassLabel(cls)}:</span>
                 <span className="font-mono font-bold tabular-nums text-navy-900">
-                  {rombelCounts[cls]}
+                  {rombelCounts[cls] || 0}
                 </span>
               </div>
             ))}

@@ -18,11 +18,11 @@ export default defineConfig(() => {
       VitePWA({
         registerType: 'autoUpdate',
         includeAssets: [
+          'logo-sinyiur.png',
           'assets/aistudio/logo_baru_sd_2_e4a73bd9.png',
           'assets/aistudio/LOGO_SEKOLAH_VERSI_3_730b6b19.png',
           'assets/aistudio/Logo-Tut-Wuri-Handayani-PNG-Warna_89d0e38f.png',
           'assets/aistudio/LOGO-KABUPATEN-SAMBAS_c319ab6e.png',
-          'assets/aistudio/Gemini_Generated_Image_1keufl1keufl1keu_19490dd8.jpeg',
           'assets/aistudio/Gemini_Generated_Image_8jror08jror08jro_fca0fa24.jpeg',
           'assets/aistudio/11111111111111_2b5757cb.png',
           'assets/aistudio/WhatsApp_Image_2026-11-06_at_10.44.17_e048538d.jpeg',
@@ -34,7 +34,7 @@ export default defineConfig(() => {
         ],
         manifest: {
           id: '/',
-          name: 'SI-NYIUR (Sistem Informasi Nyiur Melambai)',
+          name: 'SI-NYIUR',
           short_name: 'SI-NYIUR',
           description: 'Aplikasi administrasi absensi harian, manajemen data siswa Excel, dan rekapitulasi kehadiran siswa Sekolah Dasar dengan sinkronisasi cloud & offline.',
           theme_color: '#0F294A',

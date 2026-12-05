@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { Save, UserCheck } from 'lucide-react';
 import { saveHomeroomTeachersOnly } from '../services/firestoreService';
 import { CLASS_LIST, type ClassName, type HomeroomTeacher } from '../types';
@@ -7,14 +7,20 @@ import { useToast } from './Toast';
 interface HomeroomSettingsViewProps {
   teachersByClass: Partial<Record<ClassName, HomeroomTeacher>>;
   existingTeacherClasses: Set<ClassName>;
+  availableClasses?: ClassName[];
   uid: string;
 }
 
 export const HomeroomSettingsView: React.FC<HomeroomSettingsViewProps> = ({
   teachersByClass,
   existingTeacherClasses,
+  availableClasses,
   uid,
 }) => {
+  const classList = useMemo(
+    () => (availableClasses && availableClasses.length > 0 ? availableClasses : [...CLASS_LIST]),
+    [availableClasses]
+  );
   const { showToast } = useToast();
   const [saving, setSaving] = useState(false);
 
@@ -22,7 +28,7 @@ export const HomeroomSettingsView: React.FC<HomeroomSettingsViewProps> = ({
     Record<ClassName, { name: string; nip: string }>
   >(() => {
     const init = {} as Record<ClassName, { name: string; nip: string }>;
-    CLASS_LIST.forEach((cls) => {
+    classList.forEach((cls) => {
       init[cls] = {
         name: teachersByClass[cls]?.name || '',
         nip: teachersByClass[cls]?.nip || '',
@@ -33,14 +39,14 @@ export const HomeroomSettingsView: React.FC<HomeroomSettingsViewProps> = ({
 
   useEffect(() => {
     const next = {} as Record<ClassName, { name: string; nip: string }>;
-    CLASS_LIST.forEach((cls) => {
+    classList.forEach((cls) => {
       next[cls] = {
         name: teachersByClass[cls]?.name || '',
         nip: teachersByClass[cls]?.nip || '',
       };
     });
     setTeacherForms(next);
-  }, [teachersByClass]);
+  }, [teachersByClass, classList]);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -49,9 +55,13 @@ export const HomeroomSettingsView: React.FC<HomeroomSettingsViewProps> = ({
       await saveHomeroomTeachersOnly({
         teachers: teacherForms,
         existingTeacherClasses,
+        classes: classList,
         uid,
       });
-      showToast('Data Wali Kelas (11 Rombel) berhasil disimpan ke Cloud Firestore.', 'success');
+      showToast(
+        `Data Wali Kelas (${classList.length} Rombel) berhasil disimpan ke Cloud Firestore.`,
+        'success'
+      );
     } catch (err) {
       showToast(
         err instanceof Error ? `Gagal menyimpan wali kelas: ${err.message}` : 'Gagal menyimpan data wali kelas.',
@@ -72,7 +82,7 @@ export const HomeroomSettingsView: React.FC<HomeroomSettingsViewProps> = ({
             </div>
             <div>
               <h2 className="text-base font-bold text-navy-900">
-                Pengaturan Wali Kelas (11 Rombongan Belajar)
+                Pengaturan Wali Kelas ({classList.length} Rombongan Belajar)
               </h2>
               <p className="mt-0.5 text-xs text-slate-500">
                 Isikan Nama dan NIP Wali Kelas untuk masing-masing rombongan belajar. Data otomatis tampil pada kop absensi harian dan tanda tangan laporan rekap.
@@ -91,7 +101,7 @@ export const HomeroomSettingsView: React.FC<HomeroomSettingsViewProps> = ({
         </div>
 
         <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
-          {CLASS_LIST.map((cls, idx) => (
+          {classList.map((cls, idx) => (
             <div key={cls} className="rounded-lg border border-slate-200 bg-slate-50/50 p-4">
               <p className="mb-3 text-sm font-bold text-navy-900">{cls}</p>
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">

@@ -23,7 +23,6 @@ import {
   CLASS_LIST,
   formatIndonesianDate,
   getLocalDateISO,
-  SARPRAS_ROOMS,
   SARPRAS_SPECIAL_ROOMS,
   SCHOOL_LOGO_URL,
   type ClassName,
@@ -40,6 +39,7 @@ import { useToast } from './Toast';
 
 interface SarprasViewProps {
   assets: SarprasAssetItem[];
+  availableClasses?: ClassName[];
   settings: SchoolSettings;
   teachersByClass: Partial<Record<ClassName, HomeroomTeacher>>;
   activeRoom: SarprasRoom;
@@ -71,17 +71,26 @@ const ASSET_NAME_SUGGESTIONS = [
 ];
 
 function isClassRoom(room: SarprasRoom): room is ClassName {
-  return (CLASS_LIST as readonly string[]).includes(room);
+  return !(SARPRAS_SPECIAL_ROOMS as readonly string[]).includes(room);
 }
 
 export const SarprasView: React.FC<SarprasViewProps> = ({
   assets,
+  availableClasses,
   settings,
   teachersByClass,
   activeRoom,
   onRoomChange,
   uid,
 }) => {
+  const classList = useMemo(
+    () => (availableClasses && availableClasses.length > 0 ? availableClasses : [...CLASS_LIST]),
+    [availableClasses]
+  );
+  const allRooms = useMemo<SarprasRoom[]>(
+    () => [...classList, ...SARPRAS_SPECIAL_ROOMS],
+    [classList]
+  );
   const { showToast } = useToast();
   const { printDocument } = usePrint();
 
@@ -155,7 +164,7 @@ export const SarprasView: React.FC<SarprasViewProps> = ({
   }, [roomAssets]);
 
   const roomSummaryRows = useMemo(() => {
-    return SARPRAS_ROOMS.map((room, idx) => {
+    return allRooms.map((room, idx) => {
       const list = assets.filter((a) => a.room === room);
       let totalUnits = 0;
       let goodUnits = 0;
@@ -180,7 +189,7 @@ export const SarprasView: React.FC<SarprasViewProps> = ({
         damagedUnits,
       };
     });
-  }, [assets, teachersByClass]);
+  }, [assets, teachersByClass, allRooms]);
 
   const grandTotals = useMemo(() => {
     return roomSummaryRows.reduce(
@@ -510,7 +519,7 @@ export const SarprasView: React.FC<SarprasViewProps> = ({
                 Pilihan Kelas
               </p>
               <div className="flex flex-wrap gap-1.5">
-                {CLASS_LIST.map((cls) => {
+                {classList.map((cls) => {
                   const isActive = activeRoom === cls;
                   return (
                     <button
@@ -952,7 +961,7 @@ export const SarprasView: React.FC<SarprasViewProps> = ({
                   className="h-10 w-full rounded-lg border border-slate-200 bg-white px-3 text-sm font-medium text-slate-900 focus:border-navy-700 focus:outline-none focus:ring-2 focus:ring-navy-700/15"
                 >
                   <optgroup label="Kelas">
-                    {CLASS_LIST.map((cls) => (
+                    {classList.map((cls) => (
                       <option key={cls} value={cls}>
                         {cls}
                       </option>

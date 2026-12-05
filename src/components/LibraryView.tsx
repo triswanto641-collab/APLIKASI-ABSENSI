@@ -61,6 +61,7 @@ interface LibraryViewProps {
   loans: LibraryLoanItem[];
   assets: LibraryAssetItem[];
   allStudents: Student[];
+  availableClasses?: ClassName[];
   teachersList: TeacherItem[];
   settings: SchoolSettings;
   uid: string;
@@ -89,6 +90,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
   loans,
   assets,
   allStudents,
+  availableClasses,
   teachersList,
   settings,
   uid,
@@ -96,6 +98,18 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
   const { showToast } = useToast();
   const { printDocument } = usePrint();
   const todayIso = useMemo(() => getLocalDateISO(), []);
+  const classList = useMemo(() => {
+    const base =
+      availableClasses && availableClasses.length > 0 ? [...availableClasses] : [...CLASS_LIST];
+    const seen = new Set(base.map((c) => c.toLowerCase()));
+    allStudents.forEach((s) => {
+      if (s.className && !seen.has(s.className.toLowerCase())) {
+        seen.add(s.className.toLowerCase());
+        base.push(s.className);
+      }
+    });
+    return base;
+  }, [availableClasses, allStudents]);
 
   // Confirm modal
   const [confirmState, setConfirmState] = useState<{
@@ -148,12 +162,14 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
     return [...allStudents]
       .filter((s) => (borrowerClassFilter === 'ALL' ? true : s.className === borrowerClassFilter))
       .sort((a, b) => {
-        const ca = CLASS_LIST.indexOf(a.className);
-        const cb = CLASS_LIST.indexOf(b.className);
+        const idxA = classList.indexOf(a.className);
+        const idxB = classList.indexOf(b.className);
+        const ca = idxA === -1 ? 999 : idxA;
+        const cb = idxB === -1 ? 999 : idxB;
         if (ca !== cb) return ca - cb;
         return a.name.localeCompare(b.name, 'id');
       });
-  }, [allStudents, borrowerClassFilter]);
+  }, [allStudents, borrowerClassFilter, classList]);
 
   const activeTeachers = useMemo(() => {
     return [...teachersList]
@@ -885,7 +901,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
                     className="h-10 w-full rounded-lg border border-slate-200 bg-white px-3 text-xs font-medium text-slate-800 outline-none focus:border-navy-900"
                   >
                     <option value="ALL">Semua Kelas</option>
-                    {CLASS_LIST.map((cls) => (
+                    {classList.map((cls) => (
                       <option key={cls} value={cls}>
                         {cls}
                       </option>

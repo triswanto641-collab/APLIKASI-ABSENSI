@@ -30,6 +30,7 @@ import {
   CLASS_LIST,
   formatIndonesianDate,
   getLocalDateISO,
+  getShortClassLabel,
   SCHEDULE_DAYS,
   SCHOOL_LOGO_URL,
   type ClassName,
@@ -59,6 +60,7 @@ import { useToast } from './Toast';
 
 interface LessonSchedulesViewProps {
   schedules: LessonScheduleItem[];
+  availableClasses?: ClassName[];
   settings: SchoolSettings;
   teachersByClass: Partial<Record<ClassName, HomeroomTeacher>>;
   teachersList?: TeacherItem[];
@@ -66,20 +68,6 @@ interface LessonSchedulesViewProps {
   onClassChange: (cls: ClassName) => void;
   uid: string;
 }
-
-const SHORT_CLASS_LABEL: Record<ClassName, string> = {
-  'Kelas 1 A': '1A',
-  'Kelas 1 B': '1B',
-  'Kelas 2 A': '2A',
-  'Kelas 2 B': '2B',
-  'Kelas 3 A': '3A',
-  'Kelas 3 B': '3B',
-  'Kelas 4 A': '4A',
-  'Kelas 4 B': '4B',
-  'Kelas 5': '5',
-  'Kelas 6 A': '6A',
-  'Kelas 6 B': '6B',
-};
 
 interface KurikulumMerdekaSubjectOption {
   name: string;
@@ -126,6 +114,7 @@ function parseManualScheduleTime(raw: string): { formatted: string; minutes: num
 
 export const LessonSchedulesView: React.FC<LessonSchedulesViewProps> = ({
   schedules,
+  availableClasses,
   settings,
   teachersByClass,
   teachersList = [],
@@ -133,6 +122,10 @@ export const LessonSchedulesView: React.FC<LessonSchedulesViewProps> = ({
   onClassChange,
   uid,
 }) => {
+  const classList = useMemo(
+    () => (availableClasses && availableClasses.length > 0 ? availableClasses : [...CLASS_LIST]),
+    [availableClasses]
+  );
   const { showToast } = useToast();
   const { printDocument } = usePrint();
 
@@ -200,7 +193,7 @@ export const LessonSchedulesView: React.FC<LessonSchedulesViewProps> = ({
 
   // Copy Schedule Modal State
   const [copyModalOpen, setCopyModalOpen] = useState(false);
-  const [copySourceClass, setCopySourceClass] = useState<ClassName>(CLASS_LIST[0]);
+  const [copySourceClass, setCopySourceClass] = useState<ClassName>(classList[0] || CLASS_LIST[0]);
   const [copySourceSemester, setCopySourceSemester] = useState<'Ganjil' | 'Genap'>('Ganjil');
   const [copyReplace, setCopyReplace] = useState(true);
   const [copying, setCopying] = useState(false);
@@ -264,26 +257,15 @@ export const LessonSchedulesView: React.FC<LessonSchedulesViewProps> = ({
   );
 
   const countsByClass = useMemo(() => {
-    const map: Record<ClassName, number> = {
-      'Kelas 1 A': 0,
-      'Kelas 1 B': 0,
-      'Kelas 2 A': 0,
-      'Kelas 2 B': 0,
-      'Kelas 3 A': 0,
-      'Kelas 3 B': 0,
-      'Kelas 4 A': 0,
-      'Kelas 4 B': 0,
-      'Kelas 5': 0,
-      'Kelas 6 A': 0,
-      'Kelas 6 B': 0,
-    };
+    const map: Record<ClassName, number> = {};
+    classList.forEach((cls) => {
+      map[cls] = 0;
+    });
     semesterSchedules.forEach((s) => {
-      if (map[s.className] !== undefined) {
-        map[s.className]++;
-      }
+      map[s.className] = (map[s.className] || 0) + 1;
     });
     return map;
-  }, [semesterSchedules]);
+  }, [semesterSchedules, classList]);
 
   const activeClassItems = useMemo(() => {
     const dayIndex = (d: ScheduleDay) => SCHEDULE_DAYS.indexOf(d);
@@ -579,10 +561,10 @@ export const LessonSchedulesView: React.FC<LessonSchedulesViewProps> = ({
   };
 
   const handleOpenCopyModal = () => {
-    const firstWithData = CLASS_LIST.find(
-      (cls) => cls !== activeClass && countsByClass[cls] > 0
+    const firstWithData = classList.find(
+      (cls) => cls !== activeClass && (countsByClass[cls] || 0) > 0
     );
-    setCopySourceClass(firstWithData || CLASS_LIST.find((c) => c !== activeClass) || CLASS_LIST[0]);
+    setCopySourceClass(firstWithData || classList.find((c) => c !== activeClass) || classList[0]);
     setCopySourceSemester(selectedSemester);
     setCopyReplace(true);
     setCopyModalOpen(true);
@@ -684,7 +666,8 @@ export const LessonSchedulesView: React.FC<LessonSchedulesViewProps> = ({
         { wch: 26 },
         { wch: 28 },
       ];
-      XLSX.utils.book_append_sheet(wb, ws, SHORT_CLASS_LABEL[activeClass]);
+      const sheetTitle = getShortClassLabel(activeClass).replace(/[\\/?*[\]:]/g, '').slice(0, 31) || 'Jadwal';
+      XLSX.utils.book_append_sheet(wb, ws, sheetTitle);
       XLSX.writeFile(wb, `Jadwal_Pelajaran_${activeClass.replace(/\s+/g, '_')}.xlsx`);
       showToast(`File Excel jadwal ${activeClass} berhasil diunduh.`, 'success');
       return;
@@ -692,12 +675,12 @@ export const LessonSchedulesView: React.FC<LessonSchedulesViewProps> = ({
 
     // Export Rekap + Sheet per Rombel
     const summaryAoa: Array<Array<string | number>> = [
-      [`REKAP JADWAL PELAJARAN SEMUA ROMBEL (KELAS 1A - 6B) — SEMESTER ${selectedSemester.toUpperCase()}`],
+      [`REKAP JADWAL PELAJARAN SEMUA ROMBEL — SEMESTER ${selectedSemester.toUpperCase()}`],
       [settings.schoolName],
       [`Tahun Pelajaran ${settings.academicYear} · Semester ${selectedSemester}`],
       [],
       ['No', 'Rombel / Kelas', 'Wali Kelas', ...SCHEDULE_DAYS, 'Total JP'],
-      ...CLASS_LIST.map((cls, idx) => {
+      ...classList.map((cls, idx) => {
         const list = semesterSchedules.filter((s) => s.className === cls);
         return [
           idx + 1,
@@ -720,9 +703,9 @@ export const LessonSchedulesView: React.FC<LessonSchedulesViewProps> = ({
       { wch: 10 },
       { wch: 10 },
     ];
-    XLSX.utils.book_append_sheet(wb, wsSummary, 'Rekap 11 Rombel');
+    XLSX.utils.book_append_sheet(wb, wsSummary, `Rekap ${classList.length} Rombel`.slice(0, 31));
 
-    CLASS_LIST.forEach((cls) => {
+    classList.forEach((cls) => {
       const clsItems = semesterSchedules.filter((s) => s.className === cls);
       const exportRows = buildDailyListTimelineRows({
         items: clsItems,
@@ -749,7 +732,8 @@ export const LessonSchedulesView: React.FC<LessonSchedulesViewProps> = ({
         { wch: 26 },
         { wch: 26 },
       ];
-      XLSX.utils.book_append_sheet(wb, wsCls, `Kls ${SHORT_CLASS_LABEL[cls]}`);
+      const clsSheetName = `Kls ${getShortClassLabel(cls)}`.replace(/[\\/?*[\]:]/g, '').slice(0, 31);
+      XLSX.utils.book_append_sheet(wb, wsCls, clsSheetName);
     });
 
     XLSX.writeFile(
@@ -775,6 +759,7 @@ export const LessonSchedulesView: React.FC<LessonSchedulesViewProps> = ({
           : await exportAllSchedulesSummaryPdfF4({
               schedules: semesterSchedules,
               teachersByClass,
+              availableClasses: classList,
               settings,
               todayDisplay,
               semester: selectedSemester,
@@ -804,7 +789,7 @@ export const LessonSchedulesView: React.FC<LessonSchedulesViewProps> = ({
                 Jadwal Pelajaran
               </h2>
               <p className="mt-0.5 text-xs text-slate-500">
-                {settings.schoolName} · Hari Efektif Belajar Senin–Jumat untuk seluruh rombel (Kelas 1A, 1B, 2A, 2B, 3A, 3B, 4A, 4B, 5, 6A, 6B).
+                {settings.schoolName} · Hari Efektif Belajar Senin–Jumat untuk seluruh rombel ({classList.map((c) => getShortClassLabel(c)).join(', ')}).
               </p>
             </div>
           </div>
@@ -913,11 +898,11 @@ export const LessonSchedulesView: React.FC<LessonSchedulesViewProps> = ({
               </span>
             </div>
             <div
-              className="grid grid-cols-3 gap-1.5 sm:grid-cols-6 lg:grid-cols-11"
+              className="grid grid-cols-3 gap-1.5 sm:grid-cols-6 lg:flex lg:flex-wrap"
               role="tablist"
               aria-label="Pilih Rombel Jadwal Pelajaran"
             >
-              {CLASS_LIST.map((cls) => {
+              {classList.map((cls) => {
                 const isSelected = cls === activeClass;
                 return (
                   <button
@@ -926,13 +911,14 @@ export const LessonSchedulesView: React.FC<LessonSchedulesViewProps> = ({
                     role="tab"
                     aria-selected={isSelected}
                     onClick={() => onClassChange(cls)}
-                    className={`flex h-10 items-center justify-center rounded-lg border px-2 text-xs font-semibold transition-colors ${
+                    title={cls}
+                    className={`flex h-10 items-center justify-center rounded-lg border px-3 text-xs font-semibold transition-colors lg:min-w-[84px] lg:flex-1 ${
                       isSelected
                         ? 'border-navy-900 bg-navy-900 text-white shadow-sm'
                         : 'border-slate-200 bg-slate-50/70 text-slate-700 hover:border-slate-300 hover:bg-slate-100'
                     }`}
                   >
-                    <span className="truncate">Kls {SHORT_CLASS_LABEL[cls]}</span>
+                    <span className="truncate">Kls {getShortClassLabel(cls)}</span>
                   </button>
                 );
               })}
@@ -1359,7 +1345,7 @@ export const LessonSchedulesView: React.FC<LessonSchedulesViewProps> = ({
                 </tr>
               </thead>
               <tbody>
-                {CLASS_LIST.map((cls, idx) => {
+                {classList.map((cls, idx) => {
                   const classItems = semesterSchedules.filter((s) => s.className === cls);
                   return (
                     <tr key={cls} className="odd:bg-white even:bg-slate-50/50 hover:bg-slate-50">
@@ -1473,7 +1459,7 @@ export const LessonSchedulesView: React.FC<LessonSchedulesViewProps> = ({
                     onChange={(e) => setFormClass(e.target.value as ClassName)}
                     className="h-10 w-full rounded-lg border border-slate-200 bg-white px-3 text-sm text-slate-900 focus:border-navy-700 focus:outline-none focus:ring-2 focus:ring-navy-700/15"
                   >
-                    {CLASS_LIST.map((cls) => (
+                    {classList.map((cls) => (
                       <option key={cls} value={cls}>
                         {cls}
                       </option>
@@ -1789,7 +1775,7 @@ export const LessonSchedulesView: React.FC<LessonSchedulesViewProps> = ({
                   onChange={(e) => setCopySourceClass(e.target.value as ClassName)}
                   className="h-10 w-full rounded-lg border border-slate-200 bg-white px-3 text-sm text-slate-900 focus:border-navy-700 focus:outline-none"
                 >
-                  {CLASS_LIST.map((cls) => (
+                  {classList.map((cls) => (
                     <option key={cls} value={cls}>
                       {cls}
                     </option>

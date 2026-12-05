@@ -39,8 +39,10 @@ import {
 } from '../services/netlifySyncService';
 import {
   ADMIN_EMAIL,
+  CLASS_LIST,
   CLOUDFLARE_DASHBOARD_URL,
   getLocalDateISO,
+  normalizeClassLabel,
   SCHOOL_LOGO_URL,
   SI_NYIUR_WEB_URL,
   type AppConfig,
@@ -70,6 +72,7 @@ interface SettingsViewProps {
   isAdmin: boolean;
   isBootstrappedAdmin: boolean;
   teachersByClass: Partial<Record<ClassName, HomeroomTeacher>>;
+  availableClasses?: ClassName[];
   teachersList: TeacherItem[];
   teacherAccounts: TeacherAccountItem[];
   registeredUsers: UserProfile[];
@@ -88,6 +91,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   isAdmin,
   isBootstrappedAdmin,
   teachersByClass,
+  availableClasses,
   teachersList,
   teacherAccounts,
   registeredUsers,
@@ -102,12 +106,18 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   const [migrating, setMigrating] = useState(false);
   const [hasLegacyData, setHasLegacyData] = useState(false);
 
+  const classList = useMemo(
+    () => (availableClasses && availableClasses.length > 0 ? availableClasses : [...CLASS_LIST]),
+    [availableClasses]
+  );
+
   // Akun Guru State
   const [accountSearch, setAccountSearch] = useState('');
   const [editingAccountId, setEditingAccountId] = useState<string | null>(null);
   const [accountTeacherNameInput, setAccountTeacherNameInput] = useState('');
   const [accountEmailInput, setAccountEmailInput] = useState('');
   const [accountRoleInput, setAccountRoleInput] = useState<'admin' | 'user'>('user');
+  const [accountAssignedClassInput, setAccountAssignedClassInput] = useState<ClassName | ''>('');
   const [accountActiveInput, setAccountActiveInput] = useState(true);
   const [accountNotesInput, setAccountNotesInput] = useState('');
   const [savingAccount, setSavingAccount] = useState(false);
@@ -539,6 +549,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       (a) =>
         a.teacherName.toLowerCase().includes(q) ||
         a.email.toLowerCase().includes(q) ||
+        (a.assignedClass || '').toLowerCase().includes(q) ||
         a.notes.toLowerCase().includes(q)
     );
   }, [teacherAccounts, accountSearch]);
@@ -548,6 +559,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     setAccountTeacherNameInput('');
     setAccountEmailInput('');
     setAccountRoleInput('user');
+    setAccountAssignedClassInput('');
     setAccountActiveInput(true);
     setAccountNotesInput('');
   };
@@ -568,6 +580,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
 
     setSavingAccount(true);
     try {
+      const cleanAssignedClass = normalizeClassLabel(accountAssignedClassInput);
       if (editingAccountId) {
         await updateTeacherAccountInFirestore({
           accountId: editingAccountId,
@@ -575,6 +588,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           email: cleanEmail,
           role: accountRoleInput,
           isActive: accountActiveInput,
+          assignedClass: cleanAssignedClass,
           notes: accountNotesInput.trim(),
           uid,
         });
@@ -585,6 +599,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           email: cleanEmail,
           role: accountRoleInput,
           isActive: accountActiveInput,
+          assignedClass: cleanAssignedClass,
           notes: accountNotesInput.trim(),
           uid,
         });
@@ -603,6 +618,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     setAccountTeacherNameInput(item.teacherName);
     setAccountEmailInput(item.email);
     setAccountRoleInput(item.role);
+    setAccountAssignedClassInput(normalizeClassLabel(item.assignedClass || ''));
     setAccountActiveInput(item.isActive);
     setAccountNotesInput(item.notes);
   };
@@ -616,6 +632,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         email: item.email,
         role: item.role,
         isActive: !item.isActive,
+        assignedClass: normalizeClassLabel(item.assignedClass || ''),
         notes: item.notes,
         uid,
       });
@@ -931,7 +948,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               <div>
                 <h2 className="text-base font-bold text-navy-900">Akun Guru</h2>
                 <p className="mt-0.5 text-xs text-slate-500">
-                  Daftarkan email akun Google / Belajar.id guru untuk pendataan akses sekolah. Guru masuk ke aplikasi melalui tombol <strong>Masuk dengan Google</strong> pada halaman login.
+                  Daftarkan email akun Google / Belajar.id guru dan pilih <strong>Kelas / Rombel</strong> tugasnya. Hanya akun aktif yang terdaftar di sini (atau Admin Sekolah) yang dapat login, dan menu Absensi otomatis menampilkan kelas yang ditetapkan.
                 </p>
               </div>
             </div>
@@ -969,21 +986,29 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                       id="acc-pick-teacher"
                       value=""
                       onChange={(e) => {
-                        if (e.target.value) setAccountTeacherNameInput(e.target.value);
+                        const val = e.target.value;
+                        if (!val) return;
+                        setAccountTeacherNameInput(val);
+                        const picked = teachersList.find((t) => t.name === val);
+                        if (picked) {
+                          setAccountAssignedClassInput(
+                            picked.assignedClass ? normalizeClassLabel(picked.assignedClass) : ''
+                          );
+                        }
                       }}
                       className="h-9 w-full rounded-md border border-slate-200 bg-white px-3 text-sm text-slate-900 focus:border-navy-700 focus:outline-none"
                     >
                       <option value="">-- Pilih Guru --</option>
                       {teachersList.map((t) => (
                         <option key={t.id} value={t.name}>
-                          {t.name}
+                          {t.name}{t.assignedClass ? ` (${t.assignedClass})` : ''}
                         </option>
                       ))}
                     </select>
                   </div>
                 )}
 
-                <div className={teachersList.length > 0 ? 'sm:col-span-4' : 'sm:col-span-5'}>
+                <div className={teachersList.length > 0 ? 'sm:col-span-4' : 'sm:col-span-6'}>
                   <label htmlFor="acc-name" className="mb-1 block text-xs font-semibold text-slate-700">
                     Nama Guru
                   </label>
@@ -999,7 +1024,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                   />
                 </div>
 
-                <div className={teachersList.length > 0 ? 'sm:col-span-4' : 'sm:col-span-4'}>
+                <div className={teachersList.length > 0 ? 'sm:col-span-4' : 'sm:col-span-6'}>
                   <label htmlFor="acc-email" className="mb-1 block text-xs font-semibold text-slate-700">
                     Email Google / Belajar.id Guru
                   </label>
@@ -1033,6 +1058,30 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 </div>
 
                 <div className="sm:col-span-4">
+                  <label htmlFor="acc-assigned-class" className="mb-1 block text-xs font-semibold text-slate-700">
+                    Kelas / Rombel (Absensi Guru)
+                  </label>
+                  <select
+                    id="acc-assigned-class"
+                    value={accountAssignedClassInput}
+                    onChange={(e) => setAccountAssignedClassInput(normalizeClassLabel(e.target.value))}
+                    className="h-9 w-full rounded-md border border-slate-200 bg-white px-3 text-sm text-slate-900 focus:border-navy-700 focus:outline-none"
+                  >
+                    <option value="">Semua / Non-Wali Kelas</option>
+                    {Array.from(
+                      new Set([
+                        ...classList,
+                        ...(accountAssignedClassInput ? [accountAssignedClassInput] : []),
+                      ])
+                    ).map((cls) => (
+                      <option key={cls} value={cls}>
+                        {cls}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div className="sm:col-span-5">
                   <label htmlFor="acc-notes" className="mb-1 block text-xs font-semibold text-slate-700">
                     Keterangan / Rombel (Opsional)
                   </label>
@@ -1042,12 +1091,12 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                     maxLength={150}
                     value={accountNotesInput}
                     onChange={(e) => setAccountNotesInput(e.target.value)}
-                    placeholder="Contoh: Wali Kelas 3A"
+                    placeholder="Contoh: Wali Kelas / Guru Mapel"
                     className="h-9 w-full rounded-md border border-slate-200 bg-white px-3 text-sm text-slate-900 focus:border-navy-700 focus:outline-none"
                   />
                 </div>
 
-                <div className="flex items-end sm:col-span-2">
+                <div className="flex items-center sm:col-span-3">
                   <label className="flex h-9 w-full cursor-pointer items-center gap-2 rounded-md border border-slate-200 bg-white px-3 text-xs font-medium text-slate-700">
                     <input
                       type="checkbox"
@@ -1055,8 +1104,14 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                       onChange={(e) => setAccountActiveInput(e.target.checked)}
                       className="h-4 w-4 rounded border-slate-300 text-navy-900"
                     />
-                    <span>Aktif</span>
+                    <span>Status Akun Aktif</span>
                   </label>
+                </div>
+
+                <div className="flex items-center text-[11px] leading-snug text-slate-500 sm:col-span-6">
+                  <span>
+                    Jika Kelas / Rombel dipilih, saat guru login menu Absensi hanya menampilkan kelas tersebut.
+                  </span>
                 </div>
 
                 <div className="flex items-end sm:col-span-3">
@@ -1079,13 +1134,13 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
 
               <div>
                 <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-                  <div className="relative w-full sm:w-72">
+                  <div className="relative w-full sm:w-80">
                     <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
                     <input
                       type="text"
                       value={accountSearch}
                       onChange={(e) => setAccountSearch(e.target.value)}
-                      placeholder="Cari nama atau email akun guru..."
+                      placeholder="Cari nama, email, atau kelas akun guru..."
                       className="h-9 w-full rounded-lg border border-slate-200 bg-white pl-9 pr-3 text-xs text-slate-900 placeholder:text-slate-400 focus:border-navy-700 focus:outline-none"
                     />
                   </div>
@@ -1099,16 +1154,17 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                   </div>
                 ) : (
                   <div className="overflow-x-auto rounded-lg border border-slate-200">
-                    <table className="w-full min-w-[680px] border-collapse text-left text-xs">
+                    <table className="w-full min-w-[760px] border-collapse text-left text-xs">
                       <thead className="border-b border-slate-200 bg-slate-50 font-semibold text-slate-700">
                         <tr>
                           <th className="w-10 px-3 py-2.5 text-center">No</th>
                           <th className="px-3 py-2.5">Nama Guru</th>
                           <th className="px-3 py-2.5">Email Google / Belajar.id</th>
-                          <th className="w-32 px-3 py-2.5">Peran</th>
+                          <th className="w-28 px-3 py-2.5">Peran</th>
+                          <th className="w-32 px-3 py-2.5">Kelas / Rombel</th>
                           <th className="w-24 px-3 py-2.5">Status</th>
                           <th className="w-40 px-3 py-2.5">Keterangan</th>
-                          <th className="w-28 px-3 py-2.5 text-center">Aksi</th>
+                          <th className="w-24 px-3 py-2.5 text-center">Aksi</th>
                         </tr>
                       </thead>
                       <tbody className="divide-y divide-slate-100">
@@ -1123,6 +1179,11 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                             <td className="px-3 py-2.5 font-mono text-slate-700">{acc.email}</td>
                             <td className="px-3 py-2.5 text-slate-700">
                               {acc.role === 'admin' ? 'Admin Sekolah' : 'Guru / User'}
+                            </td>
+                            <td className="px-3 py-2.5 font-medium text-navy-900">
+                              {acc.assignedClass || (
+                                <span className="font-normal text-slate-400">Semua Kelas</span>
+                              )}
                             </td>
                             <td className="px-3 py-2.5">
                               <button
