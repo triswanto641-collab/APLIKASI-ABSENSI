@@ -1,6 +1,7 @@
 import React, { useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
+  Archive,
   Check,
   ClipboardPen,
   Copy,
@@ -26,6 +27,8 @@ interface ModulPreviewPanelProps {
   errorMessage: string | null;
   formData: ModulFormData;
   onUseSampleData: () => void;
+  onArchiveModul?: () => void;
+  isArchiving?: boolean;
 }
 
 interface ListItemEntry {
@@ -503,6 +506,8 @@ export const ModulPreviewPanel: React.FC<ModulPreviewPanelProps> = ({
   errorMessage,
   formData,
   onUseSampleData,
+  onArchiveModul,
+  isArchiving = false,
 }) => {
   const { printDocument } = usePrint();
   const { showToast } = useToast();
@@ -813,6 +818,23 @@ export const ModulPreviewPanel: React.FC<ModulPreviewPanelProps> = ({
             <FileDown className="h-3.5 w-3.5" />
             <span>{exportingWord ? 'Menyiapkan...' : 'Unduh Word (.doc)'}</span>
           </button>
+
+          {onArchiveModul && (
+            <button
+              type="button"
+              disabled={!hasContent || isGenerating || isArchiving}
+              onClick={onArchiveModul}
+              title="Simpan dan arsipkan modul ajar ini agar dapat dibuka kembali kapan saja"
+              className="h-8 inline-flex items-center gap-1.5 rounded-lg border border-amber-300 bg-amber-50 px-3 text-xs font-semibold text-amber-900 hover:bg-amber-100 transition-colors disabled:opacity-45 cursor-pointer"
+            >
+              {isArchiving ? (
+                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+              ) : (
+                <Archive className="h-3.5 w-3.5" />
+              )}
+              <span>{isArchiving ? 'Mengarsipkan...' : 'Arsipkan Modul'}</span>
+            </button>
+          )}
 
           <button
             type="button"

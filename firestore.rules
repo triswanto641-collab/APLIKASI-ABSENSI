@@ -547,12 +547,122 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
+    function isValidLibraryCondition(cond) {
+      return cond is string && cond in ['Baik', 'Rusak Ringan', 'Rusak Berat'];
+    }
+
+    function isValidLibraryBook(data) {
+      return data.keys().hasAll([
+          'schoolId', 'bookCode', 'title', 'category', 'author',
+          'totalCopies', 'availableStock', 'condition',
+          'createdBy', 'createdAt', 'updatedBy', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'schoolId', 'bookCode', 'title', 'category', 'author',
+          'totalCopies', 'availableStock', 'condition',
+          'createdBy', 'createdAt', 'updatedBy', 'updatedAt'
+        ])
+        && isValidSchoolId(data.schoolId)
+        && data.bookCode is string && data.bookCode.size() >= 1 && data.bookCode.size() <= 40
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 200
+        && data.category is string && data.category.size() >= 1 && data.category.size() <= 60
+        && data.author is string && data.author.size() <= 120
+        && data.totalCopies is number && data.totalCopies >= 1 && data.totalCopies <= 10000
+        && data.availableStock is number && data.availableStock >= 0 && data.availableStock <= data.totalCopies
+        && isValidLibraryCondition(data.condition)
+        && isValidId(data.createdBy)
+        && data.createdAt is timestamp
+        && isValidId(data.updatedBy)
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidLibraryLoan(data) {
+      return data.keys().hasAll([
+          'schoolId', 'borrowerType', 'borrowerId', 'borrowerName', 'borrowerInfo',
+          'bookId', 'bookCode', 'bookTitle', 'borrowDate', 'dueDate',
+          'returnDate', 'status', 'notes',
+          'createdBy', 'createdAt', 'updatedBy', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'schoolId', 'borrowerType', 'borrowerId', 'borrowerName', 'borrowerInfo',
+          'bookId', 'bookCode', 'bookTitle', 'borrowDate', 'dueDate',
+          'returnDate', 'status', 'notes',
+          'createdBy', 'createdAt', 'updatedBy', 'updatedAt'
+        ])
+        && isValidSchoolId(data.schoolId)
+        && data.borrowerType is string && data.borrowerType in ['siswa', 'guru']
+        && isValidId(data.borrowerId)
+        && data.borrowerName is string && data.borrowerName.size() >= 1 && data.borrowerName.size() <= 120
+        && data.borrowerInfo is string && data.borrowerInfo.size() <= 80
+        && isValidId(data.bookId)
+        && data.bookCode is string && data.bookCode.size() <= 40
+        && data.bookTitle is string && data.bookTitle.size() >= 1 && data.bookTitle.size() <= 200
+        && data.borrowDate is string && data.borrowDate.size() == 10 && data.borrowDate.matches('^\\d{4}-\\d{2}-\\d{2}$')
+        && data.dueDate is string && data.dueDate.size() == 10 && data.dueDate.matches('^\\d{4}-\\d{2}-\\d{2}$')
+        && data.returnDate is string && (data.returnDate == '' || (data.returnDate.size() == 10 && data.returnDate.matches('^\\d{4}-\\d{2}-\\d{2}$')))
+        && data.status is string && data.status in ['Dipinjam', 'Dikembalikan']
+        && data.notes is string && data.notes.size() <= 250
+        && isValidId(data.createdBy)
+        && data.createdAt is timestamp
+        && isValidId(data.updatedBy)
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidLibraryAsset(data) {
+      return data.keys().hasAll([
+          'schoolId', 'assetCode', 'assetName', 'quantity', 'condition', 'notes',
+          'createdBy', 'createdAt', 'updatedBy', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'schoolId', 'assetCode', 'assetName', 'quantity', 'condition', 'notes',
+          'createdBy', 'createdAt', 'updatedBy', 'updatedAt'
+        ])
+        && isValidSchoolId(data.schoolId)
+        && data.assetCode is string && data.assetCode.size() >= 1 && data.assetCode.size() <= 40
+        && data.assetName is string && data.assetName.size() >= 1 && data.assetName.size() <= 120
+        && data.quantity is number && data.quantity >= 1 && data.quantity <= 10000
+        && isValidLibraryCondition(data.condition)
+        && data.notes is string && data.notes.size() <= 250
+        && isValidId(data.createdBy)
+        && data.createdAt is timestamp
+        && isValidId(data.updatedBy)
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidModulArchive(data) {
+      return data.keys().hasAll([
+          'schoolId', 'title', 'mataPelajaran', 'faseKelas', 'semester', 'academicYear',
+          'bab', 'topikMateri', 'authorName', 'formDataJson', 'markdown',
+          'createdBy', 'createdAt', 'updatedBy', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'schoolId', 'title', 'mataPelajaran', 'faseKelas', 'semester', 'academicYear',
+          'bab', 'topikMateri', 'authorName', 'formDataJson', 'markdown',
+          'createdBy', 'createdAt', 'updatedBy', 'updatedAt'
+        ])
+        && isValidSchoolId(data.schoolId)
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 200
+        && data.mataPelajaran is string && data.mataPelajaran.size() >= 1 && data.mataPelajaran.size() <= 120
+        && data.faseKelas is string && data.faseKelas.size() >= 1 && data.faseKelas.size() <= 40
+        && data.semester is string && data.semester in ['Ganjil', 'Genap']
+        && data.academicYear is string && data.academicYear.size() >= 1 && data.academicYear.size() <= 30
+        && data.bab is string && data.bab.size() <= 150
+        && data.topikMateri is string && data.topikMateri.size() >= 1 && data.topikMateri.size() <= 200
+        && data.authorName is string && data.authorName.size() >= 1 && data.authorName.size() <= 120
+        && data.formDataJson is string && data.formDataJson.size() <= 12000
+        && data.markdown is string && data.markdown.size() >= 1 && data.markdown.size() <= 120000
+        && isValidId(data.createdBy)
+        && data.createdAt is timestamp
+        && isValidId(data.updatedBy)
+        && data.updatedAt is timestamp;
+    }
+
     // ==================== COLLECTION RULES ====================
 
     // 1. User Profiles (PII Isolated)
     match /users/{userId} {
       allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
-      allow list: if isVerified() && (existing().uid == request.auth.uid || isBootstrappedAdmin());
+      allow list: if isVerified() && (existing().uid == request.auth.uid || isAdmin());
 
       allow create: if isValidId(userId)
         && isOwner(userId)
@@ -577,13 +687,16 @@ service cloud.firestore {
           )
         );
 
-      allow delete: if isValidId(userId) && isAdmin();
+      allow delete: if isValidId(userId)
+        && isAdmin()
+        && userId != request.auth.uid
+        && (resource == null || existing().email.lower() != 'triswanto641@admin.sd.belajar.id');
     }
 
     // 2. Explicit Admins
     match /admins/{userId} {
-      allow get: if isValidId(userId) && (isOwner(userId) || isBootstrappedAdmin());
-      allow list: if isBootstrappedAdmin() || (isVerified() && existing().uid == request.auth.uid);
+      allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow list: if isAdmin() || (isVerified() && existing().uid == request.auth.uid);
 
       allow create: if isValidId(userId)
         && isBootstrappedAdmin()
@@ -593,7 +706,10 @@ service cloud.firestore {
         && incoming().createdAt == request.time;
 
       allow update: if false;
-      allow delete: if isValidId(userId) && isBootstrappedAdmin();
+      allow delete: if isValidId(userId)
+        && isAdmin()
+        && userId != request.auth.uid
+        && (resource == null || existing().email.lower() != 'triswanto641@admin.sd.belajar.id');
     }
 
     // 3. Shared School Settings
@@ -1106,13 +1222,13 @@ service cloud.firestore {
       allow delete: if false;
     }
 
-    // 21. Student Promotion & Retention Recap Records
+    // 21. Student Promotion & Retention Recap Records (Admin-Only Management, Signed-In Read)
     match /promotion_records/{recordId} {
       allow get: if isValidId(recordId) && isSignedIn() && (resource == null || isValidSchoolId(existing().schoolId));
       allow list: if isSignedIn() && isValidSchoolId(existing().schoolId);
 
       allow create: if isValidId(recordId)
-        && isVerified()
+        && isAdmin()
         && isValidPromotionRecord(incoming())
         && incoming().createdBy == request.auth.uid
         && incoming().updatedBy == request.auth.uid
@@ -1120,7 +1236,7 @@ service cloud.firestore {
         && incoming().updatedAt == request.time;
 
       allow update: if isValidId(recordId)
-        && isVerified()
+        && isAdmin()
         && isValidPromotionRecord(incoming())
         && incoming().schoolId == existing().schoolId
         && incoming().studentId == existing().studentId
@@ -1129,7 +1245,135 @@ service cloud.firestore {
         && incoming().updatedBy == request.auth.uid
         && incoming().updatedAt == request.time;
 
-      allow delete: if isValidId(recordId) && isVerified() && (resource == null || isValidSchoolId(existing().schoolId));
+      allow delete: if isValidId(recordId) && isAdmin() && (resource == null || isValidSchoolId(existing().schoolId));
+    }
+
+    // 22. School Library Books Collection
+    match /library_books/{bookId} {
+      allow get: if isValidId(bookId) && isSignedIn() && (resource == null || isValidSchoolId(existing().schoolId));
+      allow list: if isSignedIn() && isValidSchoolId(existing().schoolId);
+
+      allow create: if isValidId(bookId)
+        && isVerified()
+        && isValidLibraryBook(incoming())
+        && incoming().createdBy == request.auth.uid
+        && incoming().updatedBy == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isValidId(bookId)
+        && isVerified()
+        && isValidLibraryBook(incoming())
+        && incoming().schoolId == existing().schoolId
+        && incoming().createdBy == existing().createdBy
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedBy == request.auth.uid
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin()
+          || incoming().diff(existing()).affectedKeys().hasOnly([
+            'bookCode', 'title', 'category', 'author',
+            'totalCopies', 'availableStock', 'condition',
+            'updatedBy', 'updatedAt'
+          ])
+        );
+
+      allow delete: if isValidId(bookId) && isVerified() && (resource == null || isValidSchoolId(existing().schoolId));
+    }
+
+    // 23. School Library Circulation Loans
+    match /library_loans/{loanId} {
+      allow get: if isValidId(loanId) && isSignedIn() && (resource == null || isValidSchoolId(existing().schoolId));
+      allow list: if isSignedIn() && isValidSchoolId(existing().schoolId);
+
+      allow create: if isValidId(loanId)
+        && isVerified()
+        && isValidLibraryLoan(incoming())
+        && incoming().createdBy == request.auth.uid
+        && incoming().updatedBy == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && exists(/databases/$(database)/documents/library_books/$(incoming().bookId));
+
+      allow update: if isValidId(loanId)
+        && isVerified()
+        && isValidLibraryLoan(incoming())
+        && incoming().schoolId == existing().schoolId
+        && incoming().bookId == existing().bookId
+        && incoming().borrowerId == existing().borrowerId
+        && incoming().borrowerType == existing().borrowerType
+        && incoming().createdBy == existing().createdBy
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedBy == request.auth.uid
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin()
+          || incoming().diff(existing()).affectedKeys().hasOnly([
+            'returnDate', 'status', 'notes', 'updatedBy', 'updatedAt'
+          ])
+        );
+
+      allow delete: if isValidId(loanId) && isVerified() && (resource == null || isValidSchoolId(existing().schoolId));
+    }
+
+    // 24. School Library Non-Book Assets
+    match /library_assets/{assetId} {
+      allow get: if isValidId(assetId) && isSignedIn() && (resource == null || isValidSchoolId(existing().schoolId));
+      allow list: if isSignedIn() && isValidSchoolId(existing().schoolId);
+
+      allow create: if isValidId(assetId)
+        && isVerified()
+        && isValidLibraryAsset(incoming())
+        && incoming().createdBy == request.auth.uid
+        && incoming().updatedBy == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isValidId(assetId)
+        && isVerified()
+        && isValidLibraryAsset(incoming())
+        && incoming().schoolId == existing().schoolId
+        && incoming().createdBy == existing().createdBy
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedBy == request.auth.uid
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin()
+          || incoming().diff(existing()).affectedKeys().hasOnly([
+            'assetCode', 'assetName', 'quantity', 'condition', 'notes',
+            'updatedBy', 'updatedAt'
+          ])
+        );
+
+      allow delete: if isValidId(assetId) && isVerified() && (resource == null || isValidSchoolId(existing().schoolId));
+    }
+
+    // 25. Archived ModulKu Lesson Modules
+    match /modul_archives/{archiveId} {
+      allow get: if isValidId(archiveId) && isSignedIn() && (resource == null || isValidSchoolId(existing().schoolId));
+      allow list: if isSignedIn() && isValidSchoolId(existing().schoolId);
+
+      allow create: if isValidId(archiveId)
+        && isVerified()
+        && isValidModulArchive(incoming())
+        && incoming().createdBy == request.auth.uid
+        && incoming().updatedBy == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isValidId(archiveId)
+        && isVerified()
+        && (isAdmin() || isOwner(existing().createdBy))
+        && isValidModulArchive(incoming())
+        && incoming().schoolId == existing().schoolId
+        && incoming().createdBy == existing().createdBy
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedBy == request.auth.uid
+        && incoming().updatedAt == request.time;
+
+      allow delete: if isValidId(archiveId)
+        && isVerified()
+        && (resource == null || (isValidSchoolId(existing().schoolId) && (isAdmin() || isOwner(existing().createdBy))));
     }
   }
 }

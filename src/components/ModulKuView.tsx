@@ -1,12 +1,26 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { doc, onSnapshot } from 'firebase/firestore';
-import { RotateCcw, ClipboardPen } from 'lucide-react';
+import {
+  Archive,
+  ClipboardPen,
+  FolderOpen,
+  RotateCcw,
+  Search,
+  Trash2,
+  X,
+} from 'lucide-react';
 import { db } from '../firebase';
-import { recordModulKuGenerationInFirestore } from '../services/firestoreService';
+import {
+  createModulArchiveInFirestore,
+  deleteModulArchiveInFirestore,
+  recordModulKuGenerationInFirestore,
+} from '../services/firestoreService';
 import {
   DEFAULT_SCHOOL_SETTINGS,
+  formatIndonesianDate,
   getLocalDateISO,
   SCHOOL_LOGO_URL,
+  type ModulArchiveItem,
   type SchoolSettings,
   type TeacherItem,
 } from '../types';
@@ -17,8 +31,10 @@ import {
   SEMESTER_OPTIONS,
   type ModulFormData,
 } from '../types/modul';
+import { ConfirmModal, type ConfirmModalButton } from './ConfirmModal';
 import { TeacherFormPanel } from './TeacherFormPanel';
 import { ModulPreviewPanel } from './ModulPreviewPanel';
+import { useToast } from './Toast';
 import { getCandidateApiUrls } from '../utils/modulApi';
 
 const STORAGE_KEY = 'modul_ajar_sd_draft_v1';
@@ -155,6 +171,8 @@ interface ModulKuViewProps {
   hasExistingSettings?: boolean;
   teachersList?: TeacherItem[];
   defaultTeacherName?: string;
+  modulArchives?: ModulArchiveItem[];
+  isAdmin?: boolean;
   uid?: string;
 }
 
@@ -163,12 +181,24 @@ export const ModulKuView: React.FC<ModulKuViewProps> = ({
   hasExistingSettings = false,
   teachersList = [],
   defaultTeacherName = '',
+  modulArchives = [],
+  isAdmin = false,
   uid,
 }) => {
+  const { showToast } = useToast();
   const initialDraft = useRef(loadInitialDraft(settings));
   const [formData, setFormData] = useState<ModulFormData>(initialDraft.current.formData);
   const [markdown, setMarkdown] = useState<string>(initialDraft.current.markdown);
   const [isGenerating, setIsGenerating] = useState<boolean>(false);
+  const [isArchiving, setIsArchiving] = useState<boolean>(false);
+  const [archiveModalOpen, setArchiveModalOpen] = useState<boolean>(false);
+  const [archiveSearch, setArchiveSearch] = useState<string>('');
+  const [confirmState, setConfirmState] = useState<{
+    open: boolean;
+    title: string;
+    message: React.ReactNode;
+    buttons: ConfirmModalButton[];
+  }>({ open: false, title: '', message: null, buttons: [] });
   const [validationError, setValidationError] = useState<string | null>(null);
   const [apiError, setApiError] = useState<string | null>(null);
   const [resetNonce, setResetNonce] = useState<number>(0);
@@ -181,6 +211,20 @@ export const ModulKuView: React.FC<ModulKuViewProps> = ({
 
   const abortControllerRef = useRef<AbortController | null>(null);
   const previewContainerRef = useRef<HTMLDivElement>(null);
+
+  const filteredArchives = useMemo(() => {
+    const q = archiveSearch.trim().toLowerCase();
+    if (!q) return modulArchives;
+    return modulArchives.filter(
+      (item) =>
+        item.title.toLowerCase().includes(q) ||
+        item.mataPelajaran.toLowerCase().includes(q) ||
+        item.faseKelas.toLowerCase().includes(q) ||
+        item.topikMateri.toLowerCase().includes(q) ||
+        item.bab.toLowerCase().includes(q) ||
+        item.authorName.toLowerCase().includes(q)
+    );
+  }, [modulArchives, archiveSearch]);
 
   // Deteksi otomatis pergantian hari agar kuota otomatis reset menjadi 5 saat berganti tanggal
   useEffect(() => {
@@ -366,6 +410,128 @@ export const ModulKuView: React.FC<ModulKuViewProps> = ({
       abortControllerRef.current = null;
     }
     setIsGenerating(false);
+  };
+
+  const handleArchiveModul = async () => {
+    if (isGenerating || isArchiving) return;
+    if (!markdown.trim()) {
+      showToast('Susun modul ajar terlebih dahulu sebelum mengarsipkan.', 'info');
+      return;
+    }
+    if (!uid) {
+      showToast('Sesi pengguna tidak ditemukan. Muat ulang halaman lalu coba kembali.', 'error');
+      return;
+    }
+
+    setIsArchiving(true);
+    try {
+      const mapelLabel = formData.mataPelajaran.trim() || 'Modul Ajar';
+      const topicLabel = formData.topikMateri.trim() || formData.bab.trim() || formData.faseKelas;
+      const archiveTitle = `${mapelLabel} — ${topicLabel}`.slice(0, 200);
+      await createModulArchiveInFirestore({
+        title: archiveTitle,
+        mataPelajaran: mapelLabel,
+        faseKelas: formData.faseKelas,
+        semester: formData.semester === 'Genap' ? 'Genap' : 'Ganjil',
+        academicYear: formData.tahunPenyusunan || settings?.academicYear || '2026/2027',
+        bab: formData.bab.trim(),
+        topikMateri: formData.topikMateri.trim() || topicLabel,
+        authorName: formData.namaPenyusun.trim() || defaultTeacherName || 'Guru SD',
+        formDataJson: JSON.stringify(formData),
+        markdown,
+        uid,
+      });
+      showToast('Modul ajar berhasil diarsipkan dan tersimpan di cloud.', 'success');
+    } catch (err) {
+      showToast(
+        err instanceof Error ? `Gagal mengarsipkan modul: ${err.message}` : 'Gagal mengarsipkan modul.',
+        'error'
+      );
+    } finally {
+      setIsArchiving(false);
+    }
+  };
+
+  const handleOpenArchiveItem = (item: ModulArchiveItem) => {
+    if (isGenerating) {
+      showToast('Hentikan proses penyusunan modul yang sedang berjalan sebelum membuka arsip.', 'info');
+      return;
+    }
+    const baseDefaults = buildDefaultsWithSettings(settings);
+    let parsedForm: ModulFormData = {
+      ...baseDefaults,
+      namaPenyusun: item.authorName || baseDefaults.namaPenyusun,
+      mataPelajaran: item.mataPelajaran || baseDefaults.mataPelajaran,
+      bab: item.bab || '',
+      topikMateri: item.topikMateri || '',
+      tahunPenyusunan: item.academicYear || baseDefaults.tahunPenyusunan,
+      semester: item.semester === 'Genap' ? 'Genap' : 'Ganjil',
+      faseKelas: FASE_KELAS_OPTIONS.includes(item.faseKelas as ModulFormData['faseKelas'])
+        ? (item.faseKelas as ModulFormData['faseKelas'])
+        : baseDefaults.faseKelas,
+    };
+
+    if (item.formDataJson) {
+      try {
+        const raw = JSON.parse(item.formDataJson) as Partial<ModulFormData>;
+        parsedForm = {
+          ...parsedForm,
+          ...raw,
+          semester: raw.semester === 'Genap' ? 'Genap' : raw.semester === 'Ganjil' ? 'Ganjil' : parsedForm.semester,
+          faseKelas: FASE_KELAS_OPTIONS.includes(raw.faseKelas as ModulFormData['faseKelas'])
+            ? (raw.faseKelas as ModulFormData['faseKelas'])
+            : parsedForm.faseKelas,
+          modelPembelajaran: MODEL_PEMBELAJARAN_OPTIONS.includes(
+            raw.modelPembelajaran as ModulFormData['modelPembelajaran']
+          )
+            ? (raw.modelPembelajaran as ModulFormData['modelPembelajaran'])
+            : parsedForm.modelPembelajaran,
+          profilPancasila: Array.isArray(raw.profilPancasila)
+            ? raw.profilPancasila.filter((p): p is string => typeof p === 'string')
+            : parsedForm.profilPancasila,
+        };
+      } catch {
+        // Fallback to metadata fields constructed above
+      }
+    }
+
+    setFormData(parsedForm);
+    setMarkdown(item.markdown || '');
+    setValidationError(null);
+    setApiError(null);
+    setResetNonce((n) => n + 1);
+    setArchiveModalOpen(false);
+    showToast(`Arsip modul "${item.title}" berhasil dibuka.`, 'success');
+  };
+
+  const handleDeleteArchiveItem = (item: ModulArchiveItem) => {
+    setConfirmState({
+      open: true,
+      title: 'Hapus Arsip Modul',
+      message: (
+        <>
+          Hapus arsip modul <strong>{item.title}</strong> ({item.faseKelas}) dari daftar arsip sekolah?
+        </>
+      ),
+      buttons: [
+        { label: 'Batal', variant: 'secondary' },
+        {
+          label: 'Ya, Hapus',
+          variant: 'danger',
+          onClick: async () => {
+            try {
+              await deleteModulArchiveInFirestore(item.id);
+              showToast('Arsip modul berhasil dihapus.', 'info');
+            } catch (err) {
+              showToast(
+                err instanceof Error ? `Gagal menghapus arsip: ${err.message}` : 'Gagal menghapus arsip modul.',
+                'error'
+              );
+            }
+          },
+        },
+      ],
+    });
   };
 
   const validateForm = (data: ModulFormData): string | null => {
@@ -728,7 +894,16 @@ export const ModulKuView: React.FC<ModulKuViewProps> = ({
             </div>
           </div>
 
-          <div className="flex items-center gap-2 shrink-0">
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={() => setArchiveModalOpen(true)}
+              className="min-h-[38px] inline-flex items-center gap-1.5 rounded-lg border border-amber-300 bg-amber-50 px-3 py-1.5 text-xs font-semibold text-amber-900 hover:bg-amber-100 transition-colors cursor-pointer whitespace-nowrap shrink-0"
+            >
+              <Archive className="h-3.5 w-3.5 shrink-0" />
+              <span>Arsip Modul ({modulArchives.length})</span>
+            </button>
+
             <button
               type="button"
               disabled={isGenerating}
@@ -757,17 +932,12 @@ export const ModulKuView: React.FC<ModulKuViewProps> = ({
           <p className="font-medium text-blue-50">
             Kurikulum Merdeka Sekolah Dasar (Fase A, B, dan C)
           </p>
-          <div className="flex flex-col sm:items-end gap-1">
+          <div className="flex flex-col sm:items-end gap-1.5">
             <p className="text-blue-200 text-xs sm:whitespace-nowrap">
               Informasi Umum · Komponen Inti · LKPD &amp; Lampiran
             </p>
-            <p
-              className={`text-xs font-medium sm:whitespace-nowrap ${
-                remainingQuota === 0 ? 'text-amber-200' : 'text-blue-100'
-              }`}
-            >
-              Kuota pembuatan modul ajar: {MODUL_DAILY_QUOTA} modul per hari (Sisa hari ini:{' '}
-              {remainingQuota} modul)
+            <p className="inline-block w-fit rounded-md bg-white px-2.5 py-0.5 text-xs font-bold text-red-600 shadow-xs sm:whitespace-nowrap">
+              Limit Modul : {MODUL_DAILY_QUOTA} Modul /hari (Sisa hari ini: {remainingQuota} Modul)
             </p>
           </div>
         </div>
@@ -800,10 +970,139 @@ export const ModulKuView: React.FC<ModulKuViewProps> = ({
               errorMessage={apiError}
               formData={formData}
               onUseSampleData={handleUseSampleData}
+              onArchiveModul={handleArchiveModul}
+              isArchiving={isArchiving}
             />
           </div>
         </div>
       </main>
+
+      {/* Modal Arsip Modul Ajar */}
+      {archiveModalOpen && (
+        <div
+          className="no-print fixed inset-0 z-50 flex items-center justify-center bg-slate-950/50 p-4 backdrop-blur-[1px]"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="modul-archive-modal-title"
+        >
+          <div className="flex max-h-[85vh] w-full max-w-3xl flex-col overflow-hidden rounded-xl border border-slate-200 bg-white shadow-xl">
+            <div className="flex items-center justify-between border-b border-slate-200 px-5 py-4">
+              <div className="flex items-center gap-2.5">
+                <Archive className="h-5 w-5 text-amber-600" />
+                <div>
+                  <h3 id="modul-archive-modal-title" className="text-base font-bold text-slate-900">
+                    Arsip Modul Ajar ({modulArchives.length})
+                  </h3>
+                  <p className="text-xs text-slate-500">
+                    Buka kembali, sunting, atau cetak modul ajar yang sudah pernah diarsipkan.
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setArchiveModalOpen(false)}
+                className="flex h-8 w-8 items-center justify-center rounded-lg text-slate-500 hover:bg-slate-100 hover:text-slate-700"
+                aria-label="Tutup modal arsip modul"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <div className="border-b border-slate-100 px-5 py-3">
+              <div className="relative">
+                <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
+                <input
+                  type="text"
+                  value={archiveSearch}
+                  onChange={(e) => setArchiveSearch(e.target.value)}
+                  placeholder="Cari judul modul, mata pelajaran, fase/kelas, topik, atau nama penyusun..."
+                  className="h-10 w-full rounded-lg border border-slate-200 bg-white pl-9 pr-3 text-xs text-slate-900 placeholder:text-slate-400 focus:border-blue-700 focus:outline-none focus:ring-2 focus:ring-blue-700/15"
+                />
+              </div>
+            </div>
+
+            <div className="flex-1 overflow-y-auto p-5">
+              {filteredArchives.length === 0 ? (
+                <div className="rounded-lg border border-dashed border-slate-300 bg-slate-50 px-6 py-10 text-center">
+                  <Archive className="mx-auto h-8 w-8 text-slate-400" />
+                  <p className="mt-2 text-sm font-semibold text-slate-700">
+                    {modulArchives.length === 0
+                      ? 'Belum ada modul ajar yang diarsipkan'
+                      : 'Tidak ada arsip modul yang cocok dengan pencarian'}
+                  </p>
+                  <p className="mt-1 text-xs text-slate-500">
+                    {modulArchives.length === 0
+                      ? 'Setelah modul selesai dibuat, klik tombol "Arsipkan Modul" pada bilah pratinjau agar tersimpan.'
+                      : 'Coba ubah kata kunci pencarian Anda.'}
+                  </p>
+                </div>
+              ) : (
+                <div className="space-y-3">
+                  {filteredArchives.map((item) => {
+                    const canDelete = isAdmin || (Boolean(uid) && item.createdBy === uid);
+                    const dateText = item.updatedAtMs
+                      ? formatIndonesianDate(
+                          new Date(item.updatedAtMs).toISOString().slice(0, 10)
+                        )
+                      : '-';
+                    return (
+                      <div
+                        key={item.id}
+                        className="flex flex-col gap-3 rounded-lg border border-slate-200 bg-white p-4 transition-colors hover:border-blue-300 sm:flex-row sm:items-center sm:justify-between"
+                      >
+                        <div className="min-w-0 flex-1">
+                          <h4 className="truncate text-sm font-bold text-slate-900">
+                            {item.title}
+                          </h4>
+                          <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-slate-600">
+                            <span className="font-semibold text-blue-800">{item.faseKelas}</span>
+                            <span>{item.mataPelajaran}</span>
+                            <span>
+                              Sem. {item.semester} · TA {item.academicYear}
+                            </span>
+                          </div>
+                          <p className="mt-1 text-[11px] text-slate-500">
+                            Penyusun: <strong className="text-slate-700">{item.authorName}</strong> · Diarsipkan: {dateText}
+                          </p>
+                        </div>
+
+                        <div className="flex shrink-0 items-center gap-2">
+                          <button
+                            type="button"
+                            onClick={() => handleOpenArchiveItem(item)}
+                            className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-blue-900 px-3 text-xs font-semibold text-white hover:bg-blue-800 transition-colors cursor-pointer"
+                          >
+                            <FolderOpen className="h-3.5 w-3.5" />
+                            <span>Buka Modul</span>
+                          </button>
+                          {canDelete && (
+                            <button
+                              type="button"
+                              onClick={() => handleDeleteArchiveItem(item)}
+                              className="inline-flex h-8 items-center gap-1 rounded-lg border border-rose-200 bg-rose-50 px-2.5 text-xs font-semibold text-rose-700 hover:bg-rose-100 transition-colors cursor-pointer"
+                              title="Hapus arsip modul"
+                            >
+                              <Trash2 className="h-3.5 w-3.5" />
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      <ConfirmModal
+        open={confirmState.open}
+        title={confirmState.title}
+        message={confirmState.message}
+        buttons={confirmState.buttons}
+        onClose={() => setConfirmState((prev) => ({ ...prev, open: false }))}
+      />
     </div>
   );
 };

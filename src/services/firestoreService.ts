@@ -24,6 +24,8 @@ import {
   generateSafeId,
   getLocalDateISO,
   LETTER_TYPES,
+  LIBRARY_BOOK_CATEGORIES,
+  LIBRARY_CONDITION_OPTIONS,
   SCHEDULE_DAYS,
   SARPRAS_ROOMS,
   SCHOOL_ID,
@@ -37,6 +39,9 @@ import {
   type HomeroomTeacher,
   type LessonScheduleItem,
   type LetterType,
+  type LibraryBookCategory,
+  type LibraryBorrowerType,
+  type LibraryCondition,
   type Model8355Entry,
   type PromotionOutcome,
   type SarprasCondition,
@@ -2399,6 +2404,447 @@ export async function deletePromotionRecordsBatchInFirestore(
     });
   if (ops.length > 0) {
     await commitBatchedOperations(ops, 'promotion_records', 250);
+  }
+}
+
+export async function deleteSignedInUserInFirestore(params: {
+  targetUid: string;
+  targetRole: 'admin' | 'user';
+  targetEmail: string;
+}): Promise<void> {
+  const safeUid = clampStr(params.targetUid, 128);
+  const emailLower = clampStr(params.targetEmail, 200).toLowerCase();
+  if (!safeUid) {
+    throw new Error('ID akun pengguna tidak valid.');
+  }
+  if (emailLower === ADMIN_EMAIL) {
+    throw new Error('Akun Admin Utama tidak dapat dihapus.');
+  }
+
+  const userPath = `users/${safeUid}`;
+  const batch = writeBatch(db);
+  batch.delete(doc(db, 'users', safeUid));
+  if (params.targetRole === 'admin') {
+    batch.delete(doc(db, 'admins', safeUid));
+  }
+
+  try {
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, userPath);
+  }
+}
+
+function normalizeLibraryCondition(raw: string): LibraryCondition {
+  return (LIBRARY_CONDITION_OPTIONS as readonly string[]).includes(raw)
+    ? (raw as LibraryCondition)
+    : 'Baik';
+}
+
+function normalizeLibraryBookCategory(raw: string): LibraryBookCategory | string {
+  const trimmed = clampStr(raw, 60);
+  if (!trimmed) return LIBRARY_BOOK_CATEGORIES[0];
+  return trimmed;
+}
+
+function normalizeLibraryCount(val: number, min = 1, max = 10000): number {
+  const num = Math.round(Number(val));
+  if (!Number.isFinite(num) || num < min) return min;
+  if (num > max) return max;
+  return num;
+}
+
+export async function createLibraryBookInFirestore(params: {
+  bookCode: string;
+  title: string;
+  category: string;
+  author: string;
+  totalCopies: number;
+  availableStock?: number;
+  condition: LibraryCondition;
+  uid: string;
+}): Promise<string> {
+  const id = generateSafeId('bk');
+  const path = `library_books/${id}`;
+  const safeTotal = normalizeLibraryCount(params.totalCopies, 1, 10000);
+  const rawAvail =
+    typeof params.availableStock === 'number' && Number.isFinite(params.availableStock)
+      ? Math.round(params.availableStock)
+      : safeTotal;
+  const safeAvailable = Math.max(0, Math.min(safeTotal, rawAvail));
+
+  try {
+    await setDoc(doc(db, 'library_books', id), {
+      schoolId: SCHOOL_ID,
+      bookCode: clampStr(params.bookCode, 40) || 'BK-001',
+      title: clampStr(params.title, 200) || 'Judul Buku',
+      category: normalizeLibraryBookCategory(params.category),
+      author: clampStr(params.author, 120) || '-',
+      totalCopies: safeTotal,
+      availableStock: safeAvailable,
+      condition: normalizeLibraryCondition(params.condition),
+      createdBy: params.uid,
+      createdAt: serverTimestamp(),
+      updatedBy: params.uid,
+      updatedAt: serverTimestamp(),
+    });
+    return id;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, path);
+  }
+}
+
+export async function updateLibraryBookInFirestore(params: {
+  bookId: string;
+  bookCode: string;
+  title: string;
+  category: string;
+  author: string;
+  totalCopies: number;
+  availableStock: number;
+  condition: LibraryCondition;
+  uid: string;
+}): Promise<void> {
+  const path = `library_books/${params.bookId}`;
+  const safeTotal = normalizeLibraryCount(params.totalCopies, 1, 10000);
+  const safeAvailable = Math.max(0, Math.min(safeTotal, Math.round(Number(params.availableStock) || 0)));
+
+  try {
+    await updateDoc(doc(db, 'library_books', params.bookId), {
+      bookCode: clampStr(params.bookCode, 40) || 'BK-001',
+      title: clampStr(params.title, 200) || 'Judul Buku',
+      category: normalizeLibraryBookCategory(params.category),
+      author: clampStr(params.author, 120) || '-',
+      totalCopies: safeTotal,
+      availableStock: safeAvailable,
+      condition: normalizeLibraryCondition(params.condition),
+      updatedBy: params.uid,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function deleteLibraryBookInFirestore(bookId: string): Promise<void> {
+  const path = `library_books/${bookId}`;
+  try {
+    await deleteDoc(doc(db, 'library_books', bookId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
+export async function createLibraryLoanInFirestore(params: {
+  borrowerType: LibraryBorrowerType;
+  borrowerId: string;
+  borrowerName: string;
+  borrowerInfo: string;
+  bookId: string;
+  borrowDate: string;
+  dueDate: string;
+  notes: string;
+  uid: string;
+}): Promise<string> {
+  const loanId = generateSafeId('ln');
+  const path = `library_loans/${loanId}`;
+  const safeBorrowDate = /^\d{4}-\d{2}-\d{2}$/.test(params.borrowDate)
+    ? params.borrowDate
+    : getLocalDateISO();
+  const safeDueDate = /^\d{4}-\d{2}-\d{2}$/.test(params.dueDate)
+    ? params.dueDate
+    : getLocalDateISO();
+  const safeType: LibraryBorrowerType = params.borrowerType === 'guru' ? 'guru' : 'siswa';
+  const cleanBorrowerId = clampStr(params.borrowerId, 128).replace(/[^a-zA-Z0-9_-]/g, '');
+  const cleanBookId = clampStr(params.bookId, 128).replace(/[^a-zA-Z0-9_-]/g, '');
+
+  if (!cleanBorrowerId || !cleanBookId) {
+    throw new Error('Peminjam dan buku wajib dipilih.');
+  }
+
+  try {
+    await runTransaction(db, async (tx) => {
+      const bookRef = doc(db, 'library_books', cleanBookId);
+      const bookSnap = await tx.get(bookRef);
+      if (!bookSnap.exists()) {
+        throw new Error('Data buku yang dipilih tidak ditemukan.');
+      }
+
+      const bookData = bookSnap.data();
+      const prevAvailable =
+        typeof bookData.availableStock === 'number' && Number.isFinite(bookData.availableStock)
+          ? Math.round(bookData.availableStock)
+          : 0;
+
+      if (prevAvailable <= 0) {
+        throw new Error('Stok buku yang tersedia sedang habis (0).');
+      }
+
+      tx.update(bookRef, {
+        availableStock: prevAvailable - 1,
+        updatedBy: params.uid,
+        updatedAt: serverTimestamp(),
+      });
+
+      tx.set(doc(db, 'library_loans', loanId), {
+        schoolId: SCHOOL_ID,
+        borrowerType: safeType,
+        borrowerId: cleanBorrowerId,
+        borrowerName: clampStr(params.borrowerName, 120) || 'Peminjam',
+        borrowerInfo: clampStr(params.borrowerInfo, 80),
+        bookId: cleanBookId,
+        bookCode: clampStr(String(bookData.bookCode || ''), 40),
+        bookTitle: clampStr(String(bookData.title || ''), 200) || 'Buku Perpustakaan',
+        borrowDate: safeBorrowDate,
+        dueDate: safeDueDate,
+        returnDate: '',
+        status: 'Dipinjam',
+        notes: clampStr(params.notes, 250),
+        createdBy: params.uid,
+        createdAt: serverTimestamp(),
+        updatedBy: params.uid,
+        updatedAt: serverTimestamp(),
+      });
+    });
+
+    return loanId;
+  } catch (error) {
+    if (
+      error instanceof Error &&
+      (error.message.includes('tidak ditemukan') ||
+        error.message.includes('habis'))
+    ) {
+      throw error;
+    }
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+export async function returnLibraryBookInFirestore(params: {
+  loanId: string;
+  bookId: string;
+  returnDate?: string;
+  uid: string;
+}): Promise<void> {
+  const path = `library_loans/${params.loanId}`;
+  const safeReturnDate =
+    params.returnDate && /^\d{4}-\d{2}-\d{2}$/.test(params.returnDate)
+      ? params.returnDate
+      : getLocalDateISO();
+
+  try {
+    await runTransaction(db, async (tx) => {
+      const loanRef = doc(db, 'library_loans', params.loanId);
+      const loanSnap = await tx.get(loanRef);
+      if (!loanSnap.exists()) {
+        throw new Error('Data peminjaman tidak ditemukan.');
+      }
+
+      const loanData = loanSnap.data();
+      if (loanData.status === 'Dikembalikan') {
+        throw new Error('Buku ini sudah ditandai dikembalikan.');
+      }
+
+      const targetBookId = String(loanData.bookId || params.bookId || '');
+      const bookRef = targetBookId ? doc(db, 'library_books', targetBookId) : null;
+      const bookSnap = bookRef ? await tx.get(bookRef) : null;
+
+      tx.update(loanRef, {
+        status: 'Dikembalikan',
+        returnDate: safeReturnDate,
+        updatedBy: params.uid,
+        updatedAt: serverTimestamp(),
+      });
+
+      if (bookRef && bookSnap && bookSnap.exists()) {
+        const bData = bookSnap.data();
+        const totalCopies =
+          typeof bData.totalCopies === 'number' && Number.isFinite(bData.totalCopies)
+            ? Math.max(1, Math.round(bData.totalCopies))
+            : 1;
+        const prevAvailable =
+          typeof bData.availableStock === 'number' && Number.isFinite(bData.availableStock)
+            ? Math.max(0, Math.round(bData.availableStock))
+            : 0;
+        const nextAvailable = Math.min(totalCopies, prevAvailable + 1);
+
+        tx.update(bookRef, {
+          availableStock: nextAvailable,
+          updatedBy: params.uid,
+          updatedAt: serverTimestamp(),
+        });
+      }
+    });
+  } catch (error) {
+    if (
+      error instanceof Error &&
+      (error.message.includes('tidak ditemukan') ||
+        error.message.includes('sudah ditandai dikembalikan'))
+    ) {
+      throw error;
+    }
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function deleteLibraryLoanInFirestore(params: {
+  loanId: string;
+  uid: string;
+}): Promise<void> {
+  const path = `library_loans/${params.loanId}`;
+  try {
+    await runTransaction(db, async (tx) => {
+      const loanRef = doc(db, 'library_loans', params.loanId);
+      const loanSnap = await tx.get(loanRef);
+      if (!loanSnap.exists()) return;
+
+      const loanData = loanSnap.data();
+      const targetBookId = String(loanData.bookId || '');
+      let bookRef = null;
+      let bookSnap = null;
+      if (loanData.status === 'Dipinjam' && targetBookId) {
+        bookRef = doc(db, 'library_books', targetBookId);
+        bookSnap = await tx.get(bookRef);
+      }
+
+      if (bookRef && bookSnap && bookSnap.exists()) {
+        const bData = bookSnap.data();
+        const totalCopies =
+          typeof bData.totalCopies === 'number' && Number.isFinite(bData.totalCopies)
+            ? Math.max(1, Math.round(bData.totalCopies))
+            : 1;
+        const prevAvailable =
+          typeof bData.availableStock === 'number' && Number.isFinite(bData.availableStock)
+            ? Math.max(0, Math.round(bData.availableStock))
+            : 0;
+        tx.update(bookRef, {
+          availableStock: Math.min(totalCopies, prevAvailable + 1),
+          updatedBy: params.uid,
+          updatedAt: serverTimestamp(),
+        });
+      }
+
+      tx.delete(loanRef);
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
+export async function createLibraryAssetInFirestore(params: {
+  assetCode: string;
+  assetName: string;
+  quantity: number;
+  condition: LibraryCondition;
+  notes: string;
+  uid: string;
+}): Promise<string> {
+  const id = generateSafeId('ast');
+  const path = `library_assets/${id}`;
+  try {
+    await setDoc(doc(db, 'library_assets', id), {
+      schoolId: SCHOOL_ID,
+      assetCode: clampStr(params.assetCode, 40) || 'AST-001',
+      assetName: clampStr(params.assetName, 120) || 'Inventaris Perpustakaan',
+      quantity: normalizeLibraryCount(params.quantity, 1, 10000),
+      condition: normalizeLibraryCondition(params.condition),
+      notes: clampStr(params.notes, 250),
+      createdBy: params.uid,
+      createdAt: serverTimestamp(),
+      updatedBy: params.uid,
+      updatedAt: serverTimestamp(),
+    });
+    return id;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, path);
+  }
+}
+
+export async function updateLibraryAssetInFirestore(params: {
+  assetId: string;
+  assetCode: string;
+  assetName: string;
+  quantity: number;
+  condition: LibraryCondition;
+  notes: string;
+  uid: string;
+}): Promise<void> {
+  const path = `library_assets/${params.assetId}`;
+  try {
+    await updateDoc(doc(db, 'library_assets', params.assetId), {
+      assetCode: clampStr(params.assetCode, 40) || 'AST-001',
+      assetName: clampStr(params.assetName, 120) || 'Inventaris Perpustakaan',
+      quantity: normalizeLibraryCount(params.quantity, 1, 10000),
+      condition: normalizeLibraryCondition(params.condition),
+      notes: clampStr(params.notes, 250),
+      updatedBy: params.uid,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function deleteLibraryAssetInFirestore(assetId: string): Promise<void> {
+  const path = `library_assets/${assetId}`;
+  try {
+    await deleteDoc(doc(db, 'library_assets', assetId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
+export async function createModulArchiveInFirestore(params: {
+  title: string;
+  mataPelajaran: string;
+  faseKelas: string;
+  semester: 'Ganjil' | 'Genap';
+  academicYear: string;
+  bab: string;
+  topikMateri: string;
+  authorName: string;
+  formDataJson: string;
+  markdown: string;
+  uid: string;
+}): Promise<string> {
+  const id = generateSafeId('mod');
+  const path = `modul_archives/${id}`;
+  const safeSemester: 'Ganjil' | 'Genap' = params.semester === 'Genap' ? 'Genap' : 'Ganjil';
+  const trimmedMd = String(params.markdown || '').trim().slice(0, 120000);
+  if (!trimmedMd) {
+    throw new Error('Isi modul ajar masih kosong.');
+  }
+
+  try {
+    await setDoc(doc(db, 'modul_archives', id), {
+      schoolId: SCHOOL_ID,
+      title: clampStr(params.title, 200) || 'Modul Ajar Kurikulum Merdeka',
+      mataPelajaran: clampStr(params.mataPelajaran, 120) || 'Pembelajaran SD',
+      faseKelas: clampStr(params.faseKelas, 40) || 'Fase B - Kelas 4',
+      semester: safeSemester,
+      academicYear: clampStr(params.academicYear, 30) || '2026/2027',
+      bab: clampStr(params.bab, 150),
+      topikMateri: clampStr(params.topikMateri, 200) || 'Materi Pembelajaran',
+      authorName: clampStr(params.authorName, 120) || 'Guru SD',
+      formDataJson: String(params.formDataJson || '').slice(0, 12000),
+      markdown: trimmedMd,
+      createdBy: params.uid,
+      createdAt: serverTimestamp(),
+      updatedBy: params.uid,
+      updatedAt: serverTimestamp(),
+    });
+    return id;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, path);
+  }
+}
+
+export async function deleteModulArchiveInFirestore(archiveId: string): Promise<void> {
+  const path = `modul_archives/${archiveId}`;
+  try {
+    await deleteDoc(doc(db, 'modul_archives', archiveId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
   }
 }
 

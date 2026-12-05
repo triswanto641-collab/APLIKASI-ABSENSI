@@ -55,7 +55,7 @@ export const CLOUDFLARE_DASHBOARD_URL = 'https://dash.cloudflare.com/';
 export const SI_NYIUR_WEB_URL = 'https://si-nyiur.triswanto641.workers.dev/';
 export const NETLIFY_PROJECT_URL = CLOUDFLARE_DASHBOARD_URL;
 
-export type AppTab = 'home' | 'announcements' | 'ptk' | 'master-students' | 'daily' | 'recap' | 'students' | 'settings' | 'homeroom' | 'cases' | 'model8355' | 'schedules' | 'sarpras' | 'letters' | 'documentation' | 'modulku' | 'custom';
+export type AppTab = 'home' | 'announcements' | 'ptk' | 'master-students' | 'daily' | 'recap' | 'students' | 'settings' | 'homeroom' | 'cases' | 'model8355' | 'schedules' | 'sarpras' | 'letters' | 'documentation' | 'library-circulation' | 'library-books' | 'library-assets' | 'modulku' | 'custom';
 
 export const DOCUMENTATION_CATEGORIES = ['Akademik', 'Kesiswaan', 'Humas', 'Rapat', 'Lainnya'] as const;
 export type DocumentationCategory = (typeof DOCUMENTATION_CATEGORIES)[number];
@@ -303,6 +303,88 @@ export interface PromotionRecord {
   outcome: PromotionOutcome;
   notes: string;
   recordedByName: string;
+  createdBy?: string;
+  createdAtMs?: number;
+  updatedAtMs?: number;
+}
+
+export const LIBRARY_CONDITION_OPTIONS = ['Baik', 'Rusak Ringan', 'Rusak Berat'] as const;
+export type LibraryCondition = (typeof LIBRARY_CONDITION_OPTIONS)[number];
+
+export const LIBRARY_BOOK_CATEGORIES = [
+  'Buku Pelajaran / Teks',
+  'Fiksi / Cerita Anak',
+  'Nonfiksi / Pengetahuan',
+  'Referensi / Kamus',
+  'Majalah / Bacaan',
+  'Lainnya',
+] as const;
+export type LibraryBookCategory = (typeof LIBRARY_BOOK_CATEGORIES)[number];
+
+export interface LibraryBookItem {
+  id: string;
+  schoolId: string;
+  bookCode: string;
+  title: string;
+  category: string;
+  author: string;
+  totalCopies: number;
+  availableStock: number;
+  condition: LibraryCondition;
+  createdBy?: string;
+  createdAtMs?: number;
+  updatedAtMs?: number;
+}
+
+export type LibraryBorrowerType = 'siswa' | 'guru';
+export type LibraryLoanStatus = 'Dipinjam' | 'Dikembalikan';
+
+export interface LibraryLoanItem {
+  id: string;
+  schoolId: string;
+  borrowerType: LibraryBorrowerType;
+  borrowerId: string;
+  borrowerName: string;
+  borrowerInfo: string;
+  bookId: string;
+  bookCode: string;
+  bookTitle: string;
+  borrowDate: string;
+  dueDate: string;
+  returnDate: string;
+  status: LibraryLoanStatus;
+  notes: string;
+  createdBy?: string;
+  createdAtMs?: number;
+  updatedAtMs?: number;
+}
+
+export interface LibraryAssetItem {
+  id: string;
+  schoolId: string;
+  assetCode: string;
+  assetName: string;
+  quantity: number;
+  condition: LibraryCondition;
+  notes: string;
+  createdBy?: string;
+  createdAtMs?: number;
+  updatedAtMs?: number;
+}
+
+export interface ModulArchiveItem {
+  id: string;
+  schoolId: string;
+  title: string;
+  mataPelajaran: string;
+  faseKelas: string;
+  semester: 'Ganjil' | 'Genap';
+  academicYear: string;
+  bab: string;
+  topikMateri: string;
+  authorName: string;
+  formDataJson: string;
+  markdown: string;
   createdBy?: string;
   createdAtMs?: number;
   updatedAtMs?: number;

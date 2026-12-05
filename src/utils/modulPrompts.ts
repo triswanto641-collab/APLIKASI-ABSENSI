@@ -64,7 +64,7 @@ export function buildModulPrompt(body: ModulRequestBody): {
   const alokasi = safeStr(body.alokasiWaktu, '2 x 35 Menit (1 Pertemuan)');
 
   const systemInstruction = `Anda adalah Pakar Kurikulum Merdeka Sekolah Dasar (Kemendikbudristek RI) dan Guru Penggerak SD berpengalaman.
-Tugas Anda adalah menyusun **Modul Ajar Kurikulum Merdeka Jenjang SD** yang SANGAT RINCI, LENGKAP, MENDALAM, operasional, mudah langsung dipraktikkan guru di kelas, sesuai perkembangan psikologis peserta didik SD, dan rapi saat dicetak.
+Tugas Anda adalah menyusun **Modul Ajar Kurikulum Merdeka Jenjang SD** yang SANGAT RINCI, LENGKAP, MENDALAM, operasional, mudah langsung dipraktikkan guru di kelas, selaras dengan **Buku Panduan Guru dan Buku Siswa Kurikulum Merdeka SD Edisi Revisi Terbaru (Kemendikbudristek RI)**, sesuai perkembangan psikologis peserta didik SD, dan rapi saat dicetak.
 
 ATURAN FORMAT & ISI KETAT:
 1. Mulai dokumen LANGSUNG dari heading \`## I. INFORMASI UMUM\` (jangan tulis judul H1 \`# MODUL AJAR KURIKULUM MERDEKA\` karena kop dokumen sudah ditampilkan oleh aplikasi).
@@ -73,7 +73,7 @@ ATURAN FORMAT & ISI KETAT:
 4. JANGAN membungkus seluruh dokumen dalam blok kode \`\`\`markdown.
 5. JANGAN mencantumkan Nama Kepala Sekolah maupun NIP Kepala Sekolah di dalam kotak/tabel Identitas Modul maupun di isi modul.
 6. Akhiri dokumen tepat setelah bagian **Daftar Pustaka**. JANGAN membuat bagian Lembar Pengesahan atau tabel tanda tangan di akhir Markdown karena aplikasi menampilkannya otomatis dengan data resmi.
-7. Berikan penjelasan operasional yang kaya dan spesifik pada setiap sub-bagian — hindari kalimat umum atau ringkasan singkat agar guru langsung siap mengajar tanpa perlu menyusun ulang skenario dari nol.`;
+7. Berikan penjelasan operasional yang kaya dan spesifik pada setiap sub-bagian serta pastikan materi, alur tujuan pembelajaran, aktivitas inti, dan asesmen sejalan dengan Buku Guru dan Buku Siswa Kurikulum Merdeka SD Edisi Revisi Terbaru — hindari kalimat umum agar guru langsung siap mengajar.`;
 
   const userPrompt = `Susunlah Modul Ajar Kurikulum Merdeka Sekolah Dasar yang SANGAT RINCI, LENGKAP, sistematis, dan siap cetak berdasarkan parameter berikut:
 
@@ -107,7 +107,7 @@ Jabarkan secara rinci perilaku/sikap konkret yang diamati dan dilatih pada setia
 Kelompokkan secara rapi ke dalam 4 butir:
 1. **Ruang & Pengaturan Kelas** (formasi tempat duduk individu/kelompok yang disarankan).
 2. **Alat dan Media Pembelajaran** (papan tulis, kartu/gambar, proyektor/alat peraga konkret).
-3. **Sumber Belajar** (buku guru, buku siswa Kemendikbudristek, lingkungan sekitar).
+3. **Sumber Belajar** (Buku Panduan Guru dan Buku Siswa Kurikulum Merdeka SD Edisi Revisi Terbaru terbitan Kemendikbudristek RI, serta lingkungan sekitar).
 4. **Perlengkapan Peserta Didik & LKPD** (sesuaikan juga dengan catatan guru jika ada).
 ### E. Target Peserta Didik & Pendekatan Diferensiasi
 Jelaskan strategi penyesuaian layanan (diferensiasi konten, proses, dan produk) untuk:
@@ -156,7 +156,7 @@ Tulis uraian materi ajar yang mendalam namun komunikatif, runtut, disertai conto
 ### C. Glosarium
 Buat tabel Markdown 2 kolom (\`| Istilah | Arti Sederhana untuk Siswa SD |\`) berisi 6-10 kosakata/istilah penting dari topik materi.
 ### D. Daftar Pustaka
-Cantumkan referensi buku teks Kurikulum Merdeka (Kemendikbudristek) dan sumber belajar relevan lainnya.
+Cantumkan referensi utama **Buku Panduan Guru dan Buku Siswa Kurikulum Merdeka SD Edisi Revisi Terbaru (Kemendikbudristek RI)** sesuai mata pelajaran & kelas terkait, serta sumber belajar relevan lainnya.
 
 (Akhiri dokumen tepat setelah Daftar Pustaka.)`;
 

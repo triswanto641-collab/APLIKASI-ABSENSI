@@ -1572,6 +1572,351 @@
         "updatedBy",
         "updatedAt"
       ]
+    },
+    "LibraryBook": {
+      "title": "LibraryBook",
+      "description": "Library book collection and stock item.",
+      "type": "object",
+      "properties": {
+        "schoolId": {
+          "type": "string",
+          "enum": ["sd_utama"]
+        },
+        "bookCode": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 40
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "category": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60
+        },
+        "author": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "totalCopies": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 10000
+        },
+        "availableStock": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 10000
+        },
+        "condition": {
+          "type": "string",
+          "enum": ["Baik", "Rusak Ringan", "Rusak Berat"]
+        },
+        "createdBy": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedBy": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "schoolId",
+        "bookCode",
+        "title",
+        "category",
+        "author",
+        "totalCopies",
+        "availableStock",
+        "condition",
+        "createdBy",
+        "createdAt",
+        "updatedBy",
+        "updatedAt"
+      ]
+    },
+    "LibraryLoan": {
+      "title": "LibraryLoan",
+      "description": "Library book circulation loan and return record.",
+      "type": "object",
+      "properties": {
+        "schoolId": {
+          "type": "string",
+          "enum": ["sd_utama"]
+        },
+        "borrowerType": {
+          "type": "string",
+          "enum": ["siswa", "guru"]
+        },
+        "borrowerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "borrowerName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "borrowerInfo": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "bookId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "bookCode": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "bookTitle": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "borrowDate": {
+          "type": "string",
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+          "maxLength": 10
+        },
+        "dueDate": {
+          "type": "string",
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+          "maxLength": 10
+        },
+        "returnDate": {
+          "type": "string",
+          "maxLength": 10
+        },
+        "status": {
+          "type": "string",
+          "enum": ["Dipinjam", "Dikembalikan"]
+        },
+        "notes": {
+          "type": "string",
+          "maxLength": 250
+        },
+        "createdBy": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedBy": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "schoolId",
+        "borrowerType",
+        "borrowerId",
+        "borrowerName",
+        "borrowerInfo",
+        "bookId",
+        "bookCode",
+        "bookTitle",
+        "borrowDate",
+        "dueDate",
+        "returnDate",
+        "status",
+        "notes",
+        "createdBy",
+        "createdAt",
+        "updatedBy",
+        "updatedAt"
+      ]
+    },
+    "LibraryAsset": {
+      "title": "LibraryAsset",
+      "description": "Non-book library inventory asset item such as shelves, tables, and chairs.",
+      "type": "object",
+      "properties": {
+        "schoolId": {
+          "type": "string",
+          "enum": ["sd_utama"]
+        },
+        "assetCode": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 40
+        },
+        "assetName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "quantity": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 10000
+        },
+        "condition": {
+          "type": "string",
+          "enum": ["Baik", "Rusak Ringan", "Rusak Berat"]
+        },
+        "notes": {
+          "type": "string",
+          "maxLength": 250
+        },
+        "createdBy": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedBy": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "schoolId",
+        "assetCode",
+        "assetName",
+        "quantity",
+        "condition",
+        "notes",
+        "createdBy",
+        "createdAt",
+        "updatedBy",
+        "updatedAt"
+      ]
+    },
+    "ModulArchive": {
+      "title": "ModulArchive",
+      "description": "Archived lesson plan module created in ModulKu.",
+      "type": "object",
+      "properties": {
+        "schoolId": {
+          "type": "string",
+          "enum": ["sd_utama"]
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "mataPelajaran": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "faseKelas": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 40
+        },
+        "semester": {
+          "type": "string",
+          "enum": ["Ganjil", "Genap"]
+        },
+        "academicYear": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 30
+        },
+        "bab": {
+          "type": "string",
+          "maxLength": 150
+        },
+        "topikMateri": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "authorName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "formDataJson": {
+          "type": "string",
+          "maxLength": 12000
+        },
+        "markdown": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120000
+        },
+        "createdBy": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedBy": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "schoolId",
+        "title",
+        "mataPelajaran",
+        "faseKelas",
+        "semester",
+        "academicYear",
+        "bab",
+        "topikMateri",
+        "authorName",
+        "formDataJson",
+        "markdown",
+        "createdBy",
+        "createdAt",
+        "updatedBy",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -1658,6 +2003,22 @@
     "/promotion_records/{recordId}": {
       "schema": { "$ref": "#/entities/PromotionRecord" },
       "description": "Student promotion and retention recap records per academic year and class."
+    },
+    "/library_books/{bookId}": {
+      "schema": { "$ref": "#/entities/LibraryBook" },
+      "description": "School library book collection and available stock records."
+    },
+    "/library_loans/{loanId}": {
+      "schema": { "$ref": "#/entities/LibraryLoan" },
+      "description": "School library book borrowing and return circulation records."
+    },
+    "/library_assets/{assetId}": {
+      "schema": { "$ref": "#/entities/LibraryAsset" },
+      "description": "Non-book library inventory assets such as bookshelves, tables, and chairs."
+    },
+    "/modul_archives/{archiveId}": {
+      "schema": { "$ref": "#/entities/ModulArchive" },
+      "description": "Archived ModulKu lesson modules saved by teachers and admins."
     }
   }
 }

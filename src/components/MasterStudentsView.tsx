@@ -55,6 +55,7 @@ interface MasterStudentsViewProps {
   promotionRecords: PromotionRecord[];
   settings: SchoolSettings;
   teachersByClass: Partial<Record<ClassName, HomeroomTeacher>>;
+  isAdmin: boolean;
   recorderName?: string;
   uid: string;
 }
@@ -105,6 +106,7 @@ export const MasterStudentsView: React.FC<MasterStudentsViewProps> = ({
   promotionRecords,
   settings,
   teachersByClass,
+  isAdmin,
   recorderName = 'Guru / Admin',
   uid,
 }) => {
@@ -257,6 +259,10 @@ export const MasterStudentsView: React.FC<MasterStudentsViewProps> = ({
   };
 
   const openPromotionModal = (initialClassOverride?: ClassName) => {
+    if (!isAdmin) {
+      showToast('Hanya Admin sekolah yang dapat mengelola data master siswa.', 'info');
+      return;
+    }
     const initialSource: ClassName =
       initialClassOverride ||
       (classFilter !== 'ALL'
@@ -310,6 +316,7 @@ export const MasterStudentsView: React.FC<MasterStudentsViewProps> = ({
   };
 
   const handleExecutePromotion = async () => {
+    if (!isAdmin) return;
     const selectedStudents = promoSourceStudents.filter((s) => promoSelectedIds.has(s.id));
     if (selectedStudents.length === 0) {
       showToast('Pilih minimal satu siswa terlebih dahulu.', 'error');
@@ -419,6 +426,7 @@ export const MasterStudentsView: React.FC<MasterStudentsViewProps> = ({
   };
 
   const openAddModal = () => {
+    if (!isAdmin) return;
     setEditingStudent(null);
     setFormClassName(classFilter !== 'ALL' ? classFilter : CLASS_LIST[0]);
     setFormNis('');
@@ -437,6 +445,7 @@ export const MasterStudentsView: React.FC<MasterStudentsViewProps> = ({
   };
 
   const openEditModal = (stu: Student) => {
+    if (!isAdmin) return;
     const ext = model8355ByStudent[stu.id];
     setEditingStudent(stu);
     setFormClassName(stu.className);
@@ -457,6 +466,7 @@ export const MasterStudentsView: React.FC<MasterStudentsViewProps> = ({
 
   const handleSaveStudent = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (!isAdmin) return;
     const cleanName = formName.trim();
     if (!cleanName) {
       showToast('Nama lengkap siswa wajib diisi.', 'error');
@@ -524,6 +534,7 @@ export const MasterStudentsView: React.FC<MasterStudentsViewProps> = ({
   };
 
   const handleDeleteStudent = (stu: Student) => {
+    if (!isAdmin) return;
     setConfirmState({
       open: true,
       title: 'Hapus Siswa dari Buku Induk',
@@ -718,7 +729,7 @@ export const MasterStudentsView: React.FC<MasterStudentsViewProps> = ({
   const handleImportExcelFile = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     e.target.value = '';
-    if (!file) return;
+    if (!file || !isAdmin) return;
 
     const reader = new FileReader();
     reader.onload = async (ev) => {
@@ -804,22 +815,26 @@ export const MasterStudentsView: React.FC<MasterStudentsViewProps> = ({
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
-            <button
-              type="button"
-              onClick={openAddModal}
-              className="inline-flex h-10 shrink-0 items-center gap-2 whitespace-nowrap rounded-lg bg-navy-900 px-3.5 text-sm font-semibold text-white transition-colors hover:bg-navy-800"
-            >
-              <Plus className="h-4 w-4" />
-              <span>Tambah Siswa</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => openPromotionModal()}
-              className="inline-flex h-10 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg border border-emerald-300 bg-emerald-50 px-3.5 text-xs font-semibold text-emerald-800 transition-colors hover:bg-emerald-100"
-            >
-              <GraduationCap className="h-4 w-4" />
-              <span>Naik Kelas</span>
-            </button>
+            {isAdmin && (
+              <>
+                <button
+                  type="button"
+                  onClick={openAddModal}
+                  className="inline-flex h-10 shrink-0 items-center gap-2 whitespace-nowrap rounded-lg bg-navy-900 px-3.5 text-sm font-semibold text-white transition-colors hover:bg-navy-800"
+                >
+                  <Plus className="h-4 w-4" />
+                  <span>Tambah Siswa</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => openPromotionModal()}
+                  className="inline-flex h-10 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg border border-emerald-300 bg-emerald-50 px-3.5 text-xs font-semibold text-emerald-800 transition-colors hover:bg-emerald-100"
+                >
+                  <GraduationCap className="h-4 w-4" />
+                  <span>Naik Kelas</span>
+                </button>
+              </>
+            )}
             <button
               type="button"
               onClick={() =>
@@ -838,32 +853,36 @@ export const MasterStudentsView: React.FC<MasterStudentsViewProps> = ({
             </button>
             {activeSubView === 'master' && (
               <>
-                <button
-                  type="button"
-                  onClick={handleDownloadTemplate}
-                  className="inline-flex h-10 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg border border-slate-200 bg-white px-3 text-xs font-semibold text-slate-700 transition-colors hover:bg-slate-50"
-                >
-                  <FileDown className="h-4 w-4" />
-                  <span>Template Excel</span>
-                </button>
-                <div className="inline-flex items-center gap-1.5">
-                  <button
-                    type="button"
-                    disabled={importing}
-                    onClick={() => excelInputRef.current?.click()}
-                    className="inline-flex h-10 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg border border-slate-200 bg-white px-3 text-xs font-semibold text-slate-700 transition-colors hover:bg-slate-50 disabled:opacity-50"
-                  >
-                    <Upload className="h-4 w-4" />
-                    <span>{importing ? 'Mengimpor...' : 'Impor Excel'}</span>
-                  </button>
-                  <input
-                    ref={excelInputRef}
-                    type="file"
-                    accept=".xlsx,.xls,.csv"
-                    onChange={handleImportExcelFile}
-                    className="hidden"
-                  />
-                </div>
+                {isAdmin && (
+                  <>
+                    <button
+                      type="button"
+                      onClick={handleDownloadTemplate}
+                      className="inline-flex h-10 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg border border-slate-200 bg-white px-3 text-xs font-semibold text-slate-700 transition-colors hover:bg-slate-50"
+                    >
+                      <FileDown className="h-4 w-4" />
+                      <span>Template Excel</span>
+                    </button>
+                    <div className="inline-flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        disabled={importing}
+                        onClick={() => excelInputRef.current?.click()}
+                        className="inline-flex h-10 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg border border-slate-200 bg-white px-3 text-xs font-semibold text-slate-700 transition-colors hover:bg-slate-50 disabled:opacity-50"
+                      >
+                        <Upload className="h-4 w-4" />
+                        <span>{importing ? 'Mengimpor...' : 'Impor Excel'}</span>
+                      </button>
+                      <input
+                        ref={excelInputRef}
+                        type="file"
+                        accept=".xlsx,.xls,.csv"
+                        onChange={handleImportExcelFile}
+                        className="hidden"
+                      />
+                    </div>
+                  </>
+                )}
                 <button
                   type="button"
                   onClick={handleExportExcel}
@@ -889,6 +908,12 @@ export const MasterStudentsView: React.FC<MasterStudentsViewProps> = ({
             )}
           </div>
         </div>
+
+        {!isAdmin && (
+          <div className="mt-3.5 rounded-lg border border-amber-200 bg-amber-50/80 px-3.5 py-2 text-xs text-amber-900">
+            <strong>Mode Lihat Saja:</strong> Data Master Siswa (tambah, edit, hapus, impor Excel, dan proses kenaikan kelas) hanya dapat dikelola oleh <strong>Admin</strong> sekolah.
+          </div>
+        )}
 
         {/* Sub-view Switcher */}
         <div className="mt-4 flex flex-wrap items-center gap-2 border-t border-slate-100 pt-3.5">
@@ -994,6 +1019,7 @@ export const MasterStudentsView: React.FC<MasterStudentsViewProps> = ({
           promotionRecords={promotionRecords}
           settings={settings}
           teachersByClass={teachersByClass}
+          isAdmin={isAdmin}
           recorderName={recorderName}
           uid={uid}
           onOpenPromotionModal={(initialCls) => openPromotionModal(initialCls)}
@@ -1150,22 +1176,26 @@ export const MasterStudentsView: React.FC<MasterStudentsViewProps> = ({
                           >
                             <Eye className="h-3.5 w-3.5" />
                           </button>
-                          <button
-                            type="button"
-                            onClick={() => openEditModal(stu)}
-                            title="Edit Buku Induk Siswa"
-                            className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-600 transition-colors hover:bg-slate-100 hover:text-navy-900"
-                          >
-                            <Pencil className="h-3.5 w-3.5" />
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => handleDeleteStudent(stu)}
-                            title="Hapus Siswa"
-                            className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-slate-200 bg-white text-rose-600 transition-colors hover:bg-rose-50"
-                          >
-                            <Trash2 className="h-3.5 w-3.5" />
-                          </button>
+                          {isAdmin && (
+                            <>
+                              <button
+                                type="button"
+                                onClick={() => openEditModal(stu)}
+                                title="Edit Buku Induk Siswa"
+                                className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-600 transition-colors hover:bg-slate-100 hover:text-navy-900"
+                              >
+                                <Pencil className="h-3.5 w-3.5" />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => handleDeleteStudent(stu)}
+                                title="Hapus Siswa"
+                                className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-slate-200 bg-white text-rose-600 transition-colors hover:bg-rose-50"
+                              >
+                                <Trash2 className="h-3.5 w-3.5" />
+                              </button>
+                            </>
+                          )}
                         </div>
                       </td>
                     </tr>
@@ -1207,7 +1237,7 @@ export const MasterStudentsView: React.FC<MasterStudentsViewProps> = ({
       )}
 
       {/* Add / Edit Buku Induk Modal */}
-      {formOpen && (
+      {formOpen && isAdmin && (
         <div className="no-print fixed inset-0 z-50 flex items-center justify-center overflow-y-auto bg-slate-900/50 p-4">
           <div className="my-8 w-full max-w-2xl rounded-xl border border-slate-200 bg-white shadow-xl">
             <div className="flex items-center justify-between border-b border-slate-200 px-5 py-4">
@@ -1571,7 +1601,7 @@ export const MasterStudentsView: React.FC<MasterStudentsViewProps> = ({
       )}
 
       {/* Naik Kelas / Kenaikan Kelas Semester 2 Modal */}
-      {promoOpen && (
+      {promoOpen && isAdmin && (
         <div className="fixed inset-0 z-50 flex items-center justify-center overflow-y-auto bg-slate-900/50 p-4">
           <div className="my-8 flex max-h-[90vh] w-full max-w-3xl flex-col rounded-xl border border-slate-200 bg-white shadow-xl">
             <div className="flex items-center justify-between border-b border-slate-200 px-5 py-4">
@@ -1854,7 +1884,7 @@ export const MasterStudentsView: React.FC<MasterStudentsViewProps> = ({
       )}
 
       {/* Target Class Picker Modal for Excel Import when Semua Kelas is active */}
-      {pendingImport && (
+      {pendingImport && isAdmin && (
         <div className="no-print fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4">
           <div className="w-full max-w-md rounded-xl border border-slate-200 bg-white p-5 shadow-xl">
             <div className="flex items-center justify-between border-b border-slate-200 pb-3">

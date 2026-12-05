@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  BookOpen,
   CalendarDays,
   CheckCircle2,
   ChevronDown,
@@ -12,7 +13,6 @@ import {
   Printer,
   Save,
   Search,
-  Sparkles,
   Trash2,
   UserCheck,
   X,
@@ -81,36 +81,35 @@ const SHORT_CLASS_LABEL: Record<ClassName, string> = {
   'Kelas 6 B': '6B',
 };
 
-const SD_SUBJECT_SUGGESTIONS = [
-  'Upacara Bendera',
-  'Pendidikan Agama & Budi Pekerti',
-  'Pendidikan Pancasila',
-  'Bahasa Indonesia',
-  'Matematika',
-  'Ilmu Pengetahuan Alam dan Sosial (IPAS)',
-  'Seni Budaya & Prakarya',
-  'Pendidikan Jasmani, Olahraga & Kesehatan (PJOK)',
-  'Bahasa Inggris',
-  'Muatan Lokal / Bahasa Daerah',
-  'Projek Penguatan Profil Pelajar Pancasila (P5)',
-  'Bimbingan & Literasi',
-  'Ekstrakurikuler / Pramuka',
-];
+interface KurikulumMerdekaSubjectOption {
+  name: string;
+  category: string;
+}
 
-const DEFAULT_PERIOD_TIMES: Record<number, { start: string; end: string }> = {
-  1: { start: '07.00', end: '07.35' },
-  2: { start: '07.35', end: '08.10' },
-  3: { start: '08.10', end: '08.45' },
-  // Istirahat I: 08.45 - 09.00
-  4: { start: '09.00', end: '09.35' },
-  5: { start: '09.35', end: '10.10' },
-  6: { start: '10.10', end: '10.45' },
-  // Istirahat II: 10.45 - 11.00
-  7: { start: '11.00', end: '11.35' },
-  8: { start: '11.35', end: '12.10' },
-  9: { start: '12.10', end: '12.45' },
-  10: { start: '12.45', end: '13.20' },
-};
+const KURIKULUM_MERDEKA_SD_SUBJECTS: KurikulumMerdekaSubjectOption[] = [
+  { name: 'Pendidikan Agama Islam dan Budi Pekerti', category: 'Mata Pelajaran Wajib' },
+  { name: 'Pendidikan Agama Kristen dan Budi Pekerti', category: 'Mata Pelajaran Wajib' },
+  { name: 'Pendidikan Agama Katolik dan Budi Pekerti', category: 'Mata Pelajaran Wajib' },
+  { name: 'Pendidikan Agama Hindu dan Budi Pekerti', category: 'Mata Pelajaran Wajib' },
+  { name: 'Pendidikan Agama Buddha dan Budi Pekerti', category: 'Mata Pelajaran Wajib' },
+  { name: 'Pendidikan Pancasila', category: 'Mata Pelajaran Wajib' },
+  { name: 'Bahasa Indonesia', category: 'Mata Pelajaran Wajib' },
+  { name: 'Matematika', category: 'Mata Pelajaran Wajib' },
+  { name: 'Ilmu Pengetahuan Alam dan Sosial (IPAS)', category: 'Wajib (Fase B & C)' },
+  { name: 'PJOK (Pendidikan Jasmani, Olahraga, dan Kesehatan)', category: 'Mata Pelajaran Wajib' },
+  { name: 'Seni Musik', category: 'Seni & Budaya' },
+  { name: 'Seni Rupa', category: 'Seni & Budaya' },
+  { name: 'Seni Tari', category: 'Seni & Budaya' },
+  { name: 'Seni Teater', category: 'Seni & Budaya' },
+  { name: 'Seni Budaya dan Prakarya (SBdP)', category: 'Seni & Budaya' },
+  { name: 'Bahasa Inggris', category: 'Wajib / Pilihan SD' },
+  { name: 'Koding dan Kecerdasan Artifisial', category: 'Mata Pelajaran Pilihan' },
+  { name: 'Muatan Lokal / Bahasa Daerah', category: 'Muatan Lokal' },
+  { name: 'Projek Penguatan Profil Pelajar Pancasila (P5)', category: 'Kokurikuler' },
+  { name: 'Pembiasaan & Literasi', category: 'Kegiatan Sekolah' },
+  { name: 'Ekstrakurikuler / Pramuka', category: 'Ekstrakurikuler' },
+  { name: 'Upacara Bendera', category: 'Kegiatan Baku' },
+];
 
 function parseManualScheduleTime(raw: string): { formatted: string; minutes: number } | null {
   const cleaned = raw.trim().replace(/\s+/g, '');
@@ -123,109 +122,6 @@ function parseManualScheduleTime(raw: string): { formatted: string; minutes: num
   }
   const formatted = `${String(hh).padStart(2, '0')}.${String(mm).padStart(2, '0')}`;
   return { formatted, minutes: hh * 60 + mm };
-}
-
-function buildStandardSdTemplate(
-  className: ClassName,
-  homeroomTeacherName: string
-): LessonScheduleSeedRow[] {
-  const isLowerGrade =
-    className.startsWith('Kelas 1') || className.startsWith('Kelas 2');
-  const teacher = homeroomTeacherName || `Wali ${className}`;
-
-  const coreSlot = (
-    day: ScheduleDay,
-    periodNumber: number,
-    subject: string,
-    customTeacher?: string,
-    notes: string = ''
-  ): LessonScheduleSeedRow => {
-    const slot = DEFAULT_PERIOD_TIMES[periodNumber] || {
-      start: '07.00',
-      end: '07.35',
-    };
-    return {
-      day,
-      periodNumber,
-      startTime: slot.start,
-      endTime: slot.end,
-      subject,
-      teacherName: customTeacher ?? teacher,
-      notes,
-    };
-  };
-
-  if (isLowerGrade) {
-    return [
-      coreSlot(
-        'Senin',
-        1,
-        STANDARD_FLAG_CEREMONY.subject,
-        STANDARD_FLAG_CEREMONY.teacherName,
-        STANDARD_FLAG_CEREMONY.notes
-      ),
-      coreSlot('Senin', 2, 'Pendidikan Pancasila', teacher),
-      coreSlot('Senin', 3, 'Bahasa Indonesia', teacher),
-      coreSlot('Senin', 4, 'Matematika', teacher),
-      coreSlot('Selasa', 1, 'Bahasa Indonesia', teacher),
-      coreSlot('Selasa', 2, 'Matematika', teacher),
-      coreSlot('Selasa', 3, 'Pendidikan Agama & Budi Pekerti', 'Guru PAI'),
-      coreSlot('Selasa', 4, 'Seni Budaya & Prakarya', teacher),
-      coreSlot('Rabu', 1, 'PJOK', 'Guru PJOK', 'Lapangan'),
-      coreSlot('Rabu', 2, 'Bahasa Indonesia', teacher),
-      coreSlot('Rabu', 3, 'Matematika', teacher),
-      coreSlot('Rabu', 4, 'Pendidikan Pancasila', teacher),
-      coreSlot('Kamis', 1, 'Pendidikan Agama & Budi Pekerti', 'Guru PAI'),
-      coreSlot('Kamis', 2, 'Bahasa Indonesia', teacher),
-      coreSlot('Kamis', 3, 'Matematika', teacher),
-      coreSlot('Kamis', 4, 'Muatan Lokal / Bahasa Daerah', teacher),
-      coreSlot('Jumat', 1, 'Pembiasaan & Senam Pagi', teacher, 'Halaman'),
-      coreSlot('Jumat', 2, 'Projek Penguatan Profil Pelajar Pancasila (P5)', teacher),
-      coreSlot('Jumat', 3, 'Bimbingan & Literasi', teacher),
-      coreSlot('Jumat', 4, 'Ekstrakurikuler / Pramuka', teacher),
-    ];
-  }
-
-  return [
-    coreSlot(
-      'Senin',
-      1,
-      STANDARD_FLAG_CEREMONY.subject,
-      STANDARD_FLAG_CEREMONY.teacherName,
-      STANDARD_FLAG_CEREMONY.notes
-    ),
-    coreSlot('Senin', 2, 'Pendidikan Pancasila', teacher),
-    coreSlot('Senin', 3, 'Bahasa Indonesia', teacher),
-    coreSlot('Senin', 4, 'Matematika', teacher),
-    coreSlot('Senin', 5, 'Ilmu Pengetahuan Alam dan Sosial (IPAS)', teacher),
-    coreSlot('Senin', 6, 'Seni Budaya & Prakarya', teacher),
-    coreSlot('Senin', 7, 'Projek Penguatan Profil Pelajar Pancasila (P5)', teacher),
-    coreSlot('Selasa', 1, 'Matematika', teacher),
-    coreSlot('Selasa', 2, 'Bahasa Indonesia', teacher),
-    coreSlot('Selasa', 3, 'Pendidikan Agama & Budi Pekerti', 'Guru PAI'),
-    coreSlot('Selasa', 4, 'Pendidikan Agama & Budi Pekerti', 'Guru PAI'),
-    coreSlot('Selasa', 5, 'Seni Budaya & Prakarya', teacher),
-    coreSlot('Selasa', 6, 'Ilmu Pengetahuan Alam dan Sosial (IPAS)', teacher),
-    coreSlot('Selasa', 7, 'Bimbingan & Literasi', teacher),
-    coreSlot('Rabu', 1, 'PJOK', 'Guru PJOK', 'Lapangan'),
-    coreSlot('Rabu', 2, 'PJOK', 'Guru PJOK', 'Lapangan'),
-    coreSlot('Rabu', 3, 'Ilmu Pengetahuan Alam dan Sosial (IPAS)', teacher),
-    coreSlot('Rabu', 4, 'Bahasa Inggris', 'Guru B. Inggris'),
-    coreSlot('Rabu', 5, 'Matematika', teacher),
-    coreSlot('Rabu', 6, 'Bahasa Indonesia', teacher),
-    coreSlot('Rabu', 7, 'Pendidikan Pancasila', teacher),
-    coreSlot('Kamis', 1, 'Bahasa Indonesia', teacher),
-    coreSlot('Kamis', 2, 'Pendidikan Pancasila', teacher),
-    coreSlot('Kamis', 3, 'Ilmu Pengetahuan Alam dan Sosial (IPAS)', teacher),
-    coreSlot('Kamis', 4, 'Matematika', teacher),
-    coreSlot('Kamis', 5, 'Muatan Lokal / Bahasa Daerah', teacher),
-    coreSlot('Kamis', 6, 'Bahasa Inggris', 'Guru B. Inggris'),
-    coreSlot('Kamis', 7, 'Bimbingan & Literasi', teacher),
-    coreSlot('Jumat', 1, 'Pembiasaan & Senam Pagi', teacher, 'Halaman'),
-    coreSlot('Jumat', 2, 'Projek Penguatan Profil Pelajar Pancasila (P5)', teacher),
-    coreSlot('Jumat', 3, 'Bimbingan & Literasi', teacher),
-    coreSlot('Jumat', 4, 'Ekstrakurikuler / Pramuka', teacher),
-  ];
 }
 
 export const LessonSchedulesView: React.FC<LessonSchedulesViewProps> = ({
@@ -269,8 +165,24 @@ export const LessonSchedulesView: React.FC<LessonSchedulesViewProps> = ({
   const [formTeacher, setFormTeacher] = useState<string>('');
   const [formNotes, setFormNotes] = useState<string>('');
   const [saving, setSaving] = useState(false);
+  const [subjectDropdownOpen, setSubjectDropdownOpen] = useState(false);
+  const subjectPickerRef = useRef<HTMLDivElement | null>(null);
   const [teacherDropdownOpen, setTeacherDropdownOpen] = useState(false);
   const teacherPickerRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (!subjectDropdownOpen) return;
+    const handleClickOutside = (event: MouseEvent) => {
+      if (
+        subjectPickerRef.current &&
+        !subjectPickerRef.current.contains(event.target as Node)
+      ) {
+        setSubjectDropdownOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', handleClickOutside);
+    return () => document.removeEventListener('mousedown', handleClickOutside);
+  }, [subjectDropdownOpen]);
 
   useEffect(() => {
     if (!teacherDropdownOpen) return;
@@ -328,6 +240,23 @@ export const LessonSchedulesView: React.FC<LessonSchedulesViewProps> = ({
     const others = activeMasterTeachers.filter((t) => !matchedIds.has(t.id));
     return [...matched, ...others];
   }, [activeMasterTeachers, formTeacher]);
+
+  const orderedKurikulumSubjects = useMemo(() => {
+    const q = formSubject.trim().toLowerCase();
+    if (!q) return KURIKULUM_MERDEKA_SD_SUBJECTS;
+    const isExactSelected = KURIKULUM_MERDEKA_SD_SUBJECTS.some(
+      (s) => s.name.trim().toLowerCase() === q
+    );
+    if (isExactSelected) return KURIKULUM_MERDEKA_SD_SUBJECTS;
+    const matched = KURIKULUM_MERDEKA_SD_SUBJECTS.filter(
+      (s) =>
+        s.name.toLowerCase().includes(q) ||
+        s.category.toLowerCase().includes(q)
+    );
+    const matchedNames = new Set(matched.map((s) => s.name));
+    const others = KURIKULUM_MERDEKA_SD_SUBJECTS.filter((s) => !matchedNames.has(s.name));
+    return [...matched, ...others];
+  }, [formSubject]);
 
   const semesterSchedules = useMemo(
     () => schedules.filter((s) => (s.semester || 'Ganjil') === selectedSemester),
@@ -423,6 +352,7 @@ export const LessonSchedulesView: React.FC<LessonSchedulesViewProps> = ({
     setFormSubject('');
     setFormTeacher('');
     setFormNotes('');
+    setSubjectDropdownOpen(false);
     setTeacherDropdownOpen(false);
     setModalOpen(true);
   };
@@ -436,6 +366,7 @@ export const LessonSchedulesView: React.FC<LessonSchedulesViewProps> = ({
     setFormSubject(item.subject);
     setFormTeacher(item.teacherName);
     setFormNotes(item.notes);
+    setSubjectDropdownOpen(false);
     setTeacherDropdownOpen(false);
     setModalOpen(true);
   };
@@ -607,61 +538,10 @@ export const LessonSchedulesView: React.FC<LessonSchedulesViewProps> = ({
     });
   };
 
-  const handleApplyTemplate = () => {
-    const hasExisting = activeClassItems.length > 0;
-    setConfirmState({
-      open: true,
-      title: `Isi Template Jadwal SD — ${activeClass}`,
-      message: (
-        <>
-          Terapkan susunan jadwal pelajaran SD standar (Hari Efektif Senin–Jumat) untuk{' '}
-          <strong>{activeClass}</strong>?
-          {hasExisting && (
-            <>
-              <br />
-              <span className="mt-1 block text-xs text-rose-700">
-                Catatan: {activeClassItems.length} slot jadwal yang ada di {activeClass} akan diganti dengan template standar agar tidak ganda.
-              </span>
-            </>
-          )}
-        </>
-      ),
-      buttons: [
-        { label: 'Batal', variant: 'secondary' },
-        {
-          label: 'Terapkan Template',
-          variant: 'primary',
-          onClick: async () => {
-            try {
-              const rows = buildStandardSdTemplate(activeClass, activeTeacher?.name || '');
-              const count = await replaceOrAppendClassSchedulesInFirestore({
-                targetClass: activeClass,
-                semester: selectedSemester,
-                rows,
-                existingTargetItems: activeClassItems,
-                replaceExisting: true,
-                uid,
-              });
-              showToast(
-                `${count} jam pelajaran template SD (Semester ${selectedSemester}) berhasil diterapkan ke ${activeClass}.`,
-                'success'
-              );
-            } catch (err) {
-              showToast(
-                err instanceof Error ? `Gagal menerapkan template jadwal: ${err.message}` : 'Gagal menerapkan template jadwal SD.',
-                'error'
-              );
-            }
-          },
-        },
-      ],
-    });
-  };
-
   const handleSaveSemesterSchedule = async () => {
     if (activeClassItems.length === 0) {
       showToast(
-        `Belum ada slot mata pelajaran di ${activeClass} Semester ${selectedSemester}. Tambahkan jadwal atau gunakan Template Jadwal SD terlebih dahulu.`,
+        `Belum ada slot mata pelajaran di ${activeClass} Semester ${selectedSemester}. Klik "Tambah Jadwal" atau "Salin dari Rombel Lain" terlebih dahulu.`,
         'info'
       );
       return;
@@ -1119,14 +999,6 @@ export const LessonSchedulesView: React.FC<LessonSchedulesViewProps> = ({
           <div className="flex flex-wrap items-center gap-2">
             <button
               type="button"
-              onClick={handleApplyTemplate}
-              className="inline-flex h-10 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg border border-slate-200 bg-white px-3 text-xs font-semibold text-slate-700 transition-colors hover:bg-slate-50"
-            >
-              <Sparkles className="h-4 w-4 text-amber-600" />
-              <span>Template Jadwal SD</span>
-            </button>
-            <button
-              type="button"
               onClick={handleOpenCopyModal}
               className="inline-flex h-10 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg border border-slate-200 bg-white px-3 text-xs font-semibold text-slate-700 transition-colors hover:bg-slate-50"
             >
@@ -1207,7 +1079,7 @@ export const LessonSchedulesView: React.FC<LessonSchedulesViewProps> = ({
               {activeClassItems.length === 0 && (
                 <div className="no-print flex flex-wrap items-center justify-between gap-3 rounded-lg border border-sky-200 bg-sky-50/70 px-4 py-3 text-xs text-sky-950">
                   <div>
-                    <strong>Jadwal Baku Sekolah Aktif</strong> — Senin 07.00–07.35 (Upacara Bendera), Istirahat I (08.45–09.00), &amp; Istirahat II (10.45–11.00) otomatis diterapkan untuk {activeClass}. Tambahkan mata pelajaran atau gunakan template SD.
+                    <strong>Jadwal Baku Sekolah Aktif</strong> — Senin 07.00–07.35 (Upacara Bendera), Istirahat I (08.45–09.00), &amp; Istirahat II (10.45–11.00) otomatis diterapkan untuk {activeClass}. Klik <strong>Tambah Jadwal</strong> untuk mengisi mata pelajaran Kurikulum Merdeka.
                   </div>
                   <div className="flex flex-wrap items-center gap-2">
                     <button
@@ -1217,14 +1089,6 @@ export const LessonSchedulesView: React.FC<LessonSchedulesViewProps> = ({
                     >
                       <Plus className="h-3.5 w-3.5" />
                       <span>Tambah Jadwal</span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={handleApplyTemplate}
-                      className="inline-flex h-8 items-center gap-1.5 rounded-md border border-slate-200 bg-white px-3 text-xs font-semibold text-slate-700 hover:bg-slate-50"
-                    >
-                      <Sparkles className="h-3.5 w-3.5 text-amber-600" />
-                      <span>Template Jadwal SD</span>
                     </button>
                   </div>
                 </div>
@@ -1685,26 +1549,83 @@ export const LessonSchedulesView: React.FC<LessonSchedulesViewProps> = ({
                 </div>
               </div>
 
-              <div>
-                <label htmlFor="sch-subject" className="mb-1.5 block text-xs font-semibold text-slate-700">
-                  Mata Pelajaran / Kegiatan
-                </label>
-                <input
-                  id="sch-subject"
-                  type="text"
-                  required
-                  maxLength={100}
-                  list="sd-subject-list"
-                  value={formSubject}
-                  onChange={(e) => setFormSubject(e.target.value)}
-                  placeholder="Contoh: Matematika, Bahasa Indonesia, IPAS..."
-                  className="h-10 w-full rounded-lg border border-slate-200 px-3 text-sm text-slate-900 placeholder:text-slate-400 focus:border-navy-700 focus:outline-none focus:ring-2 focus:ring-navy-700/15"
-                />
-                <datalist id="sd-subject-list">
-                  {SD_SUBJECT_SUGGESTIONS.map((s) => (
-                    <option key={s} value={s} />
-                  ))}
-                </datalist>
+              <div ref={subjectPickerRef} className="relative">
+                <div className="mb-1.5 flex items-center justify-between gap-2">
+                  <label htmlFor="sch-subject" className="block text-xs font-semibold text-slate-700">
+                    Mata Pelajaran / Kegiatan (Kurikulum Merdeka)
+                  </label>
+                  <span className="text-[10px] font-medium text-navy-700">
+                    Klik untuk pilih Mapel Kurikulum Merdeka
+                  </span>
+                </div>
+                <div className="relative">
+                  <input
+                    id="sch-subject"
+                    type="text"
+                    required
+                    maxLength={100}
+                    autoComplete="off"
+                    value={formSubject}
+                    onFocus={() => setSubjectDropdownOpen(true)}
+                    onClick={() => setSubjectDropdownOpen(true)}
+                    onChange={(e) => {
+                      setFormSubject(e.target.value);
+                      setSubjectDropdownOpen(true);
+                    }}
+                    placeholder="Klik untuk pilih mapel Kurikulum Merdeka atau ketik manual"
+                    className="h-10 w-full rounded-lg border border-slate-200 pl-3 pr-9 text-sm text-slate-900 placeholder:text-slate-400 focus:border-navy-700 focus:outline-none focus:ring-2 focus:ring-navy-700/15"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setSubjectDropdownOpen((prev) => !prev)}
+                    className="absolute right-1.5 top-1/2 flex h-7 w-7 -translate-y-1/2 items-center justify-center rounded-md text-slate-500 hover:bg-slate-100 hover:text-navy-900"
+                    aria-label="Pilih mata pelajaran Kurikulum Merdeka"
+                  >
+                    <ChevronDown className="h-4 w-4" />
+                  </button>
+                </div>
+
+                {subjectDropdownOpen && (
+                  <div className="absolute left-0 right-0 top-full z-40 mt-1.5 max-h-64 overflow-y-auto rounded-lg border border-slate-200 bg-white pb-1 shadow-xl">
+                    <div className="sticky top-0 z-10 flex items-center justify-between border-b border-slate-100 bg-white px-3 py-2 text-[11px] font-semibold text-slate-600">
+                      <span className="inline-flex items-center gap-1.5">
+                        <BookOpen className="h-3.5 w-3.5 text-navy-700" />
+                        <span>Mata Pelajaran Kurikulum Merdeka SD</span>
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => setSubjectDropdownOpen(false)}
+                        className="rounded px-1.5 py-0.5 text-slate-500 hover:bg-slate-100 hover:text-slate-800"
+                      >
+                        Tutup
+                      </button>
+                    </div>
+                    {orderedKurikulumSubjects.map((subj) => {
+                      const isSelected =
+                        formSubject.trim().toLowerCase() === subj.name.trim().toLowerCase();
+                      return (
+                        <button
+                          key={subj.name}
+                          type="button"
+                          onClick={() => {
+                            setFormSubject(subj.name);
+                            setSubjectDropdownOpen(false);
+                          }}
+                          className={`flex w-full items-center justify-between gap-2 px-3 py-2 text-left text-xs transition-colors ${
+                            isSelected
+                              ? 'bg-navy-50 text-navy-900'
+                              : 'text-slate-900 hover:bg-slate-50'
+                          }`}
+                        >
+                          <span className="truncate font-semibold">{subj.name}</span>
+                          <span className="shrink-0 truncate text-[11px] text-slate-500">
+                            {subj.category}
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
               </div>
 
               <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">

@@ -25,6 +25,7 @@ import {
   createTeacherAccountInFirestore,
   deleteCustomMenuInFirestore,
   deleteHolidayInFirestore,
+  deleteSignedInUserInFirestore,
   deleteTeacherAccountInFirestore,
   migrateLegacyLocalStorageToFirestore,
   saveSchoolSettingsOnly,
@@ -37,6 +38,7 @@ import {
   syncMenuChangeToNetlify,
 } from '../services/netlifySyncService';
 import {
+  ADMIN_EMAIL,
   CLOUDFLARE_DASHBOARD_URL,
   getLocalDateISO,
   SCHOOL_LOGO_URL,
@@ -110,6 +112,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   const [accountNotesInput, setAccountNotesInput] = useState('');
   const [savingAccount, setSavingAccount] = useState(false);
   const [togglingUserUid, setTogglingUserUid] = useState<string | null>(null);
+  const [deletingUserUid, setDeletingUserUid] = useState<string | null>(null);
 
   const [confirmState, setConfirmState] = useState<{
     open: boolean;
@@ -687,6 +690,55 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     }
   };
 
+  const handleDeleteSignedInUser = (target: UserProfile) => {
+    if (!isAdmin) return;
+    if (target.uid === uid || target.email.trim().toLowerCase() === ADMIN_EMAIL) {
+      showToast('Akun Anda sendiri atau Admin Utama tidak dapat dihapus.', 'info');
+      return;
+    }
+
+    setConfirmState({
+      open: true,
+      title: 'Hapus Akun Google yang Sudah Login',
+      message: (
+        <>
+          Hapus akun <strong>{target.displayName}</strong> ({target.email}) dari daftar akun Google yang tercatat masuk ke aplikasi?
+          <br />
+          <span className="mt-1 block text-xs text-slate-600">
+            Menghapus akun ini membantu mencegah penumpukan akun di daftar pengguna. Jika orang tersebut login ulang dengan Google di kemudian hari, profil baru akan dibuat otomatis dengan peran Guru/User.
+          </span>
+        </>
+      ),
+      buttons: [
+        { label: 'Batal', variant: 'secondary' },
+        {
+          label: 'Ya, Hapus Akun',
+          variant: 'danger',
+          onClick: async () => {
+            setDeletingUserUid(target.uid);
+            try {
+              await deleteSignedInUserInFirestore({
+                targetUid: target.uid,
+                targetRole: target.role,
+                targetEmail: target.email,
+              });
+              showToast(`Akun Google "${target.displayName}" berhasil dihapus.`, 'info');
+            } catch (err) {
+              showToast(
+                err instanceof Error
+                  ? `Gagal menghapus akun Google: ${err.message}`
+                  : 'Gagal menghapus akun Google.',
+                'error'
+              );
+            } finally {
+              setDeletingUserUid(null);
+            }
+          },
+        },
+      ],
+    });
+  };
+
   return (
     <section className="space-y-6">
       {/* Sub-Menu Navigasi Pengaturan Sekolah */}
@@ -1110,32 +1162,40 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 )}
               </div>
 
-              {/* Kelola Akun Google yang Sudah Login (Khusus Admin Utama) */}
-              {isBootstrappedAdmin && (
+              {/* Kelola Akun Google yang Sudah Login (Khusus Admin) */}
+              {isAdmin && (
                 <div className="border-t border-slate-200 pt-5">
-                  <div className="mb-3 flex items-center gap-2">
-                    <Users className="h-4 w-4 text-navy-900" />
-                    <h3 className="text-sm font-bold text-navy-900">
-                      Akun Google yang Sudah Masuk ke Aplikasi
-                    </h3>
+                  <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-2">
+                      <Users className="h-4 w-4 text-navy-900" />
+                      <h3 className="text-sm font-bold text-navy-900">
+                        Akun Google yang Sudah Masuk ke Aplikasi
+                      </h3>
+                    </div>
+                    <span className="text-xs text-slate-500">
+                      Total tercatat: <strong className="text-slate-800">{registeredUsers.length}</strong> akun
+                    </span>
                   </div>
                   {registeredUsers.length === 0 ? (
                     <p className="text-xs text-slate-500">Belum ada akun pengguna lain yang tercatat login.</p>
                   ) : (
                     <div className="overflow-x-auto rounded-lg border border-slate-200">
-                      <table className="w-full min-w-[600px] border-collapse text-left text-xs">
+                      <table className="w-full min-w-[660px] border-collapse text-left text-xs">
                         <thead className="border-b border-slate-200 bg-slate-50 font-semibold text-slate-700">
                           <tr>
                             <th className="w-10 px-3 py-2.5 text-center">No</th>
                             <th className="px-3 py-2.5">Nama Akun Google</th>
                             <th className="px-3 py-2.5">Email</th>
                             <th className="w-32 px-3 py-2.5">Peran Saat Ini</th>
-                            <th className="w-40 px-3 py-2.5 text-center">Kelola Hak Akses</th>
+                            <th className="w-56 px-3 py-2.5 text-center">Kelola Akun</th>
                           </tr>
                         </thead>
                         <tbody className="divide-y divide-slate-100">
                           {registeredUsers.map((u, idx) => {
                             const isSelf = u.uid === uid;
+                            const isPrimaryAdmin =
+                              u.email.trim().toLowerCase() === ADMIN_EMAIL;
+                            const isProtected = isSelf || isPrimaryAdmin;
                             return (
                               <tr key={u.uid} className="hover:bg-slate-50/70">
                                 <td className="px-3 py-2.5 text-center font-mono tabular-nums text-slate-500">
@@ -1149,21 +1209,37 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                                   {u.role === 'admin' ? 'Admin' : 'Guru / User'}
                                 </td>
                                 <td className="px-3 py-2.5 text-center">
-                                  {isSelf ? (
-                                    <span className="text-slate-400">Admin Utama</span>
+                                  {isProtected ? (
+                                    <span className="text-slate-400">
+                                      {isPrimaryAdmin ? 'Admin Utama' : 'Akun Anda'}
+                                    </span>
                                   ) : (
-                                    <button
-                                      type="button"
-                                      disabled={togglingUserUid === u.uid}
-                                      onClick={() => handleToggleSignedInUserRole(u)}
-                                      className="inline-flex h-8 items-center rounded-md border border-slate-200 bg-white px-2.5 text-xs font-semibold text-navy-900 hover:bg-slate-50 disabled:opacity-50"
-                                    >
-                                      {togglingUserUid === u.uid
-                                        ? 'Memproses...'
-                                        : u.role === 'admin'
-                                        ? 'Ubah ke Guru'
-                                        : 'Jadikan Admin'}
-                                    </button>
+                                    <div className="inline-flex items-center justify-center gap-1.5">
+                                      {isBootstrappedAdmin && (
+                                        <button
+                                          type="button"
+                                          disabled={togglingUserUid === u.uid || deletingUserUid === u.uid}
+                                          onClick={() => handleToggleSignedInUserRole(u)}
+                                          className="inline-flex h-8 items-center rounded-md border border-slate-200 bg-white px-2.5 text-xs font-semibold text-navy-900 hover:bg-slate-50 disabled:opacity-50"
+                                        >
+                                          {togglingUserUid === u.uid
+                                            ? 'Memproses...'
+                                            : u.role === 'admin'
+                                            ? 'Ubah ke Guru'
+                                            : 'Jadikan Admin'}
+                                        </button>
+                                      )}
+                                      <button
+                                        type="button"
+                                        disabled={deletingUserUid === u.uid || togglingUserUid === u.uid}
+                                        onClick={() => handleDeleteSignedInUser(u)}
+                                        title="Hapus akun Google yang sudah masuk"
+                                        className="inline-flex h-8 items-center gap-1 rounded-md border border-rose-200 bg-rose-50 px-2.5 text-xs font-semibold text-rose-700 hover:bg-rose-100 disabled:opacity-50"
+                                      >
+                                        <Trash2 className="h-3.5 w-3.5" />
+                                        <span>{deletingUserUid === u.uid ? 'Menghapus...' : 'Hapus'}</span>
+                                      </button>
+                                    </div>
                                   )}
                                 </td>
                               </tr>

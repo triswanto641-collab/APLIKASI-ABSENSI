@@ -45,6 +45,7 @@ interface PromotionRecapSectionProps {
   promotionRecords: PromotionRecord[];
   settings: SchoolSettings;
   teachersByClass: Partial<Record<ClassName, HomeroomTeacher>>;
+  isAdmin: boolean;
   recorderName: string;
   uid: string;
   onOpenPromotionModal: (initialClass?: ClassName) => void;
@@ -102,6 +103,7 @@ export const PromotionRecapSection: React.FC<PromotionRecapSectionProps> = ({
   promotionRecords,
   settings,
   teachersByClass,
+  isAdmin,
   recorderName,
   uid,
   onOpenPromotionModal,
@@ -209,6 +211,7 @@ export const PromotionRecapSection: React.FC<PromotionRecapSectionProps> = ({
   }, [recordsInScope, outcomeFilter, searchQuery]);
 
   const enterEditModeForClass = (cls: ClassName) => {
+    if (!isAdmin) return;
     const { defaultOutcome, defaultTarget } = getDefaultTargetForClass(cls);
     const existingByStudentId = new Map<string, PromotionRecord>();
     recordsForYear
@@ -283,7 +286,7 @@ export const PromotionRecapSection: React.FC<PromotionRecapSectionProps> = ({
   };
 
   const handleSaveEditRows = async () => {
-    if (selectedClass === 'ALL' || editRows.length === 0) return;
+    if (!isAdmin || selectedClass === 'ALL' || editRows.length === 0) return;
     setSavingEdit(true);
     try {
       const existingIds = new Set(promotionRecords.map((r) => r.id));
@@ -327,6 +330,7 @@ export const PromotionRecapSection: React.FC<PromotionRecapSectionProps> = ({
   };
 
   const handleResetClassRecap = (cls: ClassName) => {
+    if (!isAdmin) return;
     const ids = recordsForYear
       .filter((r) => r.sourceClass === cls)
       .map((r) => buildPromotionRecordId(selectedYear, r.studentId));
@@ -470,18 +474,20 @@ export const PromotionRecapSection: React.FC<PromotionRecapSectionProps> = ({
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
-            <button
-              type="button"
-              onClick={() =>
-                onOpenPromotionModal(selectedClass !== 'ALL' ? selectedClass : undefined)
-              }
-              className="inline-flex h-10 items-center gap-1.5 rounded-lg border border-emerald-300 bg-emerald-50 px-3.5 text-xs font-semibold text-emerald-800 transition-colors hover:bg-emerald-100"
-            >
-              <GraduationCap className="h-4 w-4" />
-              <span>Proses Naik Kelas</span>
-            </button>
+            {isAdmin && (
+              <button
+                type="button"
+                onClick={() =>
+                  onOpenPromotionModal(selectedClass !== 'ALL' ? selectedClass : undefined)
+                }
+                className="inline-flex h-10 items-center gap-1.5 rounded-lg border border-emerald-300 bg-emerald-50 px-3.5 text-xs font-semibold text-emerald-800 transition-colors hover:bg-emerald-100"
+              >
+                <GraduationCap className="h-4 w-4" />
+                <span>Proses Naik Kelas</span>
+              </button>
+            )}
 
-            {selectedClass !== 'ALL' && !editMode && (
+            {isAdmin && selectedClass !== 'ALL' && !editMode && (
               <button
                 type="button"
                 onClick={() => enterEditModeForClass(selectedClass)}
@@ -601,7 +607,7 @@ export const PromotionRecapSection: React.FC<PromotionRecapSectionProps> = ({
       </div>
 
       {/* Inline Edit Mode Panel for Chosen Class */}
-      {editMode && selectedClass !== 'ALL' && (
+      {editMode && isAdmin && selectedClass !== 'ALL' && (
         <div className="no-print rounded-xl border border-navy-200 bg-white p-5 shadow-sm">
           <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 pb-4">
             <div>
@@ -951,7 +957,7 @@ export const PromotionRecapSection: React.FC<PromotionRecapSectionProps> = ({
             <h4 className="text-sm font-bold text-navy-900">
               Daftar Detail Siswa ({selectedClass === 'ALL' ? 'Semua Kelas' : selectedClass})
             </h4>
-            {selectedClass !== 'ALL' && recordsInScope.length > 0 && (
+            {isAdmin && selectedClass !== 'ALL' && recordsInScope.length > 0 && (
               <button
                 type="button"
                 onClick={() => handleResetClassRecap(selectedClass)}
@@ -971,31 +977,34 @@ export const PromotionRecapSection: React.FC<PromotionRecapSectionProps> = ({
                 {selectedClass === 'ALL' ? `TA ${selectedYear}` : `${selectedClass} (TA ${selectedYear})`}
               </p>
               <p className="mx-auto mt-1 max-w-md text-xs text-slate-500">
-                Rekap otomatis tersimpan saat Anda menjalankan tombol{' '}
-                <strong>Naik Kelas</strong>, atau Anda dapat langsung mencatat status siswa secara manual.
+                {isAdmin
+                  ? 'Rekap otomatis tersimpan saat Anda menjalankan tombol Naik Kelas, atau Anda dapat langsung mencatat status siswa secara manual.'
+                  : 'Rekap kenaikan kelas akan tampil di sini setelah dicatat oleh Admin sekolah.'}
               </p>
-              <div className="no-print mt-4 flex flex-wrap items-center justify-center gap-2">
-                <button
-                  type="button"
-                  onClick={() =>
-                    onOpenPromotionModal(selectedClass !== 'ALL' ? selectedClass : undefined)
-                  }
-                  className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-emerald-700 px-3.5 text-xs font-semibold text-white hover:bg-emerald-800"
-                >
-                  <GraduationCap className="h-4 w-4" />
-                  <span>Buka Naik Kelas</span>
-                </button>
-                {selectedClass !== 'ALL' && (
+              {isAdmin && (
+                <div className="no-print mt-4 flex flex-wrap items-center justify-center gap-2">
                   <button
                     type="button"
-                    onClick={() => enterEditModeForClass(selectedClass)}
-                    className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-navy-200 bg-navy-50 px-3.5 text-xs font-semibold text-navy-900 hover:bg-navy-100"
+                    onClick={() =>
+                      onOpenPromotionModal(selectedClass !== 'ALL' ? selectedClass : undefined)
+                    }
+                    className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-emerald-700 px-3.5 text-xs font-semibold text-white hover:bg-emerald-800"
                   >
-                    <ClipboardCheck className="h-4 w-4" />
-                    <span>Input Rekap {selectedClass}</span>
+                    <GraduationCap className="h-4 w-4" />
+                    <span>Buka Naik Kelas</span>
                   </button>
-                )}
-              </div>
+                  {selectedClass !== 'ALL' && (
+                    <button
+                      type="button"
+                      onClick={() => enterEditModeForClass(selectedClass)}
+                      className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-navy-200 bg-navy-50 px-3.5 text-xs font-semibold text-navy-900 hover:bg-navy-100"
+                    >
+                      <ClipboardCheck className="h-4 w-4" />
+                      <span>Input Rekap {selectedClass}</span>
+                    </button>
+                  )}
+                </div>
+              )}
             </div>
           ) : (
             <div className="overflow-x-auto rounded-lg border border-slate-200">

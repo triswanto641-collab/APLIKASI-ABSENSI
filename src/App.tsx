@@ -2,7 +2,10 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { onAuthStateChanged, signInWithPopup, signOut, type User } from 'firebase/auth';
 import { collection, doc, onSnapshot, query, where } from 'firebase/firestore';
 import {
+  Armchair,
+  ArrowLeftRight,
   BarChart3,
+  BookCopy,
   BookMarked,
   BookOpen,
   BookOpenCheck,
@@ -21,6 +24,7 @@ import {
   GraduationCap,
   Home,
   Layers,
+  Library,
   LogOut,
   Mail,
   Maximize2,
@@ -39,6 +43,7 @@ import { DocumentationArchiveView } from './components/DocumentationArchiveView'
 import { HomeView } from './components/HomeView';
 import { HomeroomSettingsView } from './components/HomeroomSettingsView';
 import { LessonSchedulesView } from './components/LessonSchedulesView';
+import { LibraryView, type LibrarySubTab } from './components/LibraryView';
 import { LiveClock } from './components/LiveClock';
 import { LoginScreen } from './components/LoginScreen';
 import { MasterPtkView } from './components/MasterPtkView';
@@ -72,6 +77,7 @@ import {
   DOCUMENTATION_CATEGORIES,
   getLocalDateISO,
   LETTER_TYPES,
+  LIBRARY_CONDITION_OPTIONS,
   SARPRAS_ROOMS,
   SCHEDULE_DAYS,
   SCHOOL_ID,
@@ -88,7 +94,12 @@ import {
   type HomeroomTeacher,
   type LessonScheduleItem,
   type LetterType,
+  type LibraryAssetItem,
+  type LibraryBookItem,
+  type LibraryCondition,
+  type LibraryLoanItem,
   type Model8355Entry,
+  type ModulArchiveItem,
   type PromotionOutcome,
   type PromotionRecord,
   type SarprasAssetItem,
@@ -139,6 +150,7 @@ export default function App() {
   const [dataMasterOpen, setDataMasterOpen] = useState(false);
   const [administrasiSekolahOpen, setAdministrasiSekolahOpen] = useState(false);
   const [administrasiKelasOpen, setAdministrasiKelasOpen] = useState(false);
+  const [libraryMenuOpen, setLibraryMenuOpen] = useState(false);
   const [absensiMenuOpen, setAbsensiMenuOpen] = useState(false);
   const [extraMenusOpen, setExtraMenusOpen] = useState(false);
   const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
@@ -172,6 +184,10 @@ export default function App() {
   const [teacherAccounts, setTeacherAccounts] = useState<TeacherAccountItem[]>([]);
   const [registeredUsers, setRegisteredUsers] = useState<UserProfile[]>([]);
   const [promotionRecords, setPromotionRecords] = useState<PromotionRecord[]>([]);
+  const [libraryBooks, setLibraryBooks] = useState<LibraryBookItem[]>([]);
+  const [libraryLoans, setLibraryLoans] = useState<LibraryLoanItem[]>([]);
+  const [libraryAssets, setLibraryAssets] = useState<LibraryAssetItem[]>([]);
+  const [modulArchives, setModulArchives] = useState<ModulArchiveItem[]>([]);
 
   const initialAppConfigLoadedRef = useRef(false);
   const lastConfigVersionRef = useRef<number>(DEFAULT_APP_CONFIG.configVersion);
@@ -230,6 +246,10 @@ export default function App() {
         setTeacherAccounts([]);
         setRegisteredUsers([]);
         setPromotionRecords([]);
+        setLibraryBooks([]);
+        setLibraryLoans([]);
+        setLibraryAssets([]);
+        setModulArchives([]);
         initialAppConfigLoadedRef.current = false;
         initialCustomMenusLoadedRef.current = false;
         knownCustomMenuIdsRef.current = new Set();
@@ -870,12 +890,6 @@ export default function App() {
       }
     );
 
-    const isBootAdmin = Boolean(
-      firebaseUser.emailVerified &&
-        (firebaseUser.email || '').trim().toLowerCase() === ADMIN_EMAIL
-    );
-    const userEmailLower = (firebaseUser.email || '').trim().toLowerCase();
-
     const unsubSchoolTeachers = onSnapshot(
       query(collection(db, 'teachers'), where('schoolId', '==', SCHOOL_ID)),
       (snap) => {
@@ -913,74 +927,6 @@ export default function App() {
         }
       }
     );
-
-    const accountsQuery = isBootAdmin
-      ? query(collection(db, 'teacher_accounts'), where('schoolId', '==', SCHOOL_ID))
-      : query(collection(db, 'teacher_accounts'), where('email', '==', userEmailLower));
-
-    const unsubTeacherAccounts = userEmailLower
-      ? onSnapshot(
-          accountsQuery,
-          (snap) => {
-            const list: TeacherAccountItem[] = [];
-            snap.forEach((docSnap) => {
-              const d = docSnap.data();
-              const createdAtMs =
-                typeof d.createdAt?.toMillis === 'function' ? d.createdAt.toMillis() : 0;
-              const updatedAtMs =
-                typeof d.updatedAt?.toMillis === 'function' ? d.updatedAt.toMillis() : createdAtMs;
-              list.push({
-                id: docSnap.id,
-                schoolId: d.schoolId || SCHOOL_ID,
-                teacherName: String(d.teacherName || ''),
-                email: String(d.email || ''),
-                role: d.role === 'admin' ? 'admin' : 'user',
-                isActive: d.isActive !== false,
-                notes: String(d.notes || ''),
-                createdBy: d.createdBy,
-                createdAtMs,
-                updatedAtMs,
-              });
-            });
-            list.sort((a, b) => a.teacherName.localeCompare(b.teacherName, 'id'));
-            setTeacherAccounts(list);
-          },
-          (error) => {
-            try {
-              handleFirestoreError(error, OperationType.LIST, 'teacher_accounts');
-            } catch (wrapped) {
-              console.warn('Gagal memuat akun guru:', wrapped);
-            }
-          }
-        )
-      : () => {};
-
-    const unsubRegisteredUsers = isBootAdmin
-      ? onSnapshot(
-          collection(db, 'users'),
-          (snap) => {
-            const list: UserProfile[] = [];
-            snap.forEach((docSnap) => {
-              const d = docSnap.data();
-              list.push({
-                uid: String(d.uid || docSnap.id),
-                email: String(d.email || ''),
-                displayName: String(d.displayName || d.email || 'Pengguna'),
-                role: d.role === 'admin' ? 'admin' : 'user',
-              });
-            });
-            list.sort((a, b) => a.displayName.localeCompare(b.displayName, 'id'));
-            setRegisteredUsers(list);
-          },
-          (error) => {
-            try {
-              handleFirestoreError(error, OperationType.LIST, 'users');
-            } catch (wrapped) {
-              console.warn('Gagal memuat daftar pengguna:', wrapped);
-            }
-          }
-        )
-      : () => {};
 
     const unsubPromotionRecords = onSnapshot(
       query(collection(db, 'promotion_records'), where('schoolId', '==', SCHOOL_ID)),
@@ -1036,6 +982,178 @@ export default function App() {
       }
     );
 
+    const unsubLibraryBooks = onSnapshot(
+      query(collection(db, 'library_books'), where('schoolId', '==', SCHOOL_ID)),
+      (snap) => {
+        const list: LibraryBookItem[] = [];
+        snap.forEach((docSnap) => {
+          const d = docSnap.data();
+          const createdAtMs =
+            typeof d.createdAt?.toMillis === 'function' ? d.createdAt.toMillis() : 0;
+          const updatedAtMs =
+            typeof d.updatedAt?.toMillis === 'function' ? d.updatedAt.toMillis() : createdAtMs;
+          const cond: LibraryCondition = (LIBRARY_CONDITION_OPTIONS as readonly string[]).includes(
+            d.condition
+          )
+            ? (d.condition as LibraryCondition)
+            : 'Baik';
+          list.push({
+            id: docSnap.id,
+            schoolId: d.schoolId || SCHOOL_ID,
+            bookCode: String(d.bookCode || ''),
+            title: String(d.title || ''),
+            category: String(d.category || 'Buku Pelajaran'),
+            author: String(d.author || ''),
+            totalCopies: typeof d.totalCopies === 'number' ? d.totalCopies : 1,
+            availableStock: typeof d.availableStock === 'number' ? d.availableStock : 0,
+            condition: cond,
+            createdBy: d.createdBy,
+            createdAtMs,
+            updatedAtMs,
+          });
+        });
+        list.sort((a, b) => a.title.localeCompare(b.title, 'id'));
+        setLibraryBooks(list);
+      },
+      (error) => {
+        try {
+          handleFirestoreError(error, OperationType.LIST, 'library_books');
+        } catch (wrapped) {
+          console.warn('Gagal memuat data buku perpustakaan:', wrapped);
+        }
+      }
+    );
+
+    const unsubLibraryLoans = onSnapshot(
+      query(collection(db, 'library_loans'), where('schoolId', '==', SCHOOL_ID)),
+      (snap) => {
+        const list: LibraryLoanItem[] = [];
+        snap.forEach((docSnap) => {
+          const d = docSnap.data();
+          const createdAtMs =
+            typeof d.createdAt?.toMillis === 'function' ? d.createdAt.toMillis() : 0;
+          const updatedAtMs =
+            typeof d.updatedAt?.toMillis === 'function' ? d.updatedAt.toMillis() : createdAtMs;
+          list.push({
+            id: docSnap.id,
+            schoolId: d.schoolId || SCHOOL_ID,
+            borrowerType: d.borrowerType === 'guru' ? 'guru' : 'siswa',
+            borrowerId: String(d.borrowerId || ''),
+            borrowerName: String(d.borrowerName || ''),
+            borrowerInfo: String(d.borrowerInfo || ''),
+            bookId: String(d.bookId || ''),
+            bookCode: String(d.bookCode || ''),
+            bookTitle: String(d.bookTitle || ''),
+            borrowDate: String(d.borrowDate || ''),
+            dueDate: String(d.dueDate || ''),
+            returnDate: String(d.returnDate || ''),
+            status: d.status === 'Dikembalikan' ? 'Dikembalikan' : 'Dipinjam',
+            notes: String(d.notes || ''),
+            createdBy: d.createdBy,
+            createdAtMs,
+            updatedAtMs,
+          });
+        });
+        list.sort(
+          (a, b) =>
+            (a.status === b.status ? 0 : a.status === 'Dipinjam' ? -1 : 1) ||
+            b.borrowDate.localeCompare(a.borrowDate) ||
+            (b.updatedAtMs || b.createdAtMs || 0) - (a.updatedAtMs || a.createdAtMs || 0)
+        );
+        setLibraryLoans(list);
+      },
+      (error) => {
+        try {
+          handleFirestoreError(error, OperationType.LIST, 'library_loans');
+        } catch (wrapped) {
+          console.warn('Gagal memuat riwayat peminjaman perpustakaan:', wrapped);
+        }
+      }
+    );
+
+    const unsubLibraryAssets = onSnapshot(
+      query(collection(db, 'library_assets'), where('schoolId', '==', SCHOOL_ID)),
+      (snap) => {
+        const list: LibraryAssetItem[] = [];
+        snap.forEach((docSnap) => {
+          const d = docSnap.data();
+          const createdAtMs =
+            typeof d.createdAt?.toMillis === 'function' ? d.createdAt.toMillis() : 0;
+          const updatedAtMs =
+            typeof d.updatedAt?.toMillis === 'function' ? d.updatedAt.toMillis() : createdAtMs;
+          const cond: LibraryCondition = (LIBRARY_CONDITION_OPTIONS as readonly string[]).includes(
+            d.condition
+          )
+            ? (d.condition as LibraryCondition)
+            : 'Baik';
+          list.push({
+            id: docSnap.id,
+            schoolId: d.schoolId || SCHOOL_ID,
+            assetCode: String(d.assetCode || ''),
+            assetName: String(d.assetName || ''),
+            quantity: typeof d.quantity === 'number' && d.quantity >= 1 ? d.quantity : 1,
+            condition: cond,
+            notes: String(d.notes || ''),
+            createdBy: d.createdBy,
+            createdAtMs,
+            updatedAtMs,
+          });
+        });
+        list.sort((a, b) => a.assetName.localeCompare(b.assetName, 'id'));
+        setLibraryAssets(list);
+      },
+      (error) => {
+        try {
+          handleFirestoreError(error, OperationType.LIST, 'library_assets');
+        } catch (wrapped) {
+          console.warn('Gagal memuat aset perpustakaan:', wrapped);
+        }
+      }
+    );
+
+    const unsubModulArchives = onSnapshot(
+      query(collection(db, 'modul_archives'), where('schoolId', '==', SCHOOL_ID)),
+      (snap) => {
+        const list: ModulArchiveItem[] = [];
+        snap.forEach((docSnap) => {
+          const d = docSnap.data();
+          const createdAtMs =
+            typeof d.createdAt?.toMillis === 'function' ? d.createdAt.toMillis() : 0;
+          const updatedAtMs =
+            typeof d.updatedAt?.toMillis === 'function' ? d.updatedAt.toMillis() : createdAtMs;
+          list.push({
+            id: docSnap.id,
+            schoolId: d.schoolId || SCHOOL_ID,
+            title: String(d.title || 'Modul Ajar'),
+            mataPelajaran: String(d.mataPelajaran || ''),
+            faseKelas: String(d.faseKelas || ''),
+            semester: d.semester === 'Genap' ? 'Genap' : 'Ganjil',
+            academicYear: String(d.academicYear || ''),
+            bab: String(d.bab || ''),
+            topikMateri: String(d.topikMateri || ''),
+            authorName: String(d.authorName || ''),
+            formDataJson: String(d.formDataJson || ''),
+            markdown: String(d.markdown || ''),
+            createdBy: d.createdBy,
+            createdAtMs,
+            updatedAtMs,
+          });
+        });
+        list.sort(
+          (a, b) =>
+            (b.updatedAtMs || b.createdAtMs || 0) - (a.updatedAtMs || a.createdAtMs || 0)
+        );
+        setModulArchives(list);
+      },
+      (error) => {
+        try {
+          handleFirestoreError(error, OperationType.LIST, 'modul_archives');
+        } catch (wrapped) {
+          console.warn('Gagal memuat arsip ModulKu:', wrapped);
+        }
+      }
+    );
+
     return () => {
       unsubAttendance();
       unsubHolidays();
@@ -1049,11 +1167,97 @@ export default function App() {
       unsubSchoolLetters();
       unsubSchoolDocumentations();
       unsubSchoolTeachers();
-      unsubTeacherAccounts();
-      unsubRegisteredUsers();
       unsubPromotionRecords();
+      unsubLibraryBooks();
+      unsubLibraryLoans();
+      unsubLibraryAssets();
+      unsubModulArchives();
     };
   }, [authReady, firebaseUser, showToast]);
+
+  // Subscribe to Teacher Accounts & Registered Google Users (All Admins see full list)
+  useEffect(() => {
+    if (!authReady || !firebaseUser) return;
+    const isBootAdmin = Boolean(
+      firebaseUser.emailVerified &&
+        (firebaseUser.email || '').trim().toLowerCase() === ADMIN_EMAIL
+    );
+    const hasAdminRole = isBootAdmin || userProfile?.role === 'admin';
+    const userEmailLower = (firebaseUser.email || '').trim().toLowerCase();
+
+    const accountsQuery = hasAdminRole
+      ? query(collection(db, 'teacher_accounts'), where('schoolId', '==', SCHOOL_ID))
+      : query(collection(db, 'teacher_accounts'), where('email', '==', userEmailLower));
+
+    const unsubTeacherAccounts = userEmailLower
+      ? onSnapshot(
+          accountsQuery,
+          (snap) => {
+            const list: TeacherAccountItem[] = [];
+            snap.forEach((docSnap) => {
+              const d = docSnap.data();
+              const createdAtMs =
+                typeof d.createdAt?.toMillis === 'function' ? d.createdAt.toMillis() : 0;
+              const updatedAtMs =
+                typeof d.updatedAt?.toMillis === 'function' ? d.updatedAt.toMillis() : createdAtMs;
+              list.push({
+                id: docSnap.id,
+                schoolId: d.schoolId || SCHOOL_ID,
+                teacherName: String(d.teacherName || ''),
+                email: String(d.email || ''),
+                role: d.role === 'admin' ? 'admin' : 'user',
+                isActive: d.isActive !== false,
+                notes: String(d.notes || ''),
+                createdBy: d.createdBy,
+                createdAtMs,
+                updatedAtMs,
+              });
+            });
+            list.sort((a, b) => a.teacherName.localeCompare(b.teacherName, 'id'));
+            setTeacherAccounts(list);
+          },
+          (error) => {
+            try {
+              handleFirestoreError(error, OperationType.LIST, 'teacher_accounts');
+            } catch (wrapped) {
+              console.warn('Gagal memuat akun guru:', wrapped);
+            }
+          }
+        )
+      : () => {};
+
+    const unsubRegisteredUsers = hasAdminRole
+      ? onSnapshot(
+          collection(db, 'users'),
+          (snap) => {
+            const list: UserProfile[] = [];
+            snap.forEach((docSnap) => {
+              const d = docSnap.data();
+              list.push({
+                uid: String(d.uid || docSnap.id),
+                email: String(d.email || ''),
+                displayName: String(d.displayName || d.email || 'Pengguna'),
+                role: d.role === 'admin' ? 'admin' : 'user',
+              });
+            });
+            list.sort((a, b) => a.displayName.localeCompare(b.displayName, 'id'));
+            setRegisteredUsers(list);
+          },
+          (error) => {
+            try {
+              handleFirestoreError(error, OperationType.LIST, 'users');
+            } catch (wrapped) {
+              console.warn('Gagal memuat daftar pengguna:', wrapped);
+            }
+          }
+        )
+      : () => {};
+
+    return () => {
+      unsubTeacherAccounts();
+      unsubRegisteredUsers();
+    };
+  }, [authReady, firebaseUser, userProfile?.role]);
 
   const recapMonthKey = `${recapYear}-${String(recapMonth).padStart(2, '0')}`;
 
@@ -1098,6 +1302,7 @@ export default function App() {
       setDataMasterOpen(false);
       setAdministrasiSekolahOpen(false);
       setAdministrasiKelasOpen(false);
+      setLibraryMenuOpen(false);
       setAbsensiMenuOpen(false);
       showToast('Berhasil masuk dan menyinkronkan data dari Cloud Firestore.', 'success');
     } catch (err: unknown) {
@@ -1133,6 +1338,7 @@ export default function App() {
       setDataMasterOpen(false);
       setAdministrasiSekolahOpen(false);
       setAdministrasiKelasOpen(false);
+      setLibraryMenuOpen(false);
       setAbsensiMenuOpen(false);
       showToast('Anda telah keluar dari sesi aplikasi.', 'info');
     } catch (err) {
@@ -1254,6 +1460,17 @@ export default function App() {
   );
   const isAdmin = userProfile?.role === 'admin';
   const userRoleLabel = isAdmin ? 'Admin' : 'Guru / User';
+  const isAbsensiTab = activeTab === 'daily' || activeTab === 'recap' || activeTab === 'students';
+  const isLibraryTab =
+    activeTab === 'library-circulation' ||
+    activeTab === 'library-books' ||
+    activeTab === 'library-assets';
+  const activeLibrarySubTab: LibrarySubTab =
+    activeTab === 'library-books'
+      ? 'books'
+      : activeTab === 'library-assets'
+      ? 'assets'
+      : 'circulation';
 
   return (
     <PrintProvider>
@@ -1600,22 +1817,7 @@ export default function App() {
                     >
                       {CLASS_LIST.map((cls) => {
                         const isSelectedClass = cls === activeClass;
-                        const isHighlighted =
-                          isSelectedClass &&
-                          activeTab !== 'settings' &&
-                          activeTab !== 'cases' &&
-                          activeTab !== 'modulku' &&
-                          activeTab !== 'model8355' &&
-                          activeTab !== 'schedules' &&
-                          activeTab !== 'sarpras' &&
-                          activeTab !== 'letters' &&
-                          activeTab !== 'documentation' &&
-                          activeTab !== 'homeroom' &&
-                          activeTab !== 'home' &&
-                          activeTab !== 'announcements' &&
-                          activeTab !== 'ptk' &&
-                          activeTab !== 'master-students' &&
-                          activeTab !== 'custom';
+                        const isHighlighted = isSelectedClass && isAbsensiTab;
                         return (
                           <button
                             key={cls}
@@ -1623,22 +1825,7 @@ export default function App() {
                             onClick={() => {
                               setActiveClass(cls);
                               setActiveCustomMenuId(null);
-                              if (
-                                activeTab === 'settings' ||
-                                activeTab === 'cases' ||
-                                activeTab === 'modulku' ||
-                                activeTab === 'model8355' ||
-                                activeTab === 'schedules' ||
-                                activeTab === 'sarpras' ||
-                                activeTab === 'letters' ||
-                                activeTab === 'documentation' ||
-                                activeTab === 'homeroom' ||
-                                activeTab === 'home' ||
-                                activeTab === 'announcements' ||
-                                activeTab === 'ptk' ||
-                                activeTab === 'master-students' ||
-                                activeTab === 'custom'
-                              ) {
+                              if (!isAbsensiTab) {
                                 setActiveTab('daily');
                               }
                               setMobileSidebarOpen(false);
@@ -1689,6 +1876,87 @@ export default function App() {
                 >
                   <GraduationCap className="h-4 w-4 shrink-0" />
                   <span className="truncate">ModulKu</span>
+                </button>
+              </div>
+            )}
+          </div>
+
+          {/* Menu Dropdown Baru: Perpustakaan (Tepat di bawah Administrasi Kelas) */}
+          <div className="mb-3 space-y-1 border-t border-white/10 pt-3">
+            <button
+              type="button"
+              onClick={() => setLibraryMenuOpen((prev) => !prev)}
+              aria-expanded={libraryMenuOpen}
+              className={`flex w-full items-center justify-between rounded-lg px-3 py-2.5 text-left text-sm font-medium transition-colors ${
+                libraryMenuOpen || isLibraryTab
+                  ? 'bg-white/10 text-white'
+                  : 'text-blue-100/90 hover:bg-white/10 hover:text-white'
+              }`}
+            >
+              <span className="flex items-center gap-2.5 truncate">
+                <Library className="h-4 w-4 shrink-0" />
+                <span className="truncate">Perpustakaan</span>
+              </span>
+              <span className="ml-2 flex shrink-0 items-center text-blue-200/80">
+                {libraryMenuOpen ? (
+                  <ChevronDown className="h-4 w-4" />
+                ) : (
+                  <ChevronRight className="h-4 w-4" />
+                )}
+              </span>
+            </button>
+
+            {libraryMenuOpen && (
+              <div className="mt-1.5 ml-2 space-y-1 border-l border-white/15 pl-2.5">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setActiveTab('library-circulation');
+                    setActiveCustomMenuId(null);
+                    setMobileSidebarOpen(false);
+                  }}
+                  className={`flex w-full items-center gap-2.5 rounded-lg px-3 py-2 text-left text-sm font-medium transition-colors ${
+                    activeTab === 'library-circulation'
+                      ? 'bg-white text-navy-900 shadow-sm'
+                      : 'text-blue-100/90 hover:bg-white/10 hover:text-white'
+                  }`}
+                >
+                  <ArrowLeftRight className="h-4 w-4 shrink-0" />
+                  <span className="truncate">Sirkulasi</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    setActiveTab('library-books');
+                    setActiveCustomMenuId(null);
+                    setMobileSidebarOpen(false);
+                  }}
+                  className={`flex w-full items-center gap-2.5 rounded-lg px-3 py-2 text-left text-sm font-medium transition-colors ${
+                    activeTab === 'library-books'
+                      ? 'bg-white text-navy-900 shadow-sm'
+                      : 'text-blue-100/90 hover:bg-white/10 hover:text-white'
+                  }`}
+                >
+                  <BookCopy className="h-4 w-4 shrink-0" />
+                  <span className="truncate">Data &amp; Aset Buku</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    setActiveTab('library-assets');
+                    setActiveCustomMenuId(null);
+                    setMobileSidebarOpen(false);
+                  }}
+                  className={`flex w-full items-center gap-2.5 rounded-lg px-3 py-2 text-left text-sm font-medium transition-colors ${
+                    activeTab === 'library-assets'
+                      ? 'bg-white text-navy-900 shadow-sm'
+                      : 'text-blue-100/90 hover:bg-white/10 hover:text-white'
+                  }`}
+                >
+                  <Armchair className="h-4 w-4 shrink-0" />
+                  <span className="truncate">Aset Non-Buku</span>
                 </button>
               </div>
             )}
@@ -1898,6 +2166,8 @@ export default function App() {
                   ? 'Dokumentasi Kegiatan Sekolah'
                   : activeTab === 'homeroom'
                   ? 'Pengaturan Wali Kelas'
+                  : isLibraryTab
+                  ? 'Perpustakaan Sekolah'
                   : activeTab === 'custom'
                   ? activeCustomMenu?.title || appConfig.homeLabel
                   : activeClass}
@@ -1917,13 +2187,13 @@ export default function App() {
                   ? `Database Induk Siswa Lintas Kelas · ${settings.schoolName}`
                   : activeTab === 'modulku'
                   ? `Kurikulum Merdeka Sekolah Dasar (Fase A, B, dan C) · ${settings.schoolName}`
-                  : activeTab === 'home' ||
-                    activeTab === 'announcements' ||
-                    activeTab === 'settings' ||
-                    activeTab === 'cases' ||
-                    activeTab === 'model8355' ||
-                    activeTab === 'homeroom' ||
-                    activeTab === 'custom'
+                  : activeTab === 'library-circulation'
+                  ? `Sirkulasi Peminjaman & Pengembalian Buku · ${settings.schoolName}`
+                  : activeTab === 'library-books'
+                  ? `Data & Aset Buku Perpustakaan · ${settings.schoolName}`
+                  : activeTab === 'library-assets'
+                  ? `Aset Non-Buku Ruang Perpustakaan · ${settings.schoolName}`
+                  : !isAbsensiTab
                   ? settings.schoolName
                   : activeTeacher?.name
                   ? `Wali Kelas: ${activeTeacher.name}`
@@ -1933,20 +2203,7 @@ export default function App() {
           </div>
 
           {/* Zone 2: Primary Class View Tabs (hidden on non-class menus) */}
-          {activeTab !== 'home' &&
-            activeTab !== 'announcements' &&
-            activeTab !== 'ptk' &&
-            activeTab !== 'master-students' &&
-            activeTab !== 'settings' &&
-            activeTab !== 'cases' &&
-            activeTab !== 'modulku' &&
-            activeTab !== 'model8355' &&
-            activeTab !== 'schedules' &&
-            activeTab !== 'sarpras' &&
-            activeTab !== 'letters' &&
-            activeTab !== 'documentation' &&
-            activeTab !== 'homeroom' &&
-            activeTab !== 'custom' && (
+          {isAbsensiTab && (
             <nav
               className="order-3 flex w-full items-center gap-1 overflow-x-auto border-t border-slate-100 pt-2 lg:order-2 lg:w-auto lg:border-t-0 lg:pt-0"
               aria-label="Menu Utama"
@@ -2039,6 +2296,7 @@ export default function App() {
                 promotionRecords={promotionRecords}
                 settings={settings}
                 teachersByClass={syncedTeachersByClass}
+                isAdmin={isAdmin}
                 recorderName={userProfile?.displayName || firebaseUser.displayName || 'Guru / Admin'}
                 uid={uid}
               />
@@ -2207,12 +2465,36 @@ export default function App() {
               />
             )}
 
+            {isLibraryTab && (
+              <LibraryView
+                activeSubTab={activeLibrarySubTab}
+                onSubTabChange={(sub) => {
+                  setActiveTab(
+                    sub === 'books'
+                      ? 'library-books'
+                      : sub === 'assets'
+                      ? 'library-assets'
+                      : 'library-circulation'
+                  );
+                }}
+                books={libraryBooks}
+                loans={libraryLoans}
+                assets={libraryAssets}
+                allStudents={allStudents}
+                teachersList={teachersList}
+                settings={settings}
+                uid={uid}
+              />
+            )}
+
             {activeTab === 'modulku' && (
               <ModulKuView
                 settings={settings}
                 hasExistingSettings={hasExistingSettings}
                 teachersList={teachersList}
                 defaultTeacherName={userProfile?.displayName || firebaseUser.displayName || ''}
+                modulArchives={modulArchives}
+                isAdmin={isAdmin}
                 uid={uid}
               />
             )}
